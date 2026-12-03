@@ -38,7 +38,7 @@ spec:
               cpu: "100m"
               memory: "2Gi"
             limits:
-              memory: "2Gi"
+              memory: "8Gi"  # 2Gi gave errors in the web portal; heap follows this limit
 ---
 apiVersion: apps/v1
 kind: StatefulSet

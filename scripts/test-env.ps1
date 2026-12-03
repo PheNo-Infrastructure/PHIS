@@ -30,6 +30,12 @@ function New-Keyfile {
 
 # ── manifest rendering ────────────────────────────────────────────────────────
 
+# The test patches name no namespace, so they only match resources without one.
+# kustomization.yaml sets the namespace on everything (its own key is unindented).
+function Remove-ResourceNamespace([string]$Yaml) {
+    return $Yaml -replace '(?m)^  namespace: .*\r?\n', ''
+}
+
 function Build-Files([string]$TmpDir, [string]$Ns, [string]$LbIp, [bool]$IncludeInitJob) {
     $secretFiles = 'mongodb-credentials.yaml', 'graphdb-credentials.yaml',
                    'opensilex-credentials.yaml', 'feide-credentials.yaml', 'ghcr-pull-secret.yaml'
@@ -50,6 +56,8 @@ function Build-Files([string]$TmpDir, [string]$Ns, [string]$LbIp, [bool]$Include
                 Where-Object { $_ -notmatch 'opensilex-init-job\.yaml' }) -join "`n"
         }
 
+        if ($fname -ne 'opensilex.yml') { $content = Remove-ResourceNamespace $content }
+
         Write-File (Join-Path $TmpDir $fname) $content
     }
 
@@ -65,7 +73,7 @@ function Build-Files([string]$TmpDir, [string]$Ns, [string]$LbIp, [bool]$Include
         'opensilex-deployment.yaml' = 'opensilex\deployment.yaml'
     }
     foreach ($entry in $shared.GetEnumerator()) {
-        Write-File (Join-Path $TmpDir $entry.Key) (Get-Content (Join-Path $prodBase $entry.Value) -Raw)
+        Write-File (Join-Path $TmpDir $entry.Key) (Remove-ResourceNamespace (Get-Content (Join-Path $prodBase $entry.Value) -Raw))
     }
 }
 
@@ -108,6 +116,7 @@ stringData:
   admin-password: "$AdminPass"
   smtp-username: ""
   smtp-password: ""
+  agroportal-api-key: ""
 "@
     Write-File "$TmpDir\feide-credentials.yaml" @"
 apiVersion: v1

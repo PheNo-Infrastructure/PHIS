@@ -1,4 +1,6 @@
 # __LB_IP__ is substituted by scripts/test-env.ps1 before apply.
+# phis-test holds a copy of prod data, so its live config overrides ontologies.baseURI
+# with the prod address. Keep that override when changing its config by hand.
 
 server:
   publicURI: "http://__LB_IP__/"
