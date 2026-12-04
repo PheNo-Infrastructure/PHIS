@@ -11,10 +11,12 @@ import { factorCatalogue, unitList } from "../import/factors.ts";
 const MAX_UPLOAD = 50 * 1024 * 1024;
 
 // Both take the instrument's ZIP (or its CSV, with X-File-Name) as-is as the body, and optionally X-Import-Edits (the review's edits).
-//   POST /api/import/plan               -> what would be created or reused; writes nothing
+//   POST /api/import/plan[?sensorDevice=<sensor>=<device uri>…] -> what would be created or reused; writes nothing
 //   POST /api/import/run?species=<uri>|newSpecies=<name>&device=<uri>[&device=<uri>…]&person=<uri>&share=<public|private|group uri>&note=1
+//                        &provenance=<uri>|newProvenance=<name>[&sensorDevice=<sensor>=<device uri>…]
 //                                       -> writes it, streaming progress (species: for new germplasm; device/person: who made
-//                                          the data; share: who sees a new experiment; note: keep a note of the import)
+//                                          the data; share: who sees a new experiment; note: keep a note of the import;
+//                                          provenance: the general one the values go under; sensorDevice: each sensor's device)
 //   GET  /api/import/factors            -> the factors in PHIS with their unit and levels (the review's factor chooser)
 //   GET  /api/import/units              -> the units in PHIS (for a new factor's unit)
 export const handleImport: RouteHandler = async (req, res, { pathname, searchParams }) => {
@@ -62,8 +64,11 @@ export const handleImport: RouteHandler = async (req, res, { pathname, searchPar
     reply(400, { error: err instanceof Error ? err.message : String(err) });
     return true;
   }
+  // sensorDevice=<sensor>=<device uri>: the sensor is everything before the first "=". The plan takes them too, so it counts
+  // the values already in PHIS as the run will.
+  const sensorDevices = Object.fromEntries(searchParams.getAll("sensorDevice").filter((p) => p.includes("=")).map((p) => [p.slice(0, p.indexOf("=")), p.slice(p.indexOf("=") + 1)]).filter(([s, d]) => s && d));
   if (route === "plan") {
-    await respondOpenSilexErrors(res, async () => reply(200, await buildPlan(files, edits)));
+    await respondOpenSilexErrors(res, async () => reply(200, await buildPlan(files, edits, sensorDevices)));
     return true;
   }
   // The run answers as NDJSON, one line per write ({"progress": …}), then {"result": …} or
@@ -75,6 +80,8 @@ export const handleImport: RouteHandler = async (req, res, { pathname, searchPar
     const result = await runImport(files, {
       species: searchParams.get("species") || undefined, newSpecies: searchParams.get("newSpecies") ?? undefined, devices: searchParams.getAll("device").filter(Boolean), person: searchParams.get("person") || undefined,
       share: searchParams.get("share") || undefined, note: searchParams.get("note") === "1", edits,
+      provenance: searchParams.get("provenance") || undefined, newProvenance: searchParams.get("newProvenance") ?? undefined,
+      sensorDevices,
     }, (p) => {
       if (!streaming) { res.writeHead(200, { "Content-Type": "application/x-ndjson" }); streaming = true; }
       line({ progress: p });

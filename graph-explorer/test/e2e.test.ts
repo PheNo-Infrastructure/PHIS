@@ -2282,6 +2282,238 @@ test("e2e: import review — objects that already stand in the same place are re
   });
 });
 
+test("e2e: the import review preselects the general provenance, can name a new one, and asks for a device per sensor only when there are several", async () => {
+  await withServerAndBrowser(async (base, page) => {
+    let cfg: { count: number; sensors: string[]; matched: string | undefined; reuse?: boolean } = { count: 12, sensors: ["A"], matched: "prov:pe" };
+    const planUrls: string[] = [], runUrls: string[] = [];
+    let hold: Promise<void> | null = null;
+    let fail: { status: number; contentType: string; body: string } | null = null, refuse = false;
+    let runHold: Promise<void> | null = null;
+    const planEdits: any[] = [], scriptErrors: string[] = [];
+    // This test stubs a 500 too, and the browser logs it by itself; any other console error still fails.
+    page.removeAllListeners("console");
+    page.on("console", (msg) => { if (msg.type() === "error" && !/^Failed to load resource: the server responded with a status of (409|500)/.test(msg.text())) scriptErrors.push(msg.text()); });
+    const plan = (sensorsChosen: number, edits: any = {}) => ({
+      original: { experiment: { name: "Trial", startDate: "2025-11-25" }, germplasm: [], factors: [], variables: [] }, edits,
+      instrument: "TraitFinder (PlantEye)", experiment: { name: edits.experiment?.name ?? "Trial", startDate: "2025-11-25", exists: true },
+      germplasm: { existing: [], missing: [], ambiguous: [], codes: [] }, speciesOptions: [], factors: [], vocabulary: [],
+      variables: { existing: ["NDVI"], missing: [], parts: [] }, objects: { count: 0, kinds: [], sample: [], existing: 3, fills: { count: 0, what: { block: 0, germplasm: 0, levels: 0 } }, conflicts: { count: 0, examples: [] } },
+      ...(cfg.reuse ? { objects: { count: 1, kinds: [{ type: "plant", count: 1 }], sample: [], reuse: { count: 1, kinds: [{ type: "plant", count: 1 }], ambiguous: [], off: edits.reuseObjects === false } } } : {}),
+      measurements: { count: sensorsChosen === 2 ? 8 : cfg.count, objects: 3, variables: 1, days: 1, first: "2025-11-25", last: "2025-11-25", skipped: { empty: 0, notNumbers: { count: 0, examples: [] }, contradictions: { count: 0, examples: [] } } },
+      options: { devices: [{ id: "d1", label: "PlantEye 1" }, { id: "d2", label: "PlantEye 2" }], persons: [{ id: "p1", label: "Kari" }], groups: [] },
+      provenance: { options: [{ id: "prov:other", label: "Other" }, ...(cfg.matched ? [{ id: cfg.matched, label: "PlantEye_Parameters" }] : [])], ...(cfg.matched ? { matched: cfg.matched } : {}), defaultName: "PlantEye_Parameters" },
+      sensors: cfg.sensors, warnings: [],
+    });
+    await page.route("**/api/import/plan**", async (route) => {
+      planUrls.push(route.request().url());
+      const header = route.request().headers()["x-import-edits"];
+      const edits = header ? JSON.parse(decodeURIComponent(header)) : {};
+      planEdits.push(edits);
+      const answer = fail ?? { status: 200, contentType: "application/json", body: JSON.stringify(plan(new URL(route.request().url()).searchParams.getAll("sensorDevice").length, edits)) };
+      if (hold) await hold;
+      return route.fulfill(answer);
+    });
+    await page.route("**/api/import/run**", async (route) => {
+      runUrls.push(route.request().url());
+      if (runHold) await runHold;
+      if (refuse) return route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ error: "Choose another provenance, or switch off reusing objects." }) });
+      return route.fulfill({ status: 200, contentType: "application/x-ndjson", body: JSON.stringify({ result: { experiment: { id: "e", type: "experiment", label: "Trial" }, created: { germplasm: 0, factors: 0, objects: 0, values: 8 } } }) + "\n" });
+    });
+    const upload = async () => {
+      await page.goto("about:blank");
+      await page.goto(base + "/#import");
+      await idle(page);
+      await page.locator("#importFile").setInputFiles({ name: "x.csv", mimeType: "text/csv", buffer: Buffer.from("unit\n") });
+      await page.locator('[data-section="choices"]').waitFor();
+      await idle(page);
+    };
+    const provenance = page.locator("#importProvenance"), name = page.locator("#importNewProvenance"), run = page.locator("#importRunBtn");
+    const selected = () => provenance.evaluate((el) => (el as HTMLSelectElement).selectedOptions[0].textContent);
+
+    // One sensor, a matching provenance in PHIS.
+    await upload();
+    assert.equal(await page.locator('label[for="importProvenance"]').innerText(), "Provenance");
+    assert.equal(await provenance.inputValue(), "prov:pe", "the matched one is preselected");
+    assert.equal(await page.locator("select[data-sensor]").count(), 0, "one sensor: nothing to ask");
+    assert.equal(await name.isVisible(), false);
+    const choices = (await page.locator('[data-section="choices"]').innerText()).replace(/\s+/g, " ");
+    assert.match(choices, /Record this import as an annotation on the experiment \(files, what was written, what was left out, warnings\) Who ran it and the sensor are recorded in that annotation, so it is written whenever either is known\./);
+    await provenance.selectOption({ label: "New..." });
+    assert.equal(await name.isVisible(), true);
+    assert.match(await page.locator('[data-section="choices"]').innerText(), /A new provenance is for a change in how values are calculated, not for a new date or site\./);
+    assert.equal(await run.isDisabled(), true, "no name yet");
+    await name.fill("PlantEye v2");
+    await run.click();
+    await page.locator("#importOpenBtn").waitFor();
+    let q = new URL(runUrls.at(-1)!).searchParams;
+    assert.equal(q.get("newProvenance"), "PlantEye v2");
+    assert.equal(q.has("provenance") || q.has("sensorDevice"), false);
+
+    // No match: the instrument's own name is offered as new, and nothing needs to be sent for it.
+    cfg = { count: 12, sensors: ["A"], matched: undefined };
+    await upload();
+    assert.equal(await selected(), "New: PlantEye_Parameters");
+    await run.click();
+    await page.locator("#importOpenBtn").waitFor();
+    q = new URL(runUrls.at(-1)!).searchParams;
+    assert.equal(q.has("provenance") || q.has("newProvenance"), false);
+
+    // Two sensors: a device for each, before the run; the plan is asked again with them, and what was chosen stays.
+    cfg = { count: 12, sensors: ["A", "B"], matched: "prov:pe" };
+    await upload();
+    assert.deepEqual(await page.locator("select[data-sensor]").evaluateAll((els) => els.map((e) => (e as HTMLSelectElement).labels![0].textContent)), ["Sensor A", "Sensor B"]);
+    assert.equal(await run.isDisabled(), true, "no devices yet");
+    await provenance.selectOption("prov:other");
+    await page.locator("#importPerson").selectOption("p1");
+    const a = page.locator('select[data-sensor="A"]'), b = page.locator('select[data-sensor="B"]');
+    await a.selectOption("d1");
+    await idle(page);
+    assert.equal(await run.isDisabled(), true, "sensor B has none");
+    assert.deepEqual(new URL(planUrls.at(-1)!).searchParams.getAll("sensorDevice"), ["A=d1"]);
+    await b.selectOption("d1");
+    await idle(page);
+    assert.equal(await run.isDisabled(), true, "each sensor needs its own device");
+    let release = () => {};
+    hold = new Promise<void>((r) => { release = r; });
+    await b.selectOption("d2");
+    await provenance.selectOption("prov:other"); // another choice while the new count is on its way must not enable the button
+    assert.equal(await run.isDisabled(), true, "the count is not in yet");
+    hold = null; release();
+    await idle(page);
+    assert.deepEqual(new URL(planUrls.at(-1)!).searchParams.getAll("sensorDevice"), ["A=d1", "B=d2"]);
+    assert.match(await run.innerText(), /8 measured values/);
+    assert.deepEqual([await provenance.inputValue(), await page.locator("#importPerson").inputValue(), await a.inputValue(), await b.inputValue()], ["prov:other", "p1", "d1", "d2"]);
+    await provenance.selectOption({ label: "New..." });
+    await name.fill("PlantEye v3");
+    await page.locator("#importNote").uncheck();
+    await a.selectOption("d2");
+    await idle(page);
+    await a.selectOption("d1");
+    await idle(page);
+    assert.deepEqual([await provenance.inputValue(), await name.inputValue(), await name.isVisible()], ["__new__", "PlantEye v3", true], "a typed name survives a re-plan");
+    await provenance.selectOption("prov:other");
+    await run.click();
+    await page.locator("#importOpenBtn").waitFor();
+    assert.match(runUrls.at(-1)!, /provenance=prov%3Aother/);
+    assert.match(runUrls.at(-1)!, /sensorDevice=A%3Dd1&sensorDevice=B%3Dd2/);
+
+    // Why Run is off is said in words, and so is the way out when the scanner isn't listed.
+    await upload();
+    const why = page.locator("#importWhy"), problem = page.locator(".import-problem");
+    assert.equal(await why.innerText(), "Choose the device of each sensor first");
+    assert.match(await page.locator('[data-section="choices"]').innerText(), /Device not listed\? Add it under Browse > Devices, then choose the file again\./);
+    await a.selectOption("d1");
+    await idle(page);
+
+    // A re-plan that fails says so, offers another try, and keeps Run off: the shown count is not the run's.
+    for (const [answer, said] of [[{ status: 500, contentType: "application/json", body: JSON.stringify({ error: "PHIS is down" }) }, /PHIS is down/], [{ status: 200, contentType: "application/json", body: "not json" }, /Couldn't update the counts/]] as const) {
+      fail = answer;
+      await b.selectOption("");
+      await b.selectOption("d2");
+      await idle(page);
+      assert.match(await problem.innerText(), said);
+      assert.equal(await run.isDisabled(), true);
+      assert.equal(await why.innerText(), "The counts weren't updated: use Try again.");
+      await provenance.selectOption("prov:other");
+      assert.equal(await run.isDisabled(), true, "another choice doesn't release it");
+      fail = null;
+      await problem.getByRole("button", { name: "Try again" }).click();
+      await idle(page);
+      assert.equal(await problem.count(), 0);
+      assert.equal(await run.isDisabled(), false);
+      assert.match(await run.innerText(), /8 measured values/);
+    }
+    assert.equal(await why.isVisible(), false);
+
+    // A pencil Save while a re-plan is pending: it carries the chosen sensors, and the older answer doesn't replace it.
+    let letGo = () => {};
+    hold = new Promise<void>((r) => { letGo = r; });
+    await a.selectOption("");
+    assert.equal(await why.innerText(), "Updating the counts…");
+    hold = null;
+    await page.locator('.import-edit[data-edit="experiment"]').click();
+    await page.locator('input[data-k="name"]').fill("Renamed");
+    await page.locator('.import-editor [data-act="save"]').click();
+    await page.locator(".import-edited").waitFor();
+    assert.deepEqual(new URL(planUrls.at(-1)!).searchParams.getAll("sensorDevice"), ["B=d2"]);
+    letGo();
+    await idle(page);
+    assert.equal(await page.locator(".import-edited").count(), 1, "the older answer is not shown");
+    await a.selectOption("d1");
+    await idle(page);
+    assert.deepEqual(planEdits.at(-1), { experiment: { name: "Renamed" } });
+
+    // A refusal at Run wrote nothing: the review is back, usable, with what was chosen and the reason.
+    refuse = true;
+    const asked = planUrls.length;
+    await run.click();
+    await problem.waitFor();
+    await idle(page);
+    assert.equal(planUrls.length, asked + 1, "the plan is read again, so counts and the provenance list are current");
+    assert.equal(await problem.count(), 1);
+    assert.match(await problem.innerText(), /Choose another provenance, or switch off reusing objects\./);
+    assert.deepEqual([await provenance.inputValue(), await a.inputValue(), await b.inputValue()], ["prov:other", "d1", "d2"]);
+    assert.deepEqual([await provenance.isEnabled(), await a.isEnabled(), await page.locator("#importPerson").isEnabled(), await run.isEnabled()], [true, true, true, true]);
+    refuse = false;
+    let finish = () => {};
+    runHold = new Promise<void>((r) => { finish = r; });
+    await run.click();
+    await page.locator("#importStep").waitFor();
+    assert.equal(await problem.count(), 0, "the refusal is gone once the run starts again");
+    runHold = null; finish();
+    await page.locator("#importOpenBtn").waitFor();
+    assert.equal(await problem.count(), 0);
+
+    // With one sensor Run stays usable after a failed re-plan; once clicked nothing offers or draws a second run.
+    cfg = { count: 12, sensors: ["A"], matched: "prov:pe", reuse: true };
+    await upload();
+    fail = { status: 500, contentType: "application/json", body: JSON.stringify({ error: "PHIS is down" }) };
+    await page.locator("#importReuse").uncheck();
+    await problem.waitFor();
+    await idle(page);
+    assert.equal(await run.isEnabled(), true);
+    // While a pencil Save is on its way Run is held (names become permanent URIs): refused or accepted, it is released after.
+    await page.locator('.import-edit[data-edit="experiment"]').click();
+    await page.locator('input[data-k="name"]').fill("Late");
+    for (const refusing of [true, false]) {
+      if (!refusing) fail = null;
+      let answer = () => {};
+      hold = new Promise<void>((r) => { answer = r; });
+      await page.locator('.import-editor [data-act="save"]').click();
+      assert.equal(await run.isDisabled(), true, "held while the Save is on its way");
+      assert.equal(await why.innerText(), "Updating the counts…");
+      hold = null; answer();
+      await idle(page);
+      assert.equal(await run.isEnabled(), true, "released");
+      assert.equal(await why.isVisible(), false);
+      assert.equal(await page.locator(".import-editor").count(), refusing ? 1 : 0);
+    }
+    // A run with an editor open and a failed re-plan beside it: both go, and the section shows its text again.
+    fail = { status: 500, contentType: "application/json", body: JSON.stringify({ error: "PHIS is down" }) };
+    await page.locator("#importReuse").click();
+    await problem.waitFor();
+    await idle(page);
+    fail = null;
+    await page.locator('.import-edit[data-edit="experiment"]').click();
+    runHold = new Promise<void>((r) => { finish = r; });
+    await run.click();
+    await page.locator("#importStep").waitFor();
+    assert.equal(await problem.count(), 0, "no Try again during a run");
+    assert.deepEqual([await page.locator("#importReuse").isDisabled(), await page.locator('.import-edit[data-edit="experiment"]').isDisabled(), await page.locator(".import-editor").count()], [true, true, 0]);
+    assert.equal(await page.locator(".import-section.editing").count(), 0);
+    assert.equal(await page.locator('[data-section="experiment"] > p').first().isVisible(), true);
+    runHold = null; finish();
+    await page.locator("#importOpenBtn").waitFor();
+    assert.equal(await problem.count(), 0);
+
+    // No values: no provenance to choose.
+    cfg = { count: 0, sensors: [], matched: "prov:pe" };
+    await upload();
+    assert.equal(await provenance.count(), 0);
+    assert.deepEqual(scriptErrors, []);
+  });
+});
+
 // ---------- search ----------
 async function stubSearch(page: import("playwright").Page, answer: (u: URL) => unknown, delayMs: (u: URL) => number = () => 0) {
   await page.route("**/api/search*", async (r) => {
@@ -4204,6 +4436,47 @@ test("e2e: the Overview import card opens the Import page (not a pop-up)", async
     await page.waitForFunction(() => document.body.dataset.view === "import");
     assert.equal(await page.locator("#importFile").isVisible(), true);
     assert.equal(await page.locator("#importOverlay.open").count(), 0);
+  });
+});
+
+test("e2e: a provenance lists its values per experiment and import, and deleting asks first with the count", async () => {
+  await withServerAndBrowser(async (base, page) => {
+    const json = (r: import("playwright").Route, body: unknown) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
+    const deletes: string[] = [], asked: string[] = [];
+    let accept = false;
+    await page.route("**/api/provenances", (r) => json(r, [{ id: "prov-1", type: "provenance", label: "PlantEye_Parameters" }]));
+    await page.route("**/api/node-detail*", (r) => json(r, { uri: "prov-1", actions: ["rename", "delete", "link"], relations: [] }));
+    await page.route("**/api/provenance-values*", (r) => {
+      if (r.request().method() === "DELETE") { deletes.push(new URL(r.request().url()).search); return json(r, { deleted: 10 }); }
+      return json(r, { total: 15, experiments: [
+        { experiment: "e-1", name: "Trial 1", count: 10, imports: [{ batch: "b-1", issued: "2026-12-01T10:00:00Z", count: 4 }] },
+        { experiment: "e-2", name: "Trial 2", count: 5, imports: [] },
+      ] });
+    });
+    page.on("dialog", (d) => { asked.push(d.message()); accept ? d.accept() : d.dismiss(); });
+    await page.goto(base + "/#browse");
+    await idle(page);
+    await openRow(page, "Data");
+    await openRow(page, "Provenances");
+    await openRow(page, "PlantEye_Parameters");
+    const box = page.locator("#provValues");
+    assert.equal(await box.locator(".rel-label").textContent(), "Values");
+    assert.deepEqual(await box.locator(".pv-row span").allTextContents(), ["Trial 1 10 measured values", "2026-12-01 10:00 4 measured values", "Trial 2 5 measured values"]);
+    assert.deepEqual(await box.locator(".pv-row button").allTextContents(), ["Delete these values", "Undo this import", "Delete these values"]);
+
+    const whole = box.getByRole("button", { name: "Delete these values" }).first();
+    await whole.click();
+    await idle(page);
+    assert.match(asked[0], /Delete 10 measured values .*Trial 1\?.*Measured values are research data: they can't be recovered\./);
+    assert.deepEqual(deletes, [], "dismissed: nothing sent");
+    accept = true;
+    await whole.click();
+    await idle(page);
+    assert.deepEqual(deletes, ["?id=prov-1&experiment=e-1&expected=10"]);
+    await box.getByRole("button", { name: "Undo this import" }).click();
+    await idle(page);
+    assert.match(asked[2], /2026-12-01 10:00 in Trial 1\?.*4 measured values .*they can't be recovered\./);
+    assert.deepEqual(deletes[1], "?id=prov-1&experiment=e-1&batch=b-1&expected=4");
   });
 });
 

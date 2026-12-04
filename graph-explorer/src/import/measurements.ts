@@ -1,15 +1,15 @@
-// Measured values: checked here (skip and report — nothing is guessed), then written under one
-// provenance per import, in batches. Probed on phis-test 2026-10-05: a POST to /core/data is
-// all-or-nothing (one duplicate refuses the whole batch), the same plant + variable + time +
-// provenance can't be stored twice, a local time with a `timezone` is stored with its offset,
-// 1000 values take ~0.5 s, and DELETE /core/data?experiment=&provenance= removes one import's values.
+// Measured values: checked here (skip and report — nothing is guessed), then written (run.ts) under one general
+// provenance shared by every import of the instrument ("PlantEye_Parameters"), through PHIS's CSV import
+// (data-csv.ts): one file per 10000 rows, each its own batch, so one import can be undone by its batch_uri.
+// A row is one object, time and sensor; the devices (the sensor's own, then the picked ones) are its device columns.
+// Per-value metadata can't go through the CSV import, so the sensor is not kept on the value: one sensor is named in
+// the import's annotation, several each get a device.
 import { authedPost } from "../opensilex.ts";
 import type { TrialData } from "./plugins.ts";
 
 type Raw = NonNullable<TrialData["measurements"]>[number];
 export type Value = { object: string; variable: string; date: string; value: number; metadata?: Record<string, string> };
 const EXAMPLES = 3;
-export const VALUES_AT_ONCE = 1000;
 
 export function checkMeasurements(raw: Raw[]) {
   let empty = 0;
@@ -20,7 +20,7 @@ export function checkMeasurements(raw: Raw[]) {
     if (!text) { empty++; continue; }
     const value = Number(text);
     if (!Number.isFinite(value)) { notNumbers.push(`${m.object}, ${m.variable}, ${m.date.replace("T", " ")}: "${text}"`); continue; }
-    const key = `${m.object}|${m.variable}|${m.date}`;
+    const key = `${m.object}|${m.variable}|${m.date}|${m.metadata?.sensor ?? ""}`; // two sensors measuring the same plant are two values
     (byKey.get(key) ?? byKey.set(key, []).get(key)!).push({ ...m, value });
   }
   // The same value twice is one value; two different ones for the same plant, trait and time are a
@@ -52,19 +52,13 @@ export function checkMeasurements(raw: Raw[]) {
 }
 
 const firstUri = (r: { result: unknown }) => String([r.result].flat()[0]);
-// One provenance per import: where the values came from and the period they cover.
-// agents: the device that measured and the person who ran it (their rdf_types as PHIS keeps them).
-export async function createProvenance(name: string, description: string, first: string, last: string, timezone: string, agents: { uri: string; rdf_type: string }[] = []) {
+// A provenance an earlier import made for itself (legacy: imports used to make one each). Anything else is general:
+// shared, and never deleted as a side effect.
+export const isPerImportProvenance = (p: Record<string, unknown>) => /^Imported from .+ by the Graph Explorer: /.test(String(p.description ?? ""));
+// A general provenance: how an instrument's values are produced, shared by all its imports (dates, devices and who ran it are elsewhere).
+export async function createGeneralProvenance(name: string, source: string): Promise<string> {
   return firstUri(await authedPost("/core/provenances", {
-    name, description,
-    prov_activity: [{ rdf_type: "http://www.w3.org/ns/prov#Activity", start_date: first, end_date: last, timezone }],
-    ...(agents.length ? { prov_agent: agents } : {}),
+    name, description: `Values from ${source} exports.`,
+    prov_activity: [{ rdf_type: "http://www.w3.org/ns/prov#Activity" }],
   }));
-}
-
-export async function writeValues(batch: Value[], ids: { objects: Map<string, string>; variables: Map<string, string> }, provenance: string, experiment: string, timezone: string) {
-  await authedPost("/core/data", batch.map((v) => ({
-    target: ids.objects.get(v.object), variable: ids.variables.get(v.variable), date: v.date, timezone, value: v.value, ...(v.metadata ? { metadata: v.metadata } : {}),
-    provenance: { uri: provenance, experiments: [experiment] },
-  })));
 }

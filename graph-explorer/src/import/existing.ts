@@ -84,37 +84,65 @@ export async function writeFill(fill: Fill, expId: string, ids: { germplasm: Map
   await putScientificObject({ uri: fill.uri, name: copy.name, rdf_type: copy.rdf_type, experiment: expId, relations });
 }
 
-// The values PHIS already has in the experiment, keyed like the file's: object|variable|local time.
+// Values PHIS has, keyed like the file's: object|variable|local time. A key can hold several (two sensors at one time);
+// each keeps the devices it was written with (compacted), which is how a sensor's value is told apart once its device is known.
+export type PhisValue = { value: number; devices: string[] };
 const PAGE = 5000;
-export async function valuesIn(exp: Experiment, variableIds: Map<string, string>, timezone: string) {
-  const objectName = new Map(await Promise.all([...exp.objects].map(async ([n, u]) => [await compactUri(u), n] as const)));
+async function searchValues(query: string, targets: string[], objects: Map<string, string>, variableIds: Map<string, string>, timezone: string) {
+  const objectName = new Map(await Promise.all([...objects].map(async ([n, u]) => [await compactUri(u), n] as const)));
   const variableName = new Map(await Promise.all([...variableIds].map(async ([n, u]) => [await compactUri(u), n] as const)));
   const local = new Intl.DateTimeFormat("sv-SE", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
-  const out = new Map<string, number>();
+  const out = new Map<string, PhisValue[]>();
   for (let page = 0; ; page++) {
-    const rows = (await authedPost(`/core/data/search?experiments=${enc(exp.id)}&page_size=${PAGE}&page=${page}`, [])).result as unknown as { target: string; variable: string; date: string; value: unknown }[];
+    const rows = (await authedPost(`/core/data/search?${query}&page_size=${PAGE}&page=${page}`, targets)).result as unknown as
+      { target: string; variable: string; date: string; value: unknown; provenance?: { prov_was_associated_with?: { uri?: string }[] | null } }[];
     for (const r of rows) {
       const o = objectName.get(await compactUri(r.target));
       const v = variableName.get(await compactUri(r.variable));
       // PHIS answers "2025-10-22T13:19:34.000+0200"; Date wants "+02:00".
       const at = local.format(new Date(r.date.replace(/([+-]\d\d)(\d\d)$/, "$1:$2"))).replace(" ", "T");
-      if (o && v) out.set(`${o}|${v}|${at}`, Number(r.value));
+      const devices = await Promise.all((r.provenance?.prov_was_associated_with ?? []).filter((a) => a?.uri).map((a) => compactUri(a.uri!)));
+      const key = `${o}|${v}|${at}`;
+      if (o && v) out.set(key, [...(out.get(key) ?? []), { value: Number(r.value), devices }]);
     }
     if (rows.length < PAGE) break;
   }
   return out;
 }
+// In the experiment.
+export const valuesIn = (exp: Experiment, variableIds: Map<string, string>, timezone: string) =>
+  searchValues(`experiments=${enc(exp.id)}`, [], exp.objects, variableIds, timezone);
+// Of these objects (name -> uri), under one provenance, in any experiment.
+export const valuesUnder = (provenance: string, objects: Map<string, string>, variableIds: Map<string, string>, timezone: string) =>
+  searchValues(`provenances=${enc(provenance)}`, [...objects.values()], objects, variableIds, timezone);
 
-// The file's values against PHIS's: already there (same value), different (PHIS kept), or new.
-export function newValues(values: Value[], inPhis: Map<string, number>) {
+// The file's values against PHIS's: already there (same value), different (PHIS kept), or new. Several file values at one
+// key (one per sensor) each take one of PHIS's: an equal one first, then any left over (a difference); none left = new.
+// With each sensor's device known (sensor -> compacted device uri), a PHIS value written with one of those devices belongs
+// to that sensor only; one carrying none of them (the old JSON writes, an earlier one-sensor import) is matched by value,
+// as is everything without devices (the plan before they are chosen). A sensor's own values are taken before unattributed ones.
+export function newValues(values: Value[], inPhis: Map<string, PhisValue[]>, sensorDevice?: Map<string, string>) {
   let already = 0;
   const differ: string[] = [];
-  const fresh = values.filter((v) => {
-    const there = inPhis.get(`${v.object}|${v.variable}|${v.date}`);
-    if (there === undefined) return true;
-    if (there === v.value) already++;
-    else differ.push(`${v.object}, ${v.variable}, ${v.date.replace("T", " ")}: PHIS has ${there}, the file ${v.value}`);
-    return false;
-  });
-  return { fresh, already, differ };
+  const left = new Map([...inPhis].map(([k, list]) => [k, [...list]]));
+  const sensorDevices = new Set(sensorDevice?.values());
+  const unattributed = (p: PhisValue) => !p.devices.some((d) => sensorDevices.has(d));
+  const take = (v: Value, own: boolean, also: (p: PhisValue) => boolean) => {
+    const device = sensorDevice?.get(v.metadata?.sensor ?? "");
+    if (own && !device) return undefined;
+    const list = left.get(`${v.object}|${v.variable}|${v.date}`);
+    const i = list?.findIndex((p) => (own ? p.devices.includes(device!) : !device || unattributed(p)) && also(p)) ?? -1;
+    return i < 0 ? undefined : list!.splice(i, 1)[0];
+  };
+  // The sensor's own values first (equal, then different), then unattributed ones in the same order; none left = new.
+  let rest = values;
+  for (const own of [true, false]) {
+    rest = rest.filter((v) => !(take(v, own, (p) => p.value === v.value) && ++already));
+    rest = rest.filter((v) => {
+      const there = take(v, own, () => true);
+      if (there) differ.push(`${v.object}, ${v.variable}, ${v.date.replace("T", " ")}: PHIS has ${there.value}, the file ${v.value}`);
+      return !there;
+    });
+  }
+  return { fresh: rest, already, differ };
 }

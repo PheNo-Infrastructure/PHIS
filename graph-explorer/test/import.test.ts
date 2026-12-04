@@ -4,6 +4,8 @@ import { createServer } from "node:http";
 import { deflateRawSync } from "node:zlib";
 import { handleRequest, _resetAuthCacheForTests } from "../src/index.ts";
 import { parseCsv, readZip } from "../src/import/files.ts";
+import { dataCsvFiles, importDataCsv, withOffset } from "../src/import/data-csv.ts";
+import { expandUri } from "../src/opensilex.ts";
 
 const nativeFetch = globalThis.fetch;
 // Calls to the server carry the page's write header on changes, as the page's own fetch does.
@@ -86,7 +88,23 @@ function choiceLists(url: string) {
   if (/\/core\/devices\?/.test(url)) return jsonResponse(200, { result: [{ uri: "dev-tf", name: "UiT-TraitFinder" }, { uri: "dev-other", name: "Nikon Z6III" }] });
   if (/\/security\/persons\?/.test(url)) return jsonResponse(200, { result: [{ uri: "per-1", first_name: "Anna", last_name: "Berg" }] });
   if (/\/security\/groups\?/.test(url)) return jsonResponse(200, { result: [{ uri: "grp-1", name: "Researchers" }] });
+  // A general provenance of another instrument and one an earlier import made for itself (legacy).
+  if (/\/core\/provenances\?/.test(url)) return jsonResponse(200, { result: [
+    { uri: "prov:boxeed", name: "Boxeed_Parameters", description: "Values from Boxeed exports." },
+    { uri: "prov:legacy", name: `${NAME} – TraitFinder import 2026-01-07 10:00:00`, description: "Imported from PlantEye system (HortControl export) by the Graph Explorer: 15 values, scans from x to y (Europe/Oslo)." },
+  ] });
+  if (url.endsWith("/ontology/name_space")) return jsonResponse(200, { result: { so: "http://phis.test/so/" } });
   return null;
+}
+
+// The rows of a data CSV sent to PHIS's import, as { object, devices, date, variable: value }.
+function csvRows(csv: string) {
+  const [header, , , ...lines] = csv.trimEnd().split("\r\n").map((l) => l.split(","));
+  return lines.map((cells) => {
+    const row: Record<string, any> = { devices: [] };
+    header.forEach((h, i) => { if (h === "device") row.devices.push(cells[i]); else if (h === "scientific_object") row.object = cells[i]; else if (h === "date") row.date = cells[i]; else if (cells[i] !== "") row[h] = Number(cells[i]); });
+    return row;
+  });
 }
 
 // The vocabulary checks (Block type, a plant's column in it): `present` = this PHIS already has them.
@@ -192,20 +210,20 @@ function mockPhisForRun(writes: { method: string; path: string; body: any }[], f
   globalThis.fetch = (async (url: string, init?: RequestInit) => {
     const path = url.replace(/^.*\/rest/, "");
     const method = init?.method ?? "GET";
-    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    const body = init?.body instanceof FormData ? { csv: await (init.body.get("file") as Blob).text() } : init?.body ? JSON.parse(String(init.body)) : undefined;
     if (url.includes("/security/authenticate")) return jsonResponse(200, { result: { token: "tok" } });
     const known = method === "GET" && (ontologyAnswer(url, false) ?? variablesAnswer(url) ?? choiceLists(url));
     if (known) return known;
     if (method !== "GET") {
       writes.push({ method, path, body });
       if (path === "/core/annotations") return jsonResponse(201, { result: "note:new" });
+      if (path.startsWith("/core/data/import?")) return jsonResponse(200, { result: { dataErrors: { validCSV: true } } });
       if (failOn && body.name === failOn) return jsonResponse(400, { result: { title: "Bad request", message: "name clash" } });
       if (path.startsWith("/vuejs/") || path.startsWith("/ontology/")) return jsonResponse(201, { result: body.uri ?? "ok" });
       if (path === "/core/germplasm" && method === "PUT") return jsonResponse(200, { result: body.uri });
       if (path === "/core/variables_group") return jsonResponse(201, { result: `vg:${body.name}` });
       if (path === "/core/experiments") return jsonResponse(201, { result: "exp:new" });
       if (path === "/core/provenances") return jsonResponse(201, { result: "prov:new" });
-      if (path === "/core/data") return jsonResponse(201, { result: body.map((_: unknown, i: number) => `data:${i}`) });
       const part = path.match(/^\/core\/(entities|characteristics|units|variables)$/);
       if (part) return jsonResponse(201, { result: [`${part[1]}:${body.name}`] });
       if (path === "/core/germplasm") return jsonResponse(201, { result: [`g:${body.name}`] });
@@ -263,7 +281,7 @@ test("POST /api/import/run writes in order: vocabulary, variables (parts first),
     const steps = lines.slice(0, -1).map((l) => `${l.progress.done}/${l.progress.total} ${l.progress.step}`);
     assert.deepEqual(steps.slice(0, 4), ["1/27 Added the entity Plant", "2/27 Added the entity Canopy", "3/27 Added the entity Leaf", "4/27 Added the characteristic Height"], "one progress line per write");
     assert.deepEqual(steps.slice(-3), ["25/27 Creating scientific objects: 5 of 5", "26/27 Created the provenance of the measurements", "27/27 Writing measurements: 15 of 15"]);
-    assert.deepEqual(lines.at(-1), { result: { experiment: { id: "exp:new", type: "experiment", label: NAME }, created: { species: 0, germplasm: 1, codes: 1, factors: 1, objects: 5, reused: 0, filled: 0, placed: 0, levels: 0, vocabulary: 0, variables: 5, variableGroups: 1, values: 15 } } });
+    assert.deepEqual(lines.at(-1), { result: { experiment: { id: "exp:new", type: "experiment", label: NAME }, created: { species: 0, germplasm: 1, codes: 1, factors: 1, objects: 5, reused: 0, filled: 0, placed: 0, levels: 0, vocabulary: 0, variables: 5, variableGroups: 1, values: 15, note: true } } }, "one sensor: noted on the experiment");
     assert.deepEqual(writes.map((w) => `${w.method} ${w.path} ${String(w.body.name ?? w.body.uri ?? w.body.property).replace(/ \d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/, "")}`), [
       "POST /core/entities Plant", "POST /core/entities Canopy", "POST /core/entities Leaf",
       "POST /core/characteristics Height", "POST /core/characteristics NDVI Average", "POST /core/characteristics Leaf inclination",
@@ -278,18 +296,15 @@ test("POST /api/import/run writes in order: vocabulary, variables (parts first),
       "POST /core/experiments/factors Treatment",
       "POST /core/scientific_objects Block 1", "POST /core/scientific_objects Block 2",
       "POST /core/scientific_objects B1-C1", "POST /core/scientific_objects B1-C2", "POST /core/scientific_objects B2-C1",
-      `POST /core/provenances ${NAME} – TraitFinder import`, "POST /core/data undefined",
+      "POST /core/provenances PlantEye_Parameters", "POST /core/data/import?provenance=prov%3Anew&experiment=exp%3Anew undefined", "POST /core/annotations undefined",
     ], "blocks before the plants in them; the values last");
     const w = (name: string) => writes.find((x) => x.body.name === name)!.body;
-    const prov = writes.find((x) => x.path === "/core/provenances")!.body;
-    assert.match(prov.description, /^Imported from PlantEye system \(HortControl export\) by the Graph Explorer: 15 values, scans from 2025-10-22 13:19:34 to 2025-10-29 13:19:34 \(Europe\/Oslo\)\.$/);
-    assert.deepEqual(prov.prov_activity, [{ rdf_type: "http://www.w3.org/ns/prov#Activity", start_date: "2025-10-22T13:19:34", end_date: "2025-10-29T13:19:34", timezone: "Europe/Oslo" }]);
-    const data = writes.find((x) => x.path === "/core/data")!.body;
-    assert.equal(data.length, 15);
-    assert.deepEqual(data.find((d: any) => d.target === "so:B1-C2" && d.variable === "variables:NDVI Average"), {
-      target: "so:B1-C2", variable: "variables:NDVI Average", date: "2025-10-22T13:19:34", timezone: "Europe/Oslo", value: 0.6, metadata: { sensor: "A" },
-      provenance: { uri: "prov:new", experiments: ["exp:new"] },
-    }, "the plant by its new uri, the variable by its new uri, a number, local time with its zone");
+    const rows = csvRows(writes.find((x) => x.path.startsWith("/core/data/import?"))!.body.csv);
+    assert.equal(rows.length, 3, "one row per plant and scan");
+    assert.deepEqual(rows.find((r) => r.object === "http://phis.test/so/B1-C2"), {
+      object: "http://phis.test/so/B1-C2", devices: [], date: "2025-10-22T13:19:34+02:00",
+      "variables:Height": 11, "variables:NDVI Average": 0.6, "variables:Leaf inclination": 1.1, "variables:Hue [0:25]": 4, "variables:Hue [25:50]": 96,
+    }, "the plant by its new uri (expanded), the variables by their new uris, numbers, local time with its offset");
     assert.deepEqual(writes.find((x) => x.path === "/core/experiments")!.body, { name: NAME, start_date: "2025-10-22", objective: "Imported from PlantEye system (HortControl export).", is_public: true });
     const variable = (name: string) => writes.find((x) => x.path === "/core/variables" && x.body.name === name)!.body;
     assert.deepEqual(variable("Height"), {
@@ -356,7 +371,8 @@ test("POST /api/import: the plants' places are recorded as Moves to the facility
     ]);
     assert.deepEqual(moves[0], { rdf_type: "oeev:Move", is_instant: true, end: "2025-10-22T12:00:00Z", targets: [moves[0].targets[0]], to: "fac-1", targets_positions: [{ target: moves[0].targets[0], position: { text: moves[0].targets_positions[0].position.text } }] }, "dated the first scan, one Move per object");
     const order = writes.map((w) => w.path);
-    assert.ok(order.lastIndexOf("/core/scientific_objects") < order.indexOf("/core/events/moves") && order.indexOf("/core/events/moves") < order.indexOf("/core/data"), "after the objects exist, before the values");
+    const values = order.findIndex((p) => p.startsWith("/core/data/import?"));
+    assert.ok(order.lastIndexOf("/core/scientific_objects") < order.indexOf("/core/events/moves") && order.indexOf("/core/events/moves") < values, "after the objects exist, before the values");
   });
 });
 
@@ -491,7 +507,7 @@ function mockExistingExperiment(writes: { method: string; path: string; body: an
   globalThis.fetch = (async (url: string, init?: RequestInit) => {
     const path = url.replace(/^.*\/rest/, "");
     const method = init?.method ?? "GET";
-    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    const body = init?.body instanceof FormData ? { csv: await (init.body.get("file") as Blob).text() } : init?.body ? JSON.parse(String(init.body)) : undefined;
     if (url.includes("/security/authenticate")) return jsonResponse(200, { result: { token: "tok" } });
     if (method === "GET") { const known = ontologyAnswer(url, true) ?? choiceLists(url); if (known) return known; }
     if (path.startsWith("/core/data/search")) return jsonResponse(200, { result: [
@@ -505,7 +521,8 @@ function mockExistingExperiment(writes: { method: string; path: string; body: an
       if (path === "/core/experiments/factors") return jsonResponse(method === "PUT" ? 200 : 201, { result: `f:${body.name}` });
       if (path === "/core/scientific_objects") return jsonResponse(method === "PUT" ? 200 : 201, { result: method === "PUT" ? body.uri : `so:${body.name}` });
       if (path === "/core/provenances") return jsonResponse(201, { result: "prov:new" });
-      if (path === "/core/data") return jsonResponse(201, { result: body.map((_: unknown, i: number) => `data:${i}`) });
+      if (path === "/core/annotations") return jsonResponse(201, { result: "note:new" });
+      if (path.startsWith("/core/data/import?")) return jsonResponse(200, { result: { dataErrors: { validCSV: true } } });
     }
     if (url.includes("/core/experiments?name=")) return jsonResponse(200, { result: [{ uri: exp, name: existingName }] });
     if (path.startsWith(`/core/scientific_objects?experiment=${encodeURIComponent(exp)}`)) return jsonResponse(200, { result: [{ uri: "so:block1", name: "Block 1" }, { uri: "so:old1", name: "B1-C1" }, { uri: "so:old2", name: "B1-C2" }] });
@@ -569,15 +586,15 @@ test("POST /api/import/run into an existing experiment creates only what's new, 
     mockExistingExperiment(writes);
     const res = await realFetch(`${base}/api/import/run?species=${encodeURIComponent("agrovoc:barley")}`, { method: "POST", body: EXPORT() });
     const lines = (await res.text()).trim().split("\n").map((l) => JSON.parse(l));
-    assert.deepEqual(lines.at(-1).result.created, { species: 0, germplasm: 1, codes: 0, factors: 0, objects: 2, reused: 0, filled: 2, placed: 0, levels: 1, vocabulary: 0, variables: 0, variableGroups: 1, values: 13 });
-    assert.deepEqual(writes.filter((w) => w.path !== "/core/data").map((w) => `${w.method} ${w.path} ${w.body.name ?? w.body.uri}`.replace(/ import \d{4}.*$/, " import")), [
+    assert.deepEqual(lines.at(-1).result.created, { species: 0, germplasm: 1, codes: 0, factors: 0, objects: 2, reused: 0, filled: 2, placed: 0, levels: 1, vocabulary: 0, variables: 0, variableGroups: 1, values: 13, note: true });
+    assert.deepEqual(writes.filter((w) => !w.path.startsWith("/core/data/import?")).map((w) => `${w.method} ${w.path} ${w.body.name ?? w.body.uri}`), [
       "PUT /core/variables_group Hue distribution",
       "POST /core/germplasm Tiril",
       "PUT /core/experiments/factors Treatment",
       "POST /core/scientific_objects Block 2",
       "POST /core/scientific_objects B2-C1",
       "PUT /core/scientific_objects B1-C1", "PUT /core/scientific_objects B1-C2",
-      `POST /core/provenances ${NAME} – TraitFinder import`,
+      "POST /core/provenances PlantEye_Parameters", "POST /core/annotations undefined",
     ], "no experiment created; existing ones filled after the new block exists");
     assert.deepEqual(writes[0].body, { uri: "vg:hue", name: "Hue distribution", description: "mine", variables: ["var:Hue [0:25]", "var:Hue [25:50]"] }, "the group keeps its record and its member, and gains the missing bin");
     assert.deepEqual(writes[2].body.levels.map((l: any) => l.name), ["15C", "18C"], "level 15C kept, 18C added");
@@ -593,10 +610,13 @@ test("POST /api/import/run into an existing experiment creates only what's new, 
       { property: "vocabulary:hasFactorLevel", value: "lvl:Treatment.15C", inverse: false },
       { property: "vocabulary:isPartOf", value: "so:block1", inverse: false },
     ], "Annika and the old column 3 stay; only what was missing is added");
-    const data = writes.find((w) => w.path === "/core/data")!.body;
-    assert.equal(data.length, 13);
-    assert.ok(!data.some((d: any) => d.target === "so:old1" && d.date === "2025-10-29T13:19:34" && ["var:Height", "var:NDVI Average"].includes(d.variable)), "neither the equal nor the differing value is written");
-    assert.ok(data.some((d: any) => d.target === "so:B2-C1"), "a new plant's values go to its new uri");
+    const imports = writes.filter((w) => w.path.startsWith("/core/data/import?"));
+    assert.deepEqual(imports.map((w) => w.path), ["/core/data/import?provenance=prov%3Anew&experiment=exp%3Aold"]);
+    const rows = csvRows(imports[0].body.csv);
+    assert.equal(rows.flatMap((r) => Object.keys(r).filter((k) => k.startsWith("var:"))).length, 13);
+    const old1 = rows.find((r) => r.object === "http://phis.test/so/old1" && r.date === "2025-10-29T13:19:34+01:00")!;
+    assert.ok(old1 && !("var:Height" in old1) && !("var:NDVI Average" in old1), "neither the equal nor the differing value is written");
+    assert.ok(rows.some((r) => r.object === "http://phis.test/so/B2-C1"), "a new plant's values go to its new uri");
   });
 });
 
@@ -613,7 +633,7 @@ test("POST /api/import/plan offers who made it and who can see it: the device is
   });
 });
 
-test("POST /api/import/run with choices: the provenance names its device and person, a new experiment is shared as chosen, a note of the import goes on the experiment and the provenance", async () => {
+test("POST /api/import/run with choices: values go under the general provenance (made once if PHIS lacks it), the devices are columns, a new experiment is shared as chosen, the person and the sensor go in the note on the experiment", async () => {
   await withServer(async (base) => {
     const writes: { method: string; path: string; body: any }[] = [];
     mockPhisForRun(writes);
@@ -625,23 +645,229 @@ test("POST /api/import/run with choices: the provenance names its device and per
     assert.equal(result.created.note, true);
     const exp = writes.find((w) => w.path === "/core/experiments")!.body;
     assert.deepEqual([exp.is_public, exp.groups], [false, ["grp-1"]], "shared with the group only, not public");
-    assert.deepEqual(writes.find((w) => w.path === "/core/provenances")!.body.prov_agent, [{ uri: "dev-tf", rdf_type: "vocabulary:Device" }, { uri: "dev-other", rdf_type: "vocabulary:Device" }, { uri: "per-1", rdf_type: "vocabulary:Operator" }]);
+    // no PHIS provenance of that name: created once, general, without agents
+    assert.deepEqual(writes.find((w) => w.path === "/core/provenances")!.body, { name: "PlantEye_Parameters", description: "Values from TraitFinder exports.", prov_activity: [{ rdf_type: "http://www.w3.org/ns/prov#Activity" }] });
+    assert.equal(writes.filter((w) => w.path === "/core/provenances").length, 1);
+
+    // PHIS has it (another spelling): reused, nothing created
+    writes.length = 0;
+    const inner = globalThis.fetch;
+    globalThis.fetch = (async (url: string, init?: RequestInit) => (init?.method ?? "GET") === "GET" && /\/core\/provenances\?/.test(url)
+      ? jsonResponse(200, { result: [{ uri: "prov:planteye", name: " plantEye_parameters ", description: "PlantEye values" }] })
+      : inner(url, init)) as typeof fetch;
+    await (await realFetch(`${base}/api/import/run?${q}`, { method: "POST", body: EXPORT() })).text();
+    assert.equal(writes.some((w) => w.path === "/core/provenances"), false);
+    const write = writes.find((w) => w.path.startsWith("/core/data/import?"))!;
+    const importPath = write.path, csv = write.body.csv;
+    assert.match(importPath, /^\/core\/data\/import\?provenance=prov%3Aplanteye&experiment=exp%3Anew$/);
+    // devices are columns; the person and the one sensor are in the annotation, which targets the experiment only
+    assert.match(csv.split("\r\n")[0], /^scientific_object,device,device,date,/);
+    assert.ok(csvRows(csv).every((r) => r.devices.join() === "dev-tf,dev-other"));
     const note = writes.find((w) => w.path === "/core/annotations")!.body;
-    assert.deepEqual(note.targets, ["exp:new", "prov:new"]);
+    assert.deepEqual(note.targets, ["exp:new"]);
     assert.equal(note.motivation, "http://www.w3.org/ns/oa#describing");
-    assert.match(note.description, /^Imported from PlantEye system \(HortControl export\) by the Graph Explorer on \d{4}-\d\d-\d\d\. Files: Sheets\/Trial01_TraitFinder_20260107_PlantEye\.csv\. Written: 5 scientific objects, 1 new germplasm, 1 factor, 5 variables, 15 measured values\./);
+    assert.match(note.description, /Run by .+\. .*PlantEye sensor: A\./);
+    assert.match(note.description, /^Imported from PlantEye system \(HortControl export\) by the Graph Explorer on \d{4}-\d\d-\d\d\. Run by Anna Berg\. PlantEye sensor: A\. Files: Sheets\/Trial01_TraitFinder_20260107_PlantEye\.csv\. Written: 5 scientific objects, 1 new germplasm, 1 factor, 5 variables, 15 measured values\./);
   });
 });
 
-test("POST /api/import/run without choices behaves as before (public, no agents, no note); private is allowed; an unknown device or group is refused before anything is written", async () => {
+test("POST /api/import/plan offers PHIS's general provenances, not the ones an earlier import made for itself, and names the default", async () => {
+  await withServer(async (base) => {
+    mockPhis([]);
+    const plan = await (await realFetch(`${base}/api/import/plan`, { method: "POST", body: EXPORT() })).json();
+    assert.deepEqual(plan.provenance, { options: [{ id: "prov:boxeed", label: "Boxeed_Parameters" }], defaultName: "PlantEye_Parameters" });
+    assert.deepEqual(plan.sensors, ["A"]);
+  });
+});
+
+test("POST /api/import/run: a chosen provenance is used, a new one is made under the given name; an unknown, blank or taken one is refused before anything is written", async () => {
+  await withServer(async (base) => {
+    const writes: { method: string; path: string; body: any }[] = [];
+    mockPhisForRun(writes);
+    const run = (q: Record<string, string>) => realFetch(`${base}/api/import/run?${new URLSearchParams({ species: "agrovoc:barley", ...q })}`, { method: "POST", body: EXPORT() });
+    for (const [q, error] of [
+      [{ provenance: "prov:nope" }, /That provenance isn't in PHIS/],
+      [{ provenance: "prov:legacy" }, /That provenance isn't in PHIS/],
+      [{ newProvenance: "  " }, /Name the new provenance/],
+      [{ newProvenance: "boxeed_parameters" }, /already a provenance named "Boxeed_Parameters"/],
+      [{ provenance: "prov:boxeed", newProvenance: "PlantEye_v2" }, /not both/],
+    ] as const) {
+      const res = await run(q);
+      assert.equal(res.status, 409);
+      assert.match((await res.json()).error, error);
+    }
+    assert.deepEqual(writes, []);
+    await (await run({ provenance: "prov:boxeed" })).text();
+    assert.equal(writes.some((w) => w.path === "/core/provenances"), false);
+    assert.ok(writes.some((w) => w.path.startsWith("/core/data/import?provenance=prov%3Aboxeed&")));
+    writes.length = 0;
+    await (await run({ newProvenance: " PlantEye_v2 " })).text();
+    assert.equal(writes.find((w) => w.path === "/core/provenances")!.body.name, "PlantEye_v2");
+    assert.ok(writes.some((w) => w.path.startsWith("/core/data/import?provenance=prov%3Anew&")));
+  });
+});
+
+// B1-C1 scanned at one time by two sensors, A and B, with different values.
+const TWO_SENSORS = () => makeZip({ [FILE]: `${RAW}\n1:1:1,2025-10-29 13:19:34,B,Olve,G5,15C,13,0.55,1.2,3,97` });
+
+test("two sensors on the same plant and time: both values are kept, each sensor needs its own device, and each row carries it", async () => {
+  await withServer(async (base) => {
+    const writes: { method: string; path: string; body: any }[] = [];
+    mockPhisForRun(writes);
+    const plan = await (await realFetch(`${base}/api/import/plan`, { method: "POST", body: TWO_SENSORS() })).json();
+    assert.deepEqual(plan.sensors, ["A", "B"]);
+    assert.equal(plan.measurements.skipped.contradictions.count, 0);
+    assert.equal(plan.measurements.count, 20);
+    const run = (devices: string[]) => {
+      const q = new URLSearchParams({ species: "agrovoc:barley" });
+      for (const d of devices) q.append("sensorDevice", d);
+      return realFetch(`${base}/api/import/run?${q}`, { method: "POST", body: TWO_SENSORS() });
+    };
+    for (const [devices, error] of [
+      [[], /sensor A/], [["A=dev-tf"], /sensor B/], [["A=dev-tf", "B=nope"], /sensor B/], [["A=dev-tf", "B=dev-tf"], /sensor B/],
+    ] as const) {
+      const res = await run([...devices]);
+      assert.equal(res.status, 409);
+      assert.match((await res.json()).error, error);
+    }
+    assert.deepEqual(writes, []);
+    // sensor A's device also picked as a normal device (the review preselects the matched one): sensor B's rows must not get it
+    const res = await realFetch(`${base}/api/import/run?species=agrovoc%3Abarley&device=dev-tf&sensorDevice=A%3Ddev-tf&sensorDevice=B%3Ddev-other`, { method: "POST", body: TWO_SENSORS() });
+    assert.equal(res.status, 200);
+    await res.text();
+    const rows = csvRows(writes.find((w) => w.path.startsWith("/core/data/import?"))!.body.csv).filter((r) => r.object === "http://phis.test/so/B1-C1");
+    assert.deepEqual(rows.map((r) => [r.devices.join(), r["variables:Height"]]).sort(), [["dev-other", 13], ["dev-tf", 10]]);
+    assert.equal(writes.some((w) => w.path === "/core/annotations"), false, "two sensors are in the values; no note was asked for");
+  });
+});
+
+test("filling in after a stop: with two sensors, a value PHIS already has is skipped and the other sensor's value at the same time is still written", async () => {
+  const { newValues } = await import("../src/import/existing.ts");
+  const v = (sensor: string, value: number) => ({ object: "p", variable: "h", date: "t", value, metadata: { sensor } });
+  const both = [v("A", 10), v("B", 13)];
+  const phis = (...values: [number, string?][]) => new Map([["p|h|t", values.map(([value, device]) => ({ value, devices: device ? [device] : [] }))]]);
+  assert.deepEqual(newValues(both, phis([13])), { fresh: [both[0]], already: 1, differ: [] }, "B was written, A not yet");
+  assert.deepEqual(newValues(both, phis([10], [13])), { fresh: [], already: 2, differ: [] });
+  assert.deepEqual(newValues(both, phis([9], [13])), { fresh: [], already: 1, differ: ["p, h, t: PHIS has 9, the file 10"] });
+  assert.deepEqual(newValues([v("A", 10)], phis([9])), { fresh: [], already: 0, differ: ["p, h, t: PHIS has 9, the file 10"] }, "one sensor: as before");
+  // Equal values, only B in PHIS: by value A would take B's; by device only A is new.
+  const same = [v("A", 10), v("B", 10)];
+  const devices = new Map([["A", "dev:a"], ["B", "dev:b"]]);
+  assert.deepEqual(newValues(same, phis([10, "dev:b"]), devices), { fresh: [same[0]], already: 1, differ: [] });
+  assert.deepEqual(newValues(same, phis([9, "dev:b"]), devices), { fresh: [same[0]], already: 0, differ: ["p, h, t: PHIS has 9, the file 10"] }, "B's own value differs; A is still new");
+  // Values written without a sensor's device (the old JSON path: no devices; a one-sensor import: only a picked one) match by value.
+  assert.deepEqual(newValues([v("A", 10)], phis([10]), devices), { fresh: [], already: 1, differ: [] }, "no devices: not written twice");
+  assert.deepEqual(newValues([v("A", 10)], phis([10, "dev:picked"]), devices), { fresh: [], already: 1, differ: [] }, "a non-sensor device: not written twice");
+  assert.deepEqual(newValues(same, phis([10], [10]), devices), { fresh: [], already: 2, differ: [] });
+  // A value with the sensor's device goes to that sensor first, so the unattributed one is left for the other.
+  assert.deepEqual(newValues(same, phis([10], [10, "dev:a"]), devices), { fresh: [], already: 2, differ: [] });
+  assert.deepEqual(newValues([v("B", 10), v("A", 10)], phis([10], [10, "dev:a"]), devices), { fresh: [], already: 2, differ: [] }, "whichever row comes first");
+  // A's own value differs: that is settled before an equal unattributed value, which is left for B.
+  assert.deepEqual(newValues(same, phis([9, "dev:a"], [10]), devices), { fresh: [], already: 1, differ: ["p, h, t: PHIS has 9, the file 10"] });
+});
+
+// The existing experiment with one value already in PHIS for B1-C1 (so:old1): `rows` as /core/data/search answers.
+function withValuesInPhis(rows: unknown[]) {
+  const inner = globalThis.fetch;
+  globalThis.fetch = (async (url: string, init?: RequestInit) => url.includes("/core/data/search?experiments=")
+    ? jsonResponse(200, { result: rows }) : inner(url, init)) as typeof fetch;
+}
+
+test("two sensors into an existing experiment: a value PHIS has is matched to its sensor by the device it was written with, so with equal values and only sensor B in PHIS, only A is written (plan and run agree)", async () => {
+  await withServer(async (base) => {
+    const writes: { method: string; path: string; body: any }[] = [];
+    mockExistingExperiment(writes);
+    withValuesInPhis([{ target: "so:old1", variable: "var:Height", date: "2025-10-29T13:19:34.000+0100", value: 10, provenance: { uri: "prov:x", prov_was_associated_with: [{ uri: "dev-other", rdf_type: "vocabulary:Device" }] } }]);
+    const file = () => makeZip({ [FILE]: `${RAW}\n1:1:1,2025-10-29 13:19:34,B,Olve,G5,15C,10,0.5,1.2,3,97` }); // B saw what A saw
+    const q = "sensorDevice=A%3Ddev-tf&sensorDevice=B%3Ddev-other";
+    const plan = await (await realFetch(`${base}/api/import/plan?${q}`, { method: "POST", body: file() })).json();
+    assert.deepEqual([plan.measurements.count, plan.measurements.alreadyInPhis], [19, 1]);
+    const res = await realFetch(`${base}/api/import/run?species=${encodeURIComponent("agrovoc:barley")}&${q}`, { method: "POST", body: file() });
+    const lines = (await res.text()).trim().split("\n").map((l) => JSON.parse(l));
+    assert.equal(lines.at(-1).result.created.values, 19, "as the plan said");
+    const rows = csvRows(writes.find((w) => w.path.startsWith("/core/data/import?"))!.body.csv).filter((r) => r.object === "http://phis.test/so/old1");
+    assert.deepEqual(rows.map((r) => [r.devices[0], r["var:Height"]]).sort(), [["dev-other", undefined], ["dev-tf", 10]], "A's height is written; B's is in PHIS");
+  });
+});
+
+test("a reused object with values at the same time under the chosen provenance (from its other experiment) stops the run before anything is written, saying what to do", async () => {
+  await withServer(async (base) => {
+    const writes: { method: string; path: string; body: any }[] = [];
+    mockPhisForRun(writes);
+    mockStanding(writes);
+    const searched: { path: string; body: unknown }[] = [];
+    const inner = globalThis.fetch;
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      const path = url.replace(/^.*\/rest/, "");
+      const variable = url.match(/\/core\/variables\?name=([^&]+)/); // the variables exist, so PHIS can hold values of them
+      if (variable) { const n = decodeURIComponent(variable[1]).replace(/\\/g, ""); return jsonResponse(200, { result: [{ uri: `var:${n}`, name: n }] }); }
+      if (path.startsWith("/core/data/search?provenances=prov%3Aboxeed&")) {
+        searched.push({ path, body: JSON.parse(String(init!.body)) });
+        return jsonResponse(200, { result: [{ target: "so:old-b1c1", variable: "var:Height", date: "2025-10-29T13:19:34.000+0100", value: 7 }] });
+      }
+      return inner(url, init);
+    }) as typeof fetch;
+    const run = (headers: Record<string, string> = {}) => realFetch(`${base}/api/import/run?${barley}&device=dev-tf&provenance=prov%3Aboxeed`, { method: "POST", headers, body: EXPORT() });
+    const res = await run();
+    assert.equal(res.status, 409);
+    assert.match((await res.json()).error, /^1 value of 1 object that already stands there \(B1-C1\) is already in PHIS at the same time under the provenance "Boxeed_Parameters", from another experiment, so PHIS would refuse them\. Choose another provenance, or switch off reusing objects\.$/);
+    assert.deepEqual(searched[0].body, ["so:old-b1c1"], "only the reused objects with values are searched");
+    assert.deepEqual(writes, []);
+    const off = await run(editsHeader({ reuseObjects: false }));
+    assert.equal(off.status, 200);
+    await off.text();
+    assert.ok(writes.some((w) => w.path.startsWith("/core/data/import?provenance=prov%3Aboxeed&")), "with reuse off, the run goes ahead");
+  });
+});
+
+test("a run that stops after making a provenance names it and says to choose it next time", async () => {
+  await withServer(async (base) => {
+    const writes: { method: string; path: string; body: any }[] = [];
+    mockPhisForRun(writes);
+    const inner = globalThis.fetch;
+    globalThis.fetch = (async (url: string, init?: RequestInit) => url.includes("/core/data/import?")
+      ? jsonResponse(200, { result: { dataErrors: { validCSV: false, invalidObjectErrors: { "0": [{ value: "so:x" }] } } } }) : inner(url, init)) as typeof fetch;
+    const res = await realFetch(`${base}/api/import/run?${barley}&newProvenance=PlantEye_v2`, { method: "POST", body: EXPORT() });
+    const { error } = JSON.parse((await res.text()).trim().split("\n").at(-1));
+    assert.match(error, /PHIS refused the data file \(invalidObjectErrors: so:x\)\. It had created the experiment.* It also created the provenance "PlantEye_v2": choose it from the provenance list next time\. Import the same files again/);
+  });
+});
+
+test("a repeat that writes no values adds the note only when it was asked for; a provenance list PHIS cut short is refused", async () => {
+  await withServer(async (base) => {
+    const writes: { method: string; path: string; body: any }[] = [];
+    mockExistingExperiment(writes);
+    const lines = RAW.split("\n").slice(0, 3).join("\n"); // B1-C1 and B1-C2, both already in the experiment
+    const at = { "2025-10-29": "2025-10-29T13:19:34.000+0100", "2025-10-22": "2025-10-22T13:19:34.000+0200" };
+    withValuesInPhis([["so:old1", "2025-10-29", [10, 0.5, 1.2, 3, 97]], ["so:old2", "2025-10-22", [11, 0.6, 1.1, 4, 96]]].flatMap(([target, day, values]) =>
+      (values as number[]).map((value, i) => ({ target, variable: `var:${["Height", "NDVI Average", "Leaf inclination", "Hue [0:25]", "Hue [25:50]"][i]}`, date: at[day as keyof typeof at], value }))));
+    const run = async (q: string) => (await realFetch(`${base}/api/import/run?${barley}&${q}`, { method: "POST", body: makeZip({ [FILE]: lines }) })).text();
+    assert.match(await run("person=per-1"), /"values":0/);
+    assert.equal(writes.some((w) => w.path === "/core/annotations"), false, "a person and one sensor, but nothing new: no note");
+    assert.equal(writes.some((w) => w.path.startsWith("/core/data/import")), false);
+    await run("person=per-1&note=1");
+    assert.equal(writes.filter((w) => w.path === "/core/annotations").length, 1, "asked for: written");
+
+    const inner = globalThis.fetch;
+    globalThis.fetch = (async (url: string, init?: RequestInit) => /\/core\/provenances\?/.test(url)
+      ? jsonResponse(200, { result: [], metadata: { pagination: { totalCount: 20000 } } }) : inner(url, init)) as typeof fetch;
+    const cut = await realFetch(`${base}/api/import/run?${barley}`, { method: "POST", body: EXPORT() });
+    assert.equal(cut.status, 409);
+    assert.match((await cut.json()).error, /more provenances than the portal can read/);
+  });
+});
+
+test("POST /api/import/run without choices: public, no agents, the one sensor still noted on the experiment; private is allowed; an unknown device or group is refused before anything is written", async () => {
   await withServer(async (base) => {
     const writes: { method: string; path: string; body: any }[] = [];
     mockPhisForRun(writes);
     const run = (extra: Record<string, string>) => realFetch(`${base}/api/import/run?${new URLSearchParams({ species: "agrovoc:barley", ...extra })}`, { method: "POST", body: EXPORT() });
-    assert.equal((await run({})).status, 200);
+    assert.equal((await (await run({})).text()).includes('"result"'), true);
     assert.equal(writes.find((w) => w.path === "/core/experiments")!.body.is_public, true);
     assert.equal(writes.find((w) => w.path === "/core/provenances")!.body.prov_agent, undefined);
-    assert.equal(writes.some((w) => w.path === "/core/annotations"), false);
+    const note = writes.find((w) => w.path === "/core/annotations")!.body.description;
+    assert.match(note, /PlantEye sensor: A\./);
+    assert.doesNotMatch(note, /Run by/);
     writes.length = 0;
     assert.equal((await run({ share: "private" })).status, 200);
     const exp = writes.find((w) => w.path === "/core/experiments")!.body;
@@ -904,4 +1130,69 @@ test("GET /api/import/factors lists every factor in PHIS with its unit and level
     const units = await (await realFetch(`${base}/api/import/units`)).json();
     assert.ok(units.some((u: any) => u.name === "DegreeCelsius"));
   });
+});
+
+test("withOffset gives a local time the offset its time zone had then", () => {
+  assert.equal(withOffset("2025-11-25T08:42:23", "Europe/Oslo"), "2025-11-25T08:42:23+01:00");
+  assert.equal(withOffset("2025-07-01T08:00:00", "Europe/Oslo"), "2025-07-01T08:00:00+02:00");
+  assert.equal(withOffset("2025-07-01T08:00:00", "UTC"), "2025-07-01T08:00:00+00:00");
+  assert.equal(withOffset("2025-03-30T01:30:00", "Europe/Oslo"), "2025-03-30T01:30:00+01:00", "just before the clocks go forward");
+  assert.equal(withOffset("2025-10-26T02:30:00", "Europe/Oslo"), "2025-10-26T02:30:00+02:00", "an hour that happens twice: the earlier one");
+  assert.equal(withOffset("2025-03-30T02:30:00", "Europe/Oslo"), "2025-03-30T02:30:00+01:00", "an hour that never happens: the offset from before");
+  assert.equal(withOffset("2025-11-02T01:30:00", "America/New_York"), "2025-11-02T01:30:00-04:00", "twice, west of Greenwich");
+  assert.equal(withOffset("2025-03-09T02:30:00", "America/New_York"), "2025-03-09T02:30:00-05:00", "never, west of Greenwich");
+});
+
+test("dataCsvFiles lays out PHIS's CSV import: device columns, variable columns, two description rows, split by size", () => {
+  const row = { object: "so:a", date: "d1", devices: ["dev:s", "dev:sw"], values: new Map([["v:1", 1.5], ["v:2", 2]]) };
+  const [csv] = dataCsvFiles([row, { object: "so:b", date: "d1", devices: [], values: new Map([["v:2", 3]]) }]);
+  const lines = csv.trimEnd().split("\r\n");
+  assert.equal(lines[0], "scientific_object,device,device,date,v:1,v:2");
+  assert.equal(lines.length, 5);
+  assert.deepEqual(lines.slice(3), ["so:a,dev:s,dev:sw,d1,1.5,2", "so:b,,,d1,,3"]);
+  assert.equal(dataCsvFiles(Array(3).fill(row), 2).length, 2);
+});
+
+test("importDataCsv fails with PHIS's own report when the answer is 200 with errors", async () => {
+  const sent: { url: string; init: RequestInit }[] = [];
+  let dataErrors: Record<string, unknown> = { validCSV: false, tooLargeDataset: false, invalidObjectErrors: {}, invalidDeviceErrors: { "0": [{ value: "dev:x" }] } };
+  globalThis.fetch = (async (url: string, init: RequestInit) => {
+    if (url.endsWith("/security/authenticate")) return jsonResponse(200, { result: { token: "t" } });
+    sent.push({ url, init });
+    return jsonResponse(200, { result: { errors: null, dataErrors } });
+  }) as typeof fetch;
+  try {
+    await assert.rejects(importDataCsv("a,b\r\n", "prov:a/1", "exp:b"), (err: Error) => /invalidDevice.*dev:x/.test(err.message) && !/invalidObject/.test(err.message));
+    assert.equal(sent[0].init.method, "POST");
+    assert.ok(sent[0].url.endsWith("/core/data/import?provenance=prov%3Aa%2F1&experiment=exp%3Ab"), sent[0].url);
+    assert.equal(await ((sent[0].init.body as FormData).get("file") as Blob).text(), "a,b\r\n");
+    dataErrors = { validCSV: false, tooLargeDataset: true };
+    await assert.rejects(importDataCsv("a", "p", "e"), /too many rows/);
+    // validCSV is set after validation; a failure while inserting does not always take it back.
+    dataErrors = { validCSV: true, duplicatedDataErrors: { "0": [{ value: "1" }] } };
+    await assert.rejects(importDataCsv("a", "p", "e"), /duplicatedData.*: 1/);
+    dataErrors = { validCSV: true, tooLargeDataset: true };
+    await assert.rejects(importDataCsv("a", "p", "e"), /too many rows/);
+    dataErrors = { validCSV: false, errorMessage: "CSV file is empty", emptyHeaders: [3] };
+    await assert.rejects(importDataCsv("a", "p", "e"), /CSV file is empty.*emptyHeaders: 3/);
+    dataErrors = { validCSV: false, invalidDeviceErrors: { "0": [{ value: "dev:x" }], "1": [{ value: "dev:x" }], "2": [{ value: "dev:y" }, { value: "dev:z" }, { value: "dev:w" }] } };
+    await assert.rejects(importDataCsv("a", "p", "e"), /invalidDeviceErrors: dev:x, dev:y, dev:z[)]/);
+    dataErrors = { validCSV: true, tooLargeDataset: false, errorMessage: null, emptyHeaders: [], invalidDeviceErrors: {}, duplicatedDataErrors: {} };
+    await importDataCsv("a", "p", "e");
+  } finally {
+    globalThis.fetch = nativeFetch;
+    _resetAuthCacheForTests();
+  }
+});
+
+test("expandUri is compactUri backwards, and leaves a full URI alone", async () => {
+  globalThis.fetch = (async (url: string) => url.endsWith("/security/authenticate") ? jsonResponse(200, { result: { token: "t" } })
+    : jsonResponse(200, { result: { dev: "http://phis.example/id/device/" } })) as typeof fetch;
+  try {
+    assert.equal(await expandUri("dev:x"), "http://phis.example/id/device/x");
+    assert.equal(await expandUri("http://phis.example/other"), "http://phis.example/other");
+  } finally {
+    globalThis.fetch = nativeFetch;
+    _resetAuthCacheForTests();
+  }
 });

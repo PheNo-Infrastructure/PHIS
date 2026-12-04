@@ -57,7 +57,7 @@ const plugin: InstrumentPlugin = {
       objects: names.map((name) => ({ name, rdfType: "vocabulary:Seed", factors: {} })),
       variables, measurements,
       // ponytail: the file name has no time zone; the sorter is in Norway. Shown in the plan.
-      timezone: "Europe/Oslo", source: "Boxeed", warnings: [],
+      timezone: "Europe/Oslo", source: "Boxeed", provenance: "Boxeed_Parameters", warnings: [],
     };
   },
 };

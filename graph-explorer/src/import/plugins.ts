@@ -26,6 +26,7 @@ export type TrialData = {
   measurements?: { object: string; variable: string; date: string; value: string; metadata?: Record<string, string> }[];
   timezone?: string; // IANA, e.g. Europe/Oslo
   source?: string; // the instrument, for the provenance: "TraitFinder"
+  provenance?: string; // the general provenance its values go under ("PlantEye_Parameters"); default "<source>_Parameters"
   // Things the user must see before anything is written (e.g. the files disagree).
   warnings: string[];
 };

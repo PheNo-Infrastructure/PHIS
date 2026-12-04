@@ -245,6 +245,7 @@ body:not([data-view="browse"]) #graphPane { display: none; }
 .import-footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; align-items: center; font-size: 12px; color: var(--ink-faint); }
 .import-footer .btn { white-space: normal; text-align: left; max-width: 100%; }
 .import-footer > span { flex: 1; min-width: 200px; }
+.import-footer #importWhy { flex-basis: 100%; color: var(--warn-ink); }
 .import-progress { flex: 1; display: flex; flex-direction: column; gap: 4px; }
 .import-progress progress { width: 100%; accent-color: var(--accent); }
 
@@ -512,6 +513,9 @@ body:not([data-view="browse"]) #graphPane { display: none; }
 .node-facts b { font-weight: 600; color: var(--ink); margin-right: 4px; }
 
 .rel-group { display: flex; flex-direction: column; gap: 8px; }
+.pv-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 10px; font-size: 12.5px; }
+.pv-import { padding-left: 18px; color: var(--ink-faint); }
+.pv-note { font-size: 12.5px; color: var(--ink-faint); }
 .unlink-intro {
   display: flex;
   align-items: center;
@@ -2453,7 +2457,7 @@ async function deleteExperimentEverything(item, p) {
     if (path[path.length - 1]?.id === item.id) { path = path.slice(0, -1); historyPaths.set(history.state?.n, path); }
     await reloadCategories(["cat-experiments", "cat-scientificobjects", "cat-factors", "cat-provenances"]);
     render();
-    showToast(`Deleted ${result.name}: ${result.deleted + result.removed} scientific objects, ${result.factors} factors${result.unlinked ? `, ${result.unlinked} shared ${result.unlinked === 1 ? "factor" : "factors"} let go (kept)` : ""}${result.kept.length ? `; kept ${result.kept.join(", ")} (still used elsewhere)` : ""}.`, 8000);
+    showToast(`Deleted ${result.name}: ${result.deleted + result.removed} scientific objects, ${result.factors} factors${result.unlinked ? `, ${result.unlinked} shared ${result.unlinked === 1 ? "factor" : "factors"} let go (kept)` : ""}${result.kept.length ? `; kept provenances: ${result.kept.join(", ")}` : ""}.`, 8000);
   } catch (err) {
     showToast(`The delete failed: ${err}`, 8000);
   }
@@ -3521,6 +3525,8 @@ function renderNodeDetail(focusNode, { local } = { local: false }) {
     html += `<div class="rel-group"><div class="rel-label">Relations</div><span style="color:var(--ink-faint); font-size:12.5px;">${msg}</span></div>`;
   }
 
+  if (type === "provenance" && node && !unlinking) html += `<div class="rel-group" id="provValues"></div>`;
+
   els.detailBody.innerHTML = html;
   wireTypeInfo(els.detailBody);
   els.detailBody.querySelectorAll("[data-dtab]").forEach(b => b.addEventListener("click", () => { if (detailTab[focusNode.id] === b.dataset.dtab) return; detailTab[focusNode.id] = b.dataset.dtab; renderDetail(); pushUiState(); }));
@@ -3733,6 +3739,69 @@ function renderNodeDetail(focusNode, { local } = { local: false }) {
   wireChips(els.detailBody);
   if (type === "scientific_object" && !unlinking) loadMeasurements(focusNode.id, focusNode.label, onChipClick);
   if (type === "profile" && node && !unlinking) loadRightsEditor(focusNode.id);
+  if (type === "provenance" && node && !unlinking) loadProvValues(focusNode);
+}
+
+// A provenance's values, per experiment and per import (it is shared, so there is no "delete them all").
+// Kept on the node's cached detail: whatever drops that drops these.
+async function loadProvValues(item) {
+  const node = NODE_DETAIL[item.id], box = () => document.getElementById("provValues");
+  if (!node || !box() || currentDetailId() !== item.id) return;
+  box().innerHTML = `<div class="rel-label">Values</div><span class="pv-note">Counting…</span>`;
+  let v;
+  try { v = await (node.values ??= fetchProvValues(item.id)); }
+  catch (err) {
+    delete node.values;
+    if (NODE_DETAIL[item.id] !== node || !box()) return;
+    box().innerHTML = `<div class="rel-label">Values</div><div class="import-warning">The values couldn't be counted: ${escapeHtml(err.message)} <button class="btn ghost small" id="provValuesRetry">Retry</button></div>`;
+    document.getElementById("provValuesRetry").addEventListener("click", () => loadProvValues(item));
+    return;
+  }
+  if (NODE_DETAIL[item.id] !== node || !box() || currentDetailId() !== item.id) return; // the user moved on
+  const row = (text, label, cls, e, i) => `<div class="pv-row${i ? " pv-import" : ""}"><span>${text}</span><button class="btn ${cls} small" data-exp="${escapeHtml(e.experiment)}"${i ? ` data-batch="${escapeHtml(i.batch)}"` : ""}>${label}</button></div>`;
+  const elsewhere = v.total - v.experiments.reduce((n, e) => n + e.count, 0);
+  box().innerHTML = `<div class="rel-label">Values</div>`
+    + v.experiments.map(e => row(`<b>${escapeHtml(e.name)}</b> ${valuesText(e.count)}`, "Delete these values", "warn", e)
+      + e.imports.map(i => row(`${escapeHtml(importDate(i))} ${valuesText(i.count)}`, "Undo this import", "ghost", e, i)).join("")).join("")
+    + (v.total ? "" : `<span class="pv-note">No measured values.</span>`)
+    + (elsewhere > 0 ? `<span class="pv-note">${valuesText(elsewhere)} in no experiment listed here: delete them in PHIS.</span>` : "");
+  box().querySelectorAll("button[data-exp]").forEach(b => b.addEventListener("click", () => deleteProvValues(item, b.dataset.exp, b.dataset.batch)));
+}
+const valuesText = n => `${n.toLocaleString("en")} measured value${n === 1 ? "" : "s"}`;
+const importDate = i => i.issued.slice(0, 16).replace("T", " ") || "Import";
+const currentDetailId = () => (detailPath.at(-1) ?? currentPane()).id;
+async function fetchProvValues(id) {
+  const res = await fetch(`api/provenance-values?id=${encodeURIComponent(id)}`);
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error || String(res.status));
+  return body;
+}
+// Counted again right now (values may have been added since the page opened), then its own confirm.
+async function deleteProvValues(item, experiment, batch) {
+  const buttons = () => document.querySelectorAll("#provValues button");
+  buttons().forEach(b => b.disabled = true);
+  try {
+    const fresh = await fetchProvValues(item.id);
+    if (currentDetailId() !== item.id) return;
+    if (NODE_DETAIL[item.id]) NODE_DETAIL[item.id].values = fresh;
+    const e = fresh.experiments.find(x => x.experiment === experiment), i = batch && e?.imports.find(x => x.batch === batch);
+    if (!e || (batch && !i)) { showToast("Those values are already gone.", 3000); return; }
+    const what = batch
+      ? `Undo the import of ${importDate(i)} in ${e.name}? This deletes its ${valuesText(i.count)} of ${item.label}.`
+      : `Delete ${valuesText(e.count)} of ${item.label} in ${e.name}?`;
+    if (!confirm(`${what} Measured values are research data: they can't be recovered.`)) return;
+    const res = await fetch(`api/provenance-values?id=${encodeURIComponent(item.id)}&experiment=${encodeURIComponent(experiment)}${batch ? `&batch=${encodeURIComponent(batch)}` : ""}&expected=${(batch ? i : e).count}`, { method: "DELETE" });
+    const body = await res.json().catch(() => ({}));
+    Object.keys(MEASUREMENTS).forEach(k => delete MEASUREMENTS[k]);
+    delete NODE_DETAIL[item.id];
+    deleteBlockedShown = null;
+    await loadNodeDetail(item);
+    showToast(res.ok ? `Deleted ${valuesText(body.deleted)}.` : (body.error || `It didn't work (${res.status}).`), res.ok ? 3000 : 6000);
+  } catch (err) {
+    showToast(`It didn't work: ${err.message || err}`, 6000);
+  } finally {
+    if (NODE_DETAIL[item.id]) loadProvValues(item); // redraws the rows, enabled again
+  }
 }
 
 // A plant's measured values in each experiment box: variables × scan dates, one row per variable
@@ -5554,38 +5623,100 @@ function flipIfCramped(menu) {
 function openImport(opts = {}) { importSession = opts; if (view === "import") renderPage(); else showView("import"); }
 function wireImportPage(opts) {
   const close = () => { importSession = null; renderPage(); };
-  const CHOICE_IDS = ["importSpecies", "importNewSpecies", "importPerson", "importShare"];
+  const CHOICE_IDS = ["importSpecies", "importNewSpecies", "importPerson", "importShare", "importProvenance", "importNewProvenance"];
+  // The chosen sensor devices go with every re-plan: with them, the count of values already in PHIS matches what the run writes.
+  const planUrl = () => { const q = new URLSearchParams(sensorChoices().map((c) => ["sensorDevice", c])); return `api/import/plan${q.size ? `?${q}` : ""}`; };
+  // Only the latest re-plan is shown; what the ones it overtook asked to change travels with it.
+  let asked = 0, askedPatch = {}, pending = false;
+  // A new plan with patch applied. latest: no later request overtook this one; only the latest may be shown.
+  const ask = async (f, patch) => {
+    const mine = ++asked;
+    pending = true;
+    askedPatch = { ...askedPatch, ...patch };
+    const candidate = { ...importEdits, ...askedPatch };
+    for (const k of Object.keys(candidate)) if (candidate[k] === undefined) delete candidate[k];
+    let body = null, error = "";
+    try {
+      const r = await fetch(planUrl(), { method: "POST", headers: importHeaders(f, candidate), body: f });
+      const answer = await r.json();
+      if (r.ok) body = answer; else error = answer.error || `Couldn't update the counts (${r.status}).`;
+    } catch {
+      error = "Couldn't update the counts";
+    }
+    const latest = mine === asked;
+    if (latest) pending = false;
+    if (latest && body) { askedPatch = {}; importEdits = candidate; }
+    return { latest, body, error };
+  };
+  // What went wrong, above the footer; retry adds a "Try again" button.
+  let refusal = ""; // why the server turned the last run down; shown once the plan has been read again
+  const showProblem = (message, retry) => {
+    const box = document.createElement("div");
+    box.className = "import-warning import-problem";
+    box.textContent = message;
+    if (retry) {
+      box.insertAdjacentHTML("beforeend", ` <button type="button" class="btn small">Try again</button>`);
+      box.querySelector("button").addEventListener("click", retry);
+    }
+    document.getElementById("importFooter")?.before(box);
+  };
   // Applying an edit asks the server for a new plan; what was already chosen in the dialog is kept.
   const render = (f, plan) => {
     const out = document.getElementById("importPlan");
-    const kept = Object.fromEntries(CHOICE_IDS.map((id) => [id, document.getElementById(id)?.value]));
+    const ids = [...CHOICE_IDS, ...[...document.querySelectorAll("#importPlan select[data-sensor]")].map((s) => s.id)];
+    const kept = Object.fromEntries(ids.map((id) => [id, document.getElementById(id)?.value]));
     const note = document.getElementById("importNote")?.checked;
     importPickedDevices = document.getElementById("importDevice") ? [...document.querySelectorAll("#importDevice [data-id]")].map((c) => c.dataset.id) : null;
     if (opts.inSetup) paintSetupPlan(out, plan, opts.into); else out.innerHTML = importPlanHtml(plan);
-    for (const id of CHOICE_IDS) { const el = document.getElementById(id); if (el && kept[id] !== undefined && [...(el.options ?? [{ value: kept[id] }])].some((o) => o.value === kept[id])) el.value = kept[id]; }
+    for (const id of Object.keys(kept)) { const el = document.getElementById(id); if (el && kept[id] !== undefined && [...(el.options ?? [{ value: kept[id] }])].some((o) => o.value === kept[id])) el.value = kept[id]; }
     if (note !== undefined && document.getElementById("importNote")) document.getElementById("importNote").checked = note;
+    if (refusal && !pending) { showProblem(refusal); refusal = ""; }
+    // Run is off while a new plan is on its way: not on the old count, and not without an edit (names become permanent URIs).
+    const holdRun = () => {
+      const run = document.getElementById("importRunBtn");
+      if (run) { run.dataset.planning = "1"; run.disabled = true; setRunWhy(run, "Updating the counts…"); }
+    };
     // A change that decides what the plan finds in PHIS (the device -> its facility -> what already stands there, or the reuse switch) asks for a new plan.
     const replan = async (patch) => {
-      const candidate = { ...importEdits, ...patch };
-      for (const k of Object.keys(candidate)) if (candidate[k] === undefined) delete candidate[k];
-      const r = await fetch("api/import/plan", { method: "POST", headers: importHeaders(f, candidate), body: f });
-      if (!r.ok) return; // what is shown stays
-      importEdits = candidate;
-      render(f, await r.json());
+      holdRun();
+      const { latest, body, error } = await ask(f, patch);
+      if (!latest) return;
+      render(f, body ?? plan); // refused: the plan shown before stays, with the reason
+      if (body) return;
+      // With sensor devices the shown count depends on the answer, so nothing runs until a re-plan succeeds.
+      const shown = document.getElementById("importRunBtn");
+      if (shown && plan.sensors?.length > 1) { shown.dataset.stale = "1"; shown.disabled = true; setRunWhy(shown, STALE_COUNTS); }
+      showProblem(error, () => replan({}));
     };
-    wireImportRun(f, plan, close, (ids) => replan({ devices: ids }));
+    // A run starts: no old problem or "Try again" stays beside it, nothing can ask for a new plan, and an answer still on its way is not drawn.
+    const started = () => {
+      asked++; pending = false;
+      out.querySelectorAll(".import-problem, .import-editor").forEach((el) => el.remove());
+      out.querySelectorAll(".import-section.editing").forEach((el) => el.classList.remove("editing"));
+      out.querySelectorAll(".import-edit, #importUndoEdits, #importReuse").forEach((el) => { el.disabled = true; });
+    };
+    // The run answered with an error status: refused before writing, or stopped before its first progress line. The review comes back
+    // with what was chosen, the plan is read again (counts and provenances as they are now), then the server's reason.
+    const refused = (message) => { render(f, plan); refusal = message; replan({}); };
+    wireImportRun(f, plan, close, (ids) => replan({ devices: ids }), started, refused);
+    out.querySelectorAll("select[data-sensor]").forEach((el) => el.addEventListener("change", () => replan({})));
     document.getElementById("importReuse")?.addEventListener("change", (e) => replan({ reuseObjects: e.target.checked ? undefined : false }));
-    wireImportEditing(plan, async (candidate) => {
-      const r = await fetch("api/import/plan", { method: "POST", headers: importHeaders(f, candidate), body: f });
-      const body = await r.json();
-      if (!r.ok) return body.error || `Couldn't apply that (${r.status}).`;
-      importEdits = candidate;
-      render(f, body);
-      return null;
+    wireImportEditing(plan, async (edited) => {
+      // Only what this Save changed goes on top of what a pending re-plan asked, so neither undoes the other.
+      const changed = Object.fromEntries(Object.keys({ ...plan.edits, ...edited }).filter((k) => JSON.stringify(edited[k]) !== JSON.stringify(plan.edits?.[k])).map((k) => [k, edited[k]]));
+      const overtook = pending;
+      holdRun();
+      const { latest, body, error } = await ask(f, changed);
+      if (body) { if (latest) render(f, body); return null; } // overtaken: the later re-plan carries the edit and draws
+      for (const k of Object.keys(changed)) delete askedPatch[k];
+      if (latest && overtook) { await replan({}); showProblem(error); } // the re-plan this Save overtook is asked again
+      else if (latest) document.getElementById("importRunBtn")?.release();
+      return error;
     });
   };
   const readFile = async (f) => {
     const out = document.getElementById("importPlan");
+    asked++; askedPatch = {}; pending = false; refusal = ""; // a re-plan of the file before this one is not shown
     if (!opts.resume) importEdits = opts.into ? { experiment: { name: opts.into.label } } : {};
     if (!f) { out.innerHTML = ""; return; }
     importSession = { ...opts, live: true }; // from now on the page keeps what it shows
@@ -5614,6 +5745,17 @@ const importHeaders = (f, edits = importEdits) => ({
   ...(/\.csv$/i.test(f.name) ? { "Content-Type": "text/csv", "X-File-Name": encodeURIComponent(f.name) } : { "Content-Type": "application/zip" }),
   ...(Object.keys(edits).length ? { "X-Import-Edits": encodeURIComponent(JSON.stringify(edits)) } : {}),
 });
+
+// "<sensor>=<device uri>" for each sensor that has its device chosen in the review.
+const sensorChoices = () => [...document.querySelectorAll("#importPlan select[data-sensor]")].filter((s) => s.value).map((s) => `${s.dataset.sensor}=${s.value}`);
+
+const STALE_COUNTS = "The counts weren't updated: use Try again.";
+// Why Run is off, on the button and in words in the footer.
+function setRunWhy(btn, why) {
+  btn.title = why;
+  const el = document.getElementById("importWhy");
+  if (el) { el.textContent = why; el.hidden = !why; }
+}
 
 // Variables the review lets you rename: the new ones, plus any already renamed (so a rename can be undone).
 function editableVariables(p) {
@@ -5859,9 +6001,25 @@ function importChoicesHtml(p) {
       <select id="importPerson"><option value="">No one</option>${opts(o.persons)}</select>
       ${p.experiment.exists ? "" : `<label for="importShare">Who can see the new experiment</label>
       <select id="importShare"><option value="public">Everyone in PHIS (public)</option><option value="private">Only this app's account (private)</option>${o.groups.map(g => `<option value="${escapeHtml(g.id)}">Only the group ${escapeHtml(g.label)}</option>`).join("")}</select>`}
-      <label class="import-check"><input type="checkbox" id="importNote" checked> <span>Record this import as an annotation on the experiment${p.measurements?.count ? " and the provenance" : ""} (files, what was written, what was left out, warnings)</span></label>
+      ${provenanceHtml(p)}
+      ${(p.sensors ?? []).length > 1 ? `${p.sensors.map(s => `<label for="importSensor-${escapeHtml(s)}">Sensor ${escapeHtml(s)}</label>
+      <select id="importSensor-${escapeHtml(s)}" data-sensor="${escapeHtml(s)}"><option value="">Choose a device…</option>${opts(o.devices)}</select>`).join("")}
+      <p class="import-note">More than one PlantEye sensor measured these values: choose each one's device, a different one for each.</p>
+      <p class="import-note">Device not listed? Add it under Browse &gt; Devices, then choose the file again.</p>` : ""}
+      <label class="import-check"><input type="checkbox" id="importNote" checked> <span>Record this import as an annotation on the experiment (files, what was written, what was left out, warnings)</span></label>
+      <p class="import-note">Who ran it and the sensor are recorded in that annotation, so it is written whenever either is known.</p>
     </div>
   </div>`;
+}
+
+// The general provenance the values go under. Nothing sent (value "") = the instrument's own, made if PHIS lacks it.
+function provenanceHtml(p) {
+  const pr = p.provenance;
+  if (!pr || !p.measurements?.count) return "";
+  return `<label for="importProvenance">Provenance</label>
+      <div><select id="importProvenance">${pr.matched ? "" : `<option value="">New: ${escapeHtml(pr.defaultName)}</option>`}${pr.options.map(x => `<option value="${escapeHtml(x.id)}"${x.id === pr.matched ? " selected" : ""}>${escapeHtml(x.label)}</option>`).join("")}<option value="__new__">New...</option></select>
+        <input id="importNewProvenance" type="text" placeholder="Name of the new provenance" aria-label="Name of the new provenance" hidden></div>
+      <p class="import-note" id="importNewProvenanceNote" hidden>A new provenance is for a change in how values are calculated, not for a new date or site.</p>`;
 }
 
 // Objects that already stand in the same place (same type, name, facility and position) join this experiment as the same objects.
@@ -5948,10 +6106,10 @@ function importFooterHtml(p) {
     : [`create ${andList(parts)}`];
   if (!label.length) return `<span>Everything in these files is already in PHIS. Nothing to do.</span>`;
   const text = andList(label);
-  return `<span>Nothing has been written to PHIS yet.${p.experiment.exists ? "" : " A new experiment is public unless you choose otherwise above."}</span><button class="btn primary" id="importRunBtn">${escapeHtml(text[0].toUpperCase() + text.slice(1))}</button>`;
+  return `<span>Nothing has been written to PHIS yet.${p.experiment.exists ? "" : " A new experiment is public unless you choose otherwise above."}</span><div id="importWhy" hidden></div><button class="btn primary" id="importRunBtn">${escapeHtml(text[0].toUpperCase() + text.slice(1))}</button>`;
 }
 
-function wireImportRun(file, plan, close, onDevices) {
+function wireImportRun(file, plan, close, onDevices, onStart, onRefused) {
   const btn = document.getElementById("importRunBtn");
   if (!btn) return;
   const species = document.getElementById("importSpecies");
@@ -5971,17 +6129,31 @@ function wireImportRun(file, plan, close, onDevices) {
     if (plan.places?.count) onDevices?.(ids); // the facility decides what already stands there
   };
   deviceBox?.addEventListener("click", (e) => { e.target.closest(".import-chip button")?.parentElement.remove(); refreshPlaces(); });
+  const provenance = document.getElementById("importProvenance"), newProvenance = document.getElementById("importNewProvenance");
+  const sensors = [...document.querySelectorAll("#importPlan select[data-sensor]")];
   const sync = () => {
     const adding = !!species && species.value === "__new__";
     if (newSpecies) newSpecies.hidden = !adding;
-    btn.disabled = !!species && (!species.value || (adding && !newSpecies.value.trim()));
-    btn.title = btn.disabled ? (adding ? "Type the name of the new species first" : "Choose the species for the new germplasm first") : "";
+    const naming = provenance?.value === "__new__";
+    if (provenance) newProvenance.hidden = document.getElementById("importNewProvenanceNote").hidden = !naming;
+    const why = btn.dataset.planning ? "Updating the counts…" : btn.dataset.stale ? STALE_COUNTS
+      : species && (!species.value || (adding && !newSpecies.value.trim())) ? (adding ? "Type the name of the new species first" : "Choose the species for the new germplasm first")
+      : naming && !newProvenance.value.trim() ? "Type the name of the new provenance first"
+      : sensors.some(s => !s.value) ? "Choose the device of each sensor first"
+      : new Set(sensors.map(s => s.value)).size < sensors.length ? "Each sensor needs its own device" : "";
+    btn.disabled = !!why;
+    setRunWhy(btn, why);
   };
   species?.addEventListener("change", () => { sync(); if (!newSpecies.hidden) newSpecies.focus(); });
   newSpecies?.addEventListener("input", sync);
+  provenance?.addEventListener("change", () => { sync(); if (!newProvenance.hidden) newProvenance.focus(); });
+  newProvenance?.addEventListener("input", sync);
+  sensors.forEach(s => s.addEventListener("change", sync));
+  btn.release = () => { delete btn.dataset.planning; sync(); };
   sync();
   btn.addEventListener("click", async () => {
     const footer = document.getElementById("importFooter");
+    onStart();
     if (species) species.disabled = true;
     if (newSpecies) newSpecies.disabled = true;
     // The server streams one line per write (NDJSON), so the bar shows real progress; closing the
@@ -5997,13 +6169,17 @@ function wireImportRun(file, plan, close, onDevices) {
         if (el && el.value) q.set(key, el.value);
         if (el) el.disabled = true;
       }
+      if (provenance?.value === "__new__") q.set("newProvenance", newProvenance.value.trim());
+      else if (provenance?.value) q.set("provenance", provenance.value);
+      for (const c of sensorChoices()) q.append("sensorDevice", c);
+      for (const el of [provenance, newProvenance, ...sensors]) if (el) el.disabled = true;
       const noteBox = document.getElementById("importNote");
       if (noteBox?.checked) q.set("note", "1");
       if (noteBox) noteBox.disabled = true;
       const res = await fetch(`api/import/run${q.size ? `?${q}` : ""}`, { method: "POST", headers: importHeaders(file), body: file });
       if (!res.ok) {
         const b = await res.json().catch(() => ({}));
-        footer.innerHTML = `<div class="import-warning">${escapeHtml(b.error || `The import failed (${res.status}).`)}</div>`;
+        if (footer.isConnected) onRefused(b.error || `The import failed (${res.status}).`);
         return;
       }
       let body = null, failed = null, buf = "";

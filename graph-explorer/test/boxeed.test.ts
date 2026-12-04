@@ -28,6 +28,7 @@ test("parse: name, start date and measuring time come from the file name; Oslo t
   assert.deepEqual(t.experiment, { name: "RFP sort_arenosa_v4 – Boxeed – 2025-12-05", startDate: "2025-12-05" });
   assert.equal(t.timezone, "Europe/Oslo");
   assert.equal(t.source, "Boxeed");
+  assert.equal(t.provenance, "Boxeed_Parameters", "the general provenance the values go under");
   assert.ok(t.measurements!.every((m) => m.date === "2025-12-05T11:20:45"));
 });
 

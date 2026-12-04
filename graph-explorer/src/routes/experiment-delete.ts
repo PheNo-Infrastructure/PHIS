@@ -3,6 +3,7 @@ import type { RouteHandler } from "../http.ts";
 import { NODE_TYPES, updateNode } from "../node-types.ts";
 import { experimentsOfFactor, factorsOf, madeIn } from "../experiment-factors.ts";
 import { objectsElsewhere } from "./elsewhere.ts";
+import { isPerImportProvenance } from "../import/measurements.ts";
 
 const enc = encodeURIComponent;
 // The name is typed to confirm, and names carry dashes like "–" that few keyboards have: every kind of dash counts as "-",
@@ -13,7 +14,7 @@ export const sameTypedName = (a: string, b: string) => {
 };
 const AT_ONCE = 4; // deletes in flight: each costs OpenSILEX CPU, like the import's writes
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en")} ${n === 1 ? one : many}`;
-const countValues = async (query: string) => Number((await authedPost(`/core/data/count?${query}&count_limit=10000000`, [])).result) || 0;
+export const countValues = async (query: string) => Number((await authedPost(`/core/data/count?${query}&count_limit=10000000`, [])).result) || 0;
 
 // Everything an experiment's "delete it and everything in it" would remove, counted right now.
 // Objects also in another experiment are only taken out of this one; shared things (germplasm, variables, groups) stay.
@@ -35,9 +36,9 @@ async function look(id: string) {
   }
   const provenances = (await authedGet(`/core/experiments/${enc(id)}/provenances?page_size=500`)).result;
   const variables = values ? (await authedGet(`/core/experiments/${enc(id)}/variables`)).result : [];
-  // Notes about the experiment or its provenances (the import keeps one).
+  // Notes about the experiment or the per-import provenances that may go with it; general provenances are kept.
   const notes = new Map<string, Record<string, unknown>>();
-  for (const uri of [id, ...provenances.map((p) => String(p.uri))]) for (const n of (await authedGet(`/core/annotations?target=${enc(uri)}&page_size=200`)).result) notes.set(String(n.uri), n);
+  for (const uri of [id, ...provenances.filter(isPerImportProvenance).map((p) => String(p.uri))]) for (const n of (await authedGet(`/core/annotations?target=${enc(uri)}&page_size=200`)).result) notes.set(String(n.uri), n);
   return { exp, name: String(exp.name ?? id), objects, isTray, elsewhere, values, factors, linkedIn, blocked, provenances, variables, notes: [...notes.values()] };
 }
 // A note about what has just been deleted: gone if that was all it was about, otherwise it loses those targets.
@@ -103,10 +104,10 @@ export const handleExperimentDelete: RouteHandler = async (req, res, { pathname,
       await authedDelete(`/core/data?experiment=${enc(id)}&variable=${enc(String(v.uri))}`);
       tick(`Deleting measured values: variable ${++cleared.variables} of ${l.variables.length}`);
     }
-    // 2. Provenances that now describe nothing (one shared with another experiment's values stays).
+    // 2. Per-import provenances that now describe nothing. General ones, and any with values elsewhere, stay.
     let seen = 0;
     for (const p of l.provenances) {
-      if (await countValues(`provenances=${enc(String(p.uri))}`)) cleared.kept.push(String(p.name ?? p.uri));
+      if (!isPerImportProvenance(p) || await countValues(`provenances=${enc(String(p.uri))}`)) cleared.kept.push(String(p.name ?? p.uri));
       else { await authedDelete(`/core/provenances/${enc(String(p.uri))}`); cleared.provenances++; goneProvenances.push(String(p.uri)); }
       tick(`Cleaning up provenances: ${++seen} of ${l.provenances.length}`);
     }

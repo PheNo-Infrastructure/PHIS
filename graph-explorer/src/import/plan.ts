@@ -10,7 +10,7 @@ import { missingTerms } from "./ontology.ts";
 import { deviceFacilities, findStanding, withoutPlace } from "./places.ts";
 import { resolveVariables } from "./variables.ts";
 import { groupSummary, resolveGroups } from "./variable-groups.ts";
-import { checkMeasurements } from "./measurements.ts";
+import { checkMeasurements, isPerImportProvenance } from "./measurements.ts";
 import { compareObjects, newValues, readExperiment, valuesIn, type Experiment } from "./existing.ts";
 
 const enc = encodeURIComponent;
@@ -40,7 +40,8 @@ function fillWhat(fills: Awaited<ReturnType<typeof compareObjects>>["fills"]) {
 const byNumberThenText = (a: string, b: string) => (Number(a) - Number(b)) || a.localeCompare(b);
 
 // Plan and run both start here, so what is written is exactly what was shown.
-export async function prepare(files: Files, edits?: Edits) {
+// sensorDevices: each sensor's device once chosen (sensor -> device uri); with them, values already in PHIS are told apart by device.
+export async function prepare(files: Files, edits?: Edits, sensorDevices?: Record<string, string>) {
   const plugins = await instrumentPlugins();
   const plugin = plugins.find((p) => p.detect(files));
   if (!plugin) {
@@ -128,10 +129,14 @@ export async function prepare(files: Files, edits?: Edits) {
   const variables = await resolveVariables(trial.variables ?? []);
   const variableGroupPlans = await resolveGroups(trial.variableGroups ?? []);
   const measurements = checkMeasurements(trial.measurements ?? []);
+  const sensors = [...new Set(measurements.values.map((v) => v.metadata?.sensor).filter((s): s is string => !!s))].sort();
+  const sensorDevice = sensors.length > 1 && sensorDevices
+    ? new Map(await Promise.all(Object.entries(sensorDevices).filter(([s]) => sensors.includes(s)).map(async ([s, d]) => [s, await compactUri(d)] as const)))
+    : undefined;
   // In an existing experiment, values PHIS already has (same object, variable and time) aren't written again.
   const timezone = trial.timezone ?? "UTC";
   const against = experiment && measurements.values.length
-    ? newValues(measurements.values, await valuesIn(experiment, new Map(variables.existing.map((v) => [v.name, v.id])), timezone))
+    ? newValues(measurements.values, await valuesIn(experiment, new Map(variables.existing.map((v) => [v.name, v.id])), timezone), sensorDevice)
     : { fresh: measurements.values, already: 0, differ: [] as string[] };
 
   const levels = new Map<string, Set<string>>();
@@ -146,6 +151,14 @@ export async function prepare(files: Files, edits?: Edits) {
     : [];
   const persons = (await authedGet("/security/persons?page_size=500")).result.map((p) => ({ id: String(p.uri), label: personName(p) })).sort(byLabel);
   const groups = (await authedGet("/security/groups?page_size=500")).result.map((g) => ({ id: String(g.uri), label: String(g.name ?? g.uri) })).sort(byLabel);
+  // The general provenance the values go under: the instrument's own by name if PHIS has it. Ones an earlier import made for itself aren't offered.
+  const provenancePage = await authedGet("/core/provenances?page_size=10000");
+  // More than one page: a provenance of the default name could be missed and made twice, so the run refuses (run.ts).
+  const provenancesCut = (provenancePage.metadata?.pagination?.totalCount ?? 0) > provenancePage.result.length;
+  const provenances = provenancePage.result.map((p) => ({ id: String(p.uri), label: String(p.name ?? p.uri), legacy: isPerImportProvenance(p) }));
+  const defaultName = trial.provenance ?? `${trial.source ?? plugin.label}_Parameters`;
+  const provenanceOptions = provenances.filter((p) => !p.legacy).map(({ id, label }) => ({ id, label })).sort(byLabel);
+  const matchedProvenance = provenanceOptions.find((p) => same(p.label, defaultName))?.id;
 
   const plan = {
     instrument: plugin.label,
@@ -200,6 +213,9 @@ export async function prepare(files: Files, edits?: Edits) {
     // Where the objects stand: recorded only when a chosen device stands in a facility in PHIS (its facility is on the device).
     places: { count: placed + unplaced.length, facility, ...(unplaced.length ? { existing: unplaced.length } : {}) },
     options: { devices: devices.map((d) => (facilityOf.has(d.id) ? { ...d, facility: facilityOf.get(d.id) } : d)), persons, groups, ...(matched.length === 1 ? { matchedDevice: matched[0].id, matchedBecause: trial.source } : {}) },
+    provenance: { options: provenanceOptions, ...(matchedProvenance ? { matched: matchedProvenance } : {}), defaultName },
+    // The PlantEye sensors in the values: with two or more, each needs its own device.
+    sensors,
     // What the file itself called things (the page keys its edits by these) and the edits applied.
     original: { experiment: original.experiment, ...namesIn(original), codes: original.germplasmCodes ?? {} },
     edits: edits ?? {},
@@ -208,9 +224,9 @@ export async function prepare(files: Files, edits?: Edits) {
     warnings,
   };
   Object.assign(plan, { invalidNames: invalidFactorNames(plan.factors) });
-  return { trial, plan, variables, variableGroupPlans, values: against.fresh, experiment, fills: compared.fills, reused: standing.found, unplaced };
+  return { trial, plan, variables, variableGroupPlans, values: against.fresh, experiment, fills: compared.fills, reused: standing.found, unplaced, source: trial.source ?? plugin.label, provenanceNames: provenances.map((p) => p.label), provenancesCut };
 }
 
-export async function buildPlan(files: Files, edits?: Edits) {
-  return (await prepare(files, edits)).plan;
+export async function buildPlan(files: Files, edits?: Edits, sensorDevices?: Record<string, string>) {
+  return (await prepare(files, edits, sensorDevices)).plan;
 }

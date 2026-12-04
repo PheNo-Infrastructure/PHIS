@@ -99,6 +99,11 @@ export async function authedPost(urlPath: string, body: unknown): Promise<{ resu
   }) as Promise<{ result: string }>;
 }
 
+// A multipart POST (file imports). fetch sets the Content-Type, boundary included.
+export async function authedPostForm(urlPath: string, form: FormData): Promise<{ result: unknown }> {
+  return authedFetch(urlPath, { method: "POST", body: form }) as Promise<{ result: unknown }>;
+}
+
 export async function authedPut(urlPath: string, body: unknown): Promise<{ result: string }> {
   return authedFetch(urlPath, {
     method: "PUT",
@@ -128,17 +133,26 @@ export async function authedDelete(urlPath: string): Promise<void> {
 // AFTER a successful POST, and reporting failure for a node that exists invites a duplicate
 // on retry — worst case the id stays uncompacted (the old behaviour) and the next try refetches.
 let nameSpaces: Promise<[string, string][]> | null = null;
+function nameSpaceTable(): Promise<[string, string][]> {
+  return (nameSpaces ??= authedGetOne("/ontology/name_space").then(
+    (r) => Object.entries(r.result as Record<string, string>).sort((a, b) => b[1].length - a[1].length),
+    (err) => { nameSpaces = null; throw err; }
+  ));
+}
 export async function compactUri(uri: string): Promise<string> {
   try {
-    nameSpaces ??= authedGetOne("/ontology/name_space").then((r) =>
-      Object.entries(r.result as Record<string, string>).sort((a, b) => b[1].length - a[1].length)
-    );
-    const hit = (await nameSpaces).find(([, ns]) => uri.startsWith(ns));
+    const hit = (await nameSpaceTable()).find(([, ns]) => uri.startsWith(ns));
     return hit ? `${hit[0]}:${uri.slice(hit[1].length)}` : uri;
   } catch {
-    nameSpaces = null;
     return uri;
   }
+}
+
+// compactUri backwards, for PHIS inputs that only take full URIs. Unlike it, this throws when the table can't be read:
+// it runs before a write.
+export async function expandUri(uri: string): Promise<string> {
+  const hit = (await nameSpaceTable()).find(([prefix]) => uri.startsWith(`${prefix}:`));
+  return hit ? hit[1] + uri.slice(hit[0].length + 1) : uri;
 }
 
 // Wraps a mutating route's OpenSILEX call: an OpenSilexError becomes a clean response
