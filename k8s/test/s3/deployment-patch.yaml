@@ -1,9 +1,0 @@
-# kubectl patch deploy opensilex -n phis-test --patch-file k8s/test/s3/deployment-patch.yaml
-spec:
-  template:
-    spec:
-      containers:
-        - name: opensilex
-          envFrom:
-            - secretRef:
-                name: s3-credentials
