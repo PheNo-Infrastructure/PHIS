@@ -1,6 +1,10 @@
 # General provenances in the import
 
-Status: design approved 2026-12-04. Undo by batch tested and works; sensor decided; ready for a plan.
+Status: built on `graph-explorer/general-provenance` and verified on phis-test 2026-12-04 (throwaway ZZ data, all removed,
+counts back to before): import under a general provenance with a listed device, counts per batch, second scan date, undo
+of one import, repeats write nothing, two sensors on two devices, Oslo offsets across the DST change, experiment delete
+keeps the provenance. Found and fixed live: PHIS drops the batch history with a `batch_uri` delete, so undo now reads the
+stored file first. Not merged; merging to `main` deploys and is the owner's call.
 
 ## Why
 
@@ -45,7 +49,8 @@ one per processing level. The import should build on those.
 - The import answers 200 also when it carries a report of errors: read `dataErrors`, not only the status.
 - Each CSV import leaves a document (a zip of the CSV). Deleting the values or the batch history does not remove
   it; undo has to delete it too. Deleting the batch history after `DELETE ... batch_uri` answered 500 once and
-  200 once.
+  200 once; on 2026-12-04 the `DELETE ... batch_uri` itself removed the history (then 404), so the document's uri
+  must be read before the values are deleted.
 
 ## What CSV import cannot carry (upstream 1.5.9 source, and validation on phis-test)
 
