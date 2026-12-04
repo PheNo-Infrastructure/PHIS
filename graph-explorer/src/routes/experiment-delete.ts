@@ -14,7 +14,7 @@ export const sameTypedName = (a: string, b: string) => {
 };
 const AT_ONCE = 4; // deletes in flight: each costs OpenSILEX CPU, like the import's writes
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en")} ${n === 1 ? one : many}`;
-const countValues = async (query: string) => Number((await authedPost(`/core/data/count?${query}&count_limit=10000000`, [])).result) || 0;
+export const countValues = async (query: string) => Number((await authedPost(`/core/data/count?${query}&count_limit=10000000`, [])).result) || 0;
 
 // Everything an experiment's "delete it and everything in it" would remove, counted right now.
 // Objects also in another experiment are only taken out of this one; shared things (germplasm, variables, groups) stay.

@@ -2833,7 +2833,7 @@ test("delete variable: refused while it has measured values (counted over all ex
   });
 });
 
-test("provenance page: description, period and publisher; rename sends the record back; delete is blocked while it has values, with 'delete its values' as its own step (only this provenance's)", async () => {
+test("provenance page: description, period and publisher; rename sends the record back; delete is blocked while it has values", async () => {
   await withServer(async (base) => {
     const writes: string[] = [];
     const puts: any[] = [];
@@ -2858,7 +2858,7 @@ test("provenance page: description, period and publisher; rename sends the recor
     assert.deepEqual(d.facts, [{ label: "Description", value: "Imported from a TraitFinder export" }, { label: "Period", value: "2025-10-22 to 2026-01-02" }, { label: "Published by", value: "admin@opensilex.org" }]);
     assert.deepEqual(d.actions, ["rename", "delete", "link"]);
     assert.equal(d.deleteBlocked, "has 18,564 measured values. Delete them first.");
-    assert.match(d.deleteFix.confirm, /Delete all 18,564 measured values of PBar1x4 import, in every experiment\? This undoes the import/);
+    assert.equal(d.deleteFix, undefined, "no delete of every value of a provenance");
     assert.ok(counted[0].includes("provenances=prov-1"), "counted by provenance");
 
     assert.equal((await realFetch(`${base}/api/node`, { method: "PUT", headers: json, body: JSON.stringify({ type: "provenance", id: "prov-1", name: "PBar1x4 – TraitFinder import" }) })).status, 200);
@@ -2866,10 +2866,63 @@ test("provenance page: description, period and publisher; rename sends the recor
 
     assert.equal((await realFetch(`${base}/api/node?type=provenance&id=prov-1`, { method: "DELETE" })).status, 409);
     assert.deepEqual(writes, []);
-    assert.equal((await realFetch(`${base}/api/node/delete-fix?type=provenance&id=prov-1`, { method: "DELETE" })).status, 200);
-    assert.deepEqual(writes, ["DELETE /core/data?provenance=prov-1"], "only this provenance's values");
+    values = 0;
     assert.equal((await realFetch(`${base}/api/node?type=provenance&id=prov-1`, { method: "DELETE" })).status, 200);
-    assert.equal(writes[1], "DELETE /core/provenances/prov-1");
+    assert.deepEqual(writes, ["DELETE /core/provenances/prov-1"]);
+  });
+});
+
+test("provenance values: listed per experiment and import; deleting one leaves the others and removes that import's stored file", async () => {
+  await withServer(async (base) => {
+    const writes: string[] = [];
+    // The values PHIS holds: how many, in which experiment, from which import.
+    let data = [{ experiment: "e-1", batch: "b-1", n: 10 }, { experiment: "e-2", batch: "b-2", n: 5 }];
+    const histories = [{ uri: "b-1", issued: "2026-12-01T10:00:00Z", documentUri: "doc-1" }, { uri: "b-2", issued: "2026-12-02T10:00:00Z", documentUri: "doc-2" }];
+    let historyDeleteFails = false;
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      if (url.includes("/security/authenticate")) return jsonResponse(200, { result: { token: "tok" } });
+      if (url.includes("/ontology/name_space")) return jsonResponse(200, { result: {} });
+      const path = url.replace(/^.*\/rest/, "");
+      const q = new URL(url).searchParams;
+      const matching = (experiment: string | null) => data.filter((d) => (!experiment || d.experiment === experiment) && (!q.get("batch_uri") || d.batch === q.get("batch_uri")));
+      if (path.startsWith("/core/data/count")) return jsonResponse(200, { result: matching(q.get("experiments")).reduce((n, d) => n + d.n, 0) });
+      if (path.startsWith("/core/data/search")) return jsonResponse(200, { result: matching(null).slice(0, 1).map((d) => ({ provenance: { uri: "prov-1", experiments: [d.experiment] } })) });
+      if (method === "DELETE") {
+        writes.push(`DELETE ${path}`);
+        if (path.startsWith("/core/data?")) { const gone = matching(q.get("experiment")); data = data.filter((d) => !gone.includes(d)); }
+        if (historyDeleteFails && path.startsWith("/core/data/batch_history/")) return jsonResponse(500, { result: { message: "boom" } });
+        return jsonResponse(200, { result: "ok" });
+      }
+      if (path.startsWith("/core/experiments?")) return jsonResponse(200, { result: ["1", "2", "3"].map((i) => ({ uri: `e-${i}`, name: `Trial ${i}` })) });
+      if (path.startsWith("/core/data/batch_history?")) return jsonResponse(200, { result: histories });
+      if (path.startsWith("/core/data/batch_history/")) return jsonResponse(200, { result: histories.find((h) => path.endsWith(h.uri)) });
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    }) as typeof fetch;
+    const del = (query: string) => realFetch(`${base}/api/provenance-values?${query}`, { method: "DELETE" });
+    const list = await (await realFetch(`${base}/api/provenance-values?id=prov-1`)).json();
+    assert.equal(list.total, 15);
+    assert.deepEqual(list.experiments.map((e: any) => [e.experiment, e.count, e.imports.map((i: any) => i.batch)]), [["e-1", 10, ["b-1"]], ["e-2", 5, ["b-2"]]]);
+    assert.deepEqual(list.experiments[0], { experiment: "e-1", name: "Trial 1", count: 10, imports: [{ batch: "b-1", issued: "2026-12-01T10:00:00Z", count: 10 }] });
+    // Nothing that could widen a delete is accepted: no experiment, or a batch that is named but empty.
+    for (const query of ["id=prov-1", "experiment=e-1", "id=prov-1&experiment=", "id=prov-1&experiment=e-1&batch="]) assert.equal((await del(query)).status, 400, query);
+    assert.deepEqual(writes, []);
+    const one = await del("id=prov-1&experiment=e-1&batch=b-1");
+    assert.equal(one.status, 200);
+    assert.deepEqual(await one.json(), { deleted: 10 });
+    assert.deepEqual(writes, ["DELETE /core/data?experiment=e-1&provenance=prov-1&batch_uri=b-1", "DELETE /core/documents/doc-1", "DELETE /core/data/batch_history/b-1"]);
+    writes.length = 0;
+    historyDeleteFails = true;
+    const whole = await del("id=prov-1&experiment=e-2");
+    assert.equal(whole.status, 200, "a failed clean-up doesn't fail the delete");
+    assert.deepEqual(await whole.json(), { deleted: 5 });
+    assert.deepEqual(writes, ["DELETE /core/data?experiment=e-2&provenance=prov-1", "DELETE /core/documents/doc-2", "DELETE /core/data/batch_history/b-2"]);
+    assert.ok(writes.every((w) => !w.includes("e-1")));
+    // A batch that still has values elsewhere keeps its file and history.
+    writes.length = 0;
+    data = [{ experiment: "e-1", batch: "b-1", n: 3 }, { experiment: "e-2", batch: "b-1", n: 4 }];
+    assert.equal((await del("id=prov-1&experiment=e-1&batch=b-1")).status, 200);
+    assert.deepEqual(writes, ["DELETE /core/data?experiment=e-1&provenance=prov-1&batch_uri=b-1"]);
   });
 });
 

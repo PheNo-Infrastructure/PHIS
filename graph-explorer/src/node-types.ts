@@ -737,7 +737,7 @@ function variablePayload(dto: Record<string, unknown>, name: string) {
 
 // What a group can be shared with (each holds the group in its own `groups` field).
 const SHARE_LABEL = { experiment: "experiments", germplasm: "germplasm", organization: "organizations", site: "sites" } as const;
-// A provenance (where a batch of values came from: one per import). Its values counted over every experiment.
+// A provenance's values, counted over every experiment.
 const provenanceValueCount = async (id: string) =>
   Number((await authedPost(`/core/data/count?provenances=${encodeURIComponent(id)}&count_limit=10000000`, [])).result) || 0;
 const DATATYPES: Record<string, string> = {
@@ -1343,8 +1343,8 @@ export const NODE_TYPES: Record<string, NodeConfig> = {
       } },
     ],
   },
-  // Made by the import (one per import). Probed 2026-10-07: renaming keeps the uri and the values; PHIS refuses
-  // deleting one that still has values; DELETE /core/data?provenance= removes exactly that provenance's values.
+  // Where values came from, shared by experiments. Probed 2026-10-07: renaming keeps the uri and the values; PHIS refuses
+  // deleting one that still has values. Its values are only deleted per experiment or per import (routes/provenance-values.ts).
   provenance: {
     getUrl: (id) => `/core/provenances/${encodeURIComponent(id)}`,
     putUrl: "/core/provenances",
@@ -1374,16 +1374,6 @@ export const NODE_TYPES: Record<string, NodeConfig> = {
     deleteBlockedBy: async (_dto, id) => {
       const n = await provenanceValueCount(id);
       return n ? `has ${plural(n, "measured value")}. Delete them first.` : null;
-    },
-    deleteBlockFix: {
-      check: async (id, dto) => {
-        const n = await provenanceValueCount(id);
-        return n ? {
-          label: `Delete its ${plural(n, "measured value")}`,
-          confirm: `Delete all ${plural(n, "measured value")} of ${String(dto.name ?? id)}, in every experiment? This undoes the import that made them. Measured values are research data: they can't be recovered.`,
-        } : null;
-      },
-      run: async (id) => { await authedDelete(`/core/data?provenance=${encodeURIComponent(id)}`); },
     },
   },
   // A named set of variables. Probed 2026-10-08: the members are the group's own `variables` field (an update REPLACES the list),

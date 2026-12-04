@@ -4207,6 +4207,47 @@ test("e2e: the Overview import card opens the Import page (not a pop-up)", async
   });
 });
 
+test("e2e: a provenance lists its values per experiment and import, and deleting asks first with the count", async () => {
+  await withServerAndBrowser(async (base, page) => {
+    const json = (r: import("playwright").Route, body: unknown) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
+    const deletes: string[] = [], asked: string[] = [];
+    let accept = false;
+    await page.route("**/api/provenances", (r) => json(r, [{ id: "prov-1", type: "provenance", label: "PlantEye_Parameters" }]));
+    await page.route("**/api/node-detail*", (r) => json(r, { uri: "prov-1", actions: ["rename", "delete", "link"], relations: [] }));
+    await page.route("**/api/provenance-values*", (r) => {
+      if (r.request().method() === "DELETE") { deletes.push(new URL(r.request().url()).search); return json(r, { deleted: 10 }); }
+      return json(r, { total: 15, experiments: [
+        { experiment: "e-1", name: "Trial 1", count: 10, imports: [{ batch: "b-1", issued: "2026-12-01T10:00:00Z", count: 4 }] },
+        { experiment: "e-2", name: "Trial 2", count: 5, imports: [] },
+      ] });
+    });
+    page.on("dialog", (d) => { asked.push(d.message()); accept ? d.accept() : d.dismiss(); });
+    await page.goto(base + "/#browse");
+    await idle(page);
+    await openRow(page, "Data");
+    await openRow(page, "Provenances");
+    await openRow(page, "PlantEye_Parameters");
+    const box = page.locator("#provValues");
+    assert.equal(await box.locator(".rel-label").textContent(), "Values");
+    assert.deepEqual(await box.locator(".pv-row span").allTextContents(), ["Trial 1 10 measured values", "2026-12-01 10:00 4 measured values", "Trial 2 5 measured values"]);
+    assert.deepEqual(await box.locator(".pv-row button").allTextContents(), ["Delete these values", "Undo this import", "Delete these values"]);
+
+    const whole = box.getByRole("button", { name: "Delete these values" }).first();
+    await whole.click();
+    await idle(page);
+    assert.match(asked[0], /Delete 10 measured values .*Trial 1\?.*Measured values are research data: they can't be recovered\./);
+    assert.deepEqual(deletes, [], "dismissed: nothing sent");
+    accept = true;
+    await whole.click();
+    await idle(page);
+    assert.deepEqual(deletes, ["?id=prov-1&experiment=e-1"]);
+    await box.getByRole("button", { name: "Undo this import" }).click();
+    await idle(page);
+    assert.match(asked[2], /2026-12-01 10:00 in Trial 1\?.*4 measured values .*they can't be recovered\./);
+    assert.deepEqual(deletes[1], "?id=prov-1&experiment=e-1&batch=b-1");
+  });
+});
+
 test("e2e: import page with no past imports says so", async () => {
   await withServerAndBrowser(async (base, page) => {
     await page.route("**/api/provenances", (r) => r.fulfill({ status: 200, contentType: "application/json", body: "[]" }));
