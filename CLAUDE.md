@@ -39,7 +39,7 @@ On-demand environments for testing changes without touching production. Managed 
 
 - Namespaces: `phis-<name>` (e.g. `phis-test`, `phis-myfeature`)
 - Max **1 test environment** at a time — prod+test use 7 Azure Disk slots; the E4as_v7 node (since 2026-10-02) allows 12, so check memory before raising this
-- Test PVCs use `managed-csi` with Delete reclaim policy — data is destroyed with `kubectl delete namespace`
+- Test PVCs have a Delete reclaim policy (databases on `managed-csi`; OpenSILEX files on Blob like prod, `azureblob-fuse2-test` in the `phisteststorage` account) — data is destroyed with `kubectl delete namespace`
 - Production deployment files are sourced at spin-up time — new environments automatically get the latest image tags
 - `email: enable: false` is required in `k8s/test/opensilex.yml` — `simulateSending: true` alone still crashes on SMTP connect
 - `k8s/test/resource-patches.yaml` lowers CPU requests to 100m — do not remove, the node hits scheduler limits without it

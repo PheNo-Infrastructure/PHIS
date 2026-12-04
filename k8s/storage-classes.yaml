@@ -62,3 +62,22 @@ volumeBindingMode: Immediate
 mountOptions:
   - --allow-other
   - --file-cache-timeout=0
+
+---
+# For test environments: same mount as azureblob-fuse2-phis, in the test storage
+# account (terraform/storage-test.tf). Delete: files go away with the namespace.
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: azureblob-fuse2-test
+provisioner: blob.csi.azure.com
+parameters:
+  resourceGroup: phis-rg
+  storageAccount: phisteststorage
+  skuName: Standard_LRS
+reclaimPolicy: Delete
+allowVolumeExpansion: true
+volumeBindingMode: Immediate
+mountOptions:
+  - --allow-other
+  - --file-cache-timeout=120
