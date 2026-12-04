@@ -754,6 +754,13 @@ test("filling in after a stop: with two sensors, a value PHIS already has is ski
   const devices = new Map([["A", "dev:a"], ["B", "dev:b"]]);
   assert.deepEqual(newValues(same, phis([10, "dev:b"]), devices), { fresh: [same[0]], already: 1, differ: [] });
   assert.deepEqual(newValues(same, phis([9, "dev:b"]), devices), { fresh: [same[0]], already: 0, differ: ["p, h, t: PHIS has 9, the file 10"] }, "B's own value differs; A is still new");
+  // Values written without a sensor's device (the old JSON path: no devices; a one-sensor import: only a picked one) match by value.
+  assert.deepEqual(newValues([v("A", 10)], phis([10]), devices), { fresh: [], already: 1, differ: [] }, "no devices: not written twice");
+  assert.deepEqual(newValues([v("A", 10)], phis([10, "dev:picked"]), devices), { fresh: [], already: 1, differ: [] }, "a non-sensor device: not written twice");
+  assert.deepEqual(newValues(same, phis([10], [10]), devices), { fresh: [], already: 2, differ: [] });
+  // A value with the sensor's device goes to that sensor first, so the unattributed one is left for the other.
+  assert.deepEqual(newValues(same, phis([10], [10, "dev:a"]), devices), { fresh: [], already: 2, differ: [] });
+  assert.deepEqual(newValues([v("B", 10), v("A", 10)], phis([10], [10, "dev:a"]), devices), { fresh: [], already: 2, differ: [] }, "whichever row comes first");
 });
 
 // The existing experiment with one value already in PHIS for B1-C1 (so:old1): `rows` as /core/data/search answers.

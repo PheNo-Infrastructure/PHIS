@@ -323,12 +323,13 @@ export async function runImport(files: Files, choices: Choices, progress: (p: Pr
     ];
     // A provenance it made is kept (shared, not the experiment's); a new name would be refused as taken next time.
     const madeProvenance = makesProvenance && done.provenance ? ` It also created the provenance "${provenanceName}": choose it from the provenance list next time.` : "";
+    const kept = done.vocabulary || done.parts || done.variables || done.groups
+      ? `Only ${andList([done.vocabulary && plural(done.vocabulary, "vocabulary term"), done.parts && plural(done.parts, "variable part"), done.variables && plural(done.variables, "variable"), done.groups && plural(done.groups, "variable group")])} ${done.vocabulary + done.parts + done.variables + done.groups === 1 ? "was" : "were"} added to PHIS (kept, and reused next time).`
+      : "";
     const what = done.experiment && wrote.some(Boolean)
       ? `It had ${andList(wrote.map((x) => x || 0))} in "${plan.experiment.name}".${madeProvenance} Import the same files again to finish: what is already in PHIS is skipped, nothing is written twice.`
-      : madeProvenance ? `${madeProvenance.trim()} Import the same files again to finish.`
-      : done.vocabulary || done.parts || done.variables || done.groups
-        ? `Only ${andList([done.vocabulary && plural(done.vocabulary, "vocabulary term"), done.parts && plural(done.parts, "variable part"), done.variables && plural(done.variables, "variable"), done.groups && plural(done.groups, "variable group")])} ${done.vocabulary + done.parts + done.variables + done.groups === 1 ? "was" : "were"} added to PHIS (kept, and reused next time).`
-        : "Nothing was written.";
+      : madeProvenance ? `${kept ? `${kept} ` : ""}${madeProvenance.trim()} Import the same files again to finish.`
+      : kept || "Nothing was written.";
     throw new OpenSilexError(err instanceof OpenSilexError ? err.status : 502, `The import stopped part-way: ${(err instanceof Error ? err.message : String(err)).replace(/\.$/, "")}. ${what}`);
   }
   return {

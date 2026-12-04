@@ -118,28 +118,31 @@ export const valuesUnder = (provenance: string, objects: Map<string, string>, va
 
 // The file's values against PHIS's: already there (same value), different (PHIS kept), or new. Several file values at one
 // key (one per sensor) each take one of PHIS's: an equal one first, then any left over (a difference); none left = new.
-// With each sensor's device known (sensor -> compacted device uri), a value only meets PHIS values written with its
-// sensor's device; without (the plan before devices are chosen) they are matched by value.
+// With each sensor's device known (sensor -> compacted device uri), a PHIS value written with one of those devices belongs
+// to that sensor only; one carrying none of them (the old JSON writes, an earlier one-sensor import) is matched by value,
+// as is everything without devices (the plan before they are chosen). A sensor's own values are taken before unattributed ones.
 export function newValues(values: Value[], inPhis: Map<string, PhisValue[]>, sensorDevice?: Map<string, string>) {
   let already = 0;
   const differ: string[] = [];
   const left = new Map([...inPhis].map(([k, list]) => [k, [...list]]));
-  const take = (v: Value, also: (p: PhisValue) => boolean) => {
+  const sensorDevices = new Set(sensorDevice?.values());
+  const unattributed = (p: PhisValue) => !p.devices.some((d) => sensorDevices.has(d));
+  const take = (v: Value, own: boolean, also: (p: PhisValue) => boolean) => {
     const device = sensorDevice?.get(v.metadata?.sensor ?? "");
+    if (own && !device) return undefined;
     const list = left.get(`${v.object}|${v.variable}|${v.date}`);
-    const i = list?.findIndex((p) => (!device || p.devices.includes(device)) && also(p)) ?? -1;
+    const i = list?.findIndex((p) => (own ? p.devices.includes(device!) : !device || unattributed(p)) && also(p)) ?? -1;
     return i < 0 ? undefined : list!.splice(i, 1)[0];
   };
-  const unmatched = values.filter((v) => {
-    if (!take(v, (p) => p.value === v.value)) return true;
-    already++;
-    return false;
-  });
-  const fresh = unmatched.filter((v) => {
-    const there = take(v, () => true);
-    if (!there) return true;
-    differ.push(`${v.object}, ${v.variable}, ${v.date.replace("T", " ")}: PHIS has ${there.value}, the file ${v.value}`);
-    return false;
-  });
-  return { fresh, already, differ };
+  // Equal values first (the sensor's own, then unattributed), then differences in the same order; none left = new.
+  let rest = values;
+  for (const own of [true, false]) rest = rest.filter((v) => !(take(v, own, (p) => p.value === v.value) && ++already));
+  for (const own of [true, false]) {
+    rest = rest.filter((v) => {
+      const there = take(v, own, () => true);
+      if (there) differ.push(`${v.object}, ${v.variable}, ${v.date.replace("T", " ")}: PHIS has ${there.value}, the file ${v.value}`);
+      return !there;
+    });
+  }
+  return { fresh: rest, already, differ };
 }
