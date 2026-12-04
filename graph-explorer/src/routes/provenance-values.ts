@@ -45,14 +45,18 @@ async function list(prov: string) {
   return { total, experiments };
 }
 
+// An import's stored file, read before its values go: a delete by batch_uri can take the history (which names the file) with it.
+const documentOf = (batch: string) => authedGetOne(`/core/data/batch_history/${enc(batch)}`).then((r) => (r.result.documentUri ? String(r.result.documentUri) : undefined), () => undefined);
+
 // An import's stored file and history go once nothing at all is left of it. The values are already deleted by now,
 // so a failure here is only logged (PHIS answered 500 once on a history delete).
-async function tidyImport(batch: string) {
+async function tidyImport(batch: string, documentUri: string | undefined) {
   try {
     if (await countValues(`batch_uri=${enc(batch)}`)) return;
-    const { documentUri } = (await authedGetOne(`/core/data/batch_history/${enc(batch)}`)).result;
-    if (documentUri) await authedDelete(`/core/documents/${enc(String(documentUri))}`);
-    await authedDelete(`/core/data/batch_history/${enc(batch)}`);
+    if (documentUri) await authedDelete(`/core/documents/${enc(documentUri)}`);
+    // phis-test dropped the history itself on DELETE /core/data?...&batch_uri= (2026-12-04); only one still there is deleted.
+    const there = await authedGetOne(`/core/data/batch_history/${enc(batch)}`).then(() => true, () => false);
+    if (there) await authedDelete(`/core/data/batch_history/${enc(batch)}`);
   } catch (err) {
     console.error(`cleaning up import ${batch} failed:`, err);
   }
@@ -63,12 +67,13 @@ async function remove(prov: string, experiment: string, batch: string | null, ex
   // Which imports these are has to be read before their values are gone.
   const id = await compactUri(experiment);
   const batches = batch ? [batch] : (await importsOf(prov)).filter((i) => i.experiment === id).map((i) => i.batch);
+  const documents = await inFours(batches, documentOf);
   // Counted last, right before the delete. With nothing there, no delete is sent at all.
   const deleted = await inExperiment(prov, experiment, batch ?? undefined);
   if (!deleted) return { deleted };
   if (deleted !== expected) throw new OpenSilexError(409, `The values changed since you were asked: there are now ${deleted.toLocaleString("en")}, not ${expected.toLocaleString("en")}. Nothing was deleted; look again.`);
   await authedDelete(`/core/data?experiment=${enc(experiment)}&provenance=${enc(prov)}${batch ? `&batch_uri=${enc(batch)}` : ""}`);
-  for (const b of batches) await tidyImport(b);
+  for (const [i, b] of batches.entries()) await tidyImport(b, documents[i]);
   return { deleted };
 }
 

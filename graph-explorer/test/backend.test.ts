@@ -2877,7 +2877,7 @@ test("provenance values: listed per experiment and import; deleting one leaves t
     const writes: string[] = [];
     // The values PHIS holds: how many, in which experiment, from which import.
     let data = [{ experiment: "e-1", batch: "b-1", n: 10 }, { experiment: "e-2", batch: "b-2", n: 5 }];
-    const histories = [{ uri: "b-1", issued: "2026-12-01T10:00:00Z", documentUri: "doc-1" }, { uri: "b-2", issued: "2026-12-02T10:00:00Z", documentUri: "doc-2" }];
+    let histories = [{ uri: "b-1", issued: "2026-12-01T10:00:00Z", documentUri: "doc-1" }, { uri: "b-2", issued: "2026-12-02T10:00:00Z", documentUri: "doc-2" }];
     let historyDeleteFails = false;
     globalThis.fetch = (async (url: string, init?: RequestInit) => {
       const method = init?.method ?? "GET";
@@ -2890,13 +2890,22 @@ test("provenance values: listed per experiment and import; deleting one leaves t
       if (path.startsWith("/core/data/search")) return jsonResponse(200, { result: matching(null).slice(0, 1).map((d) => ({ provenance: { uri: "prov-1", experiments: [d.experiment] } })) });
       if (method === "DELETE") {
         writes.push(`DELETE ${path}`);
-        if (path.startsWith("/core/data?")) { const gone = matching(q.get("experiment")); data = data.filter((d) => !gone.includes(d)); }
+        if (path.startsWith("/core/data?")) {
+          const gone = matching(q.get("experiment"));
+          data = data.filter((d) => !gone.includes(d));
+          // As phis-test did (2026-12-04): a delete by batch_uri that empties the batch also drops its history, not its stored file.
+          const b = q.get("batch_uri");
+          if (b && !data.some((d) => d.batch === b)) histories = histories.filter((h) => h.uri !== b);
+        }
         if (historyDeleteFails && path.startsWith("/core/data/batch_history/")) return jsonResponse(500, { result: { message: "boom" } });
         return jsonResponse(200, { result: "ok" });
       }
       if (path.startsWith("/core/experiments?")) return jsonResponse(200, { result: ["1", "2", "3"].map((i) => ({ uri: `e-${i}`, name: `Trial ${i}` })) });
       if (path.startsWith("/core/data/batch_history?")) return jsonResponse(200, { result: histories });
-      if (path.startsWith("/core/data/batch_history/")) return jsonResponse(200, { result: histories.find((h) => path.endsWith(h.uri)) });
+      if (path.startsWith("/core/data/batch_history/")) {
+        const h = histories.find((x) => path.endsWith(x.uri));
+        return h ? jsonResponse(200, { result: h }) : jsonResponse(404, { result: { message: "Invalid or unknown batch URI" } });
+      }
       throw new Error(`unexpected fetch: ${method} ${url}`);
     }) as typeof fetch;
     const del = (query: string) => realFetch(`${base}/api/provenance-values?${query}`, { method: "DELETE" });
@@ -2923,7 +2932,8 @@ test("provenance values: listed per experiment and import; deleting one leaves t
     const one = await del("id=prov-1&experiment=e-1&batch=b-1&expected=10");
     assert.equal(one.status, 200);
     assert.deepEqual(await one.json(), { deleted: 10 });
-    assert.deepEqual(writes, ["DELETE /core/data?experiment=e-1&provenance=prov-1&batch_uri=b-1", "DELETE /core/documents/doc-1", "DELETE /core/data/batch_history/b-1"]);
+    // PHIS already dropped the history with the values: the stored file still goes, and no history delete is sent.
+    assert.deepEqual(writes, ["DELETE /core/data?experiment=e-1&provenance=prov-1&batch_uri=b-1", "DELETE /core/documents/doc-1"]);
     writes.length = 0;
     historyDeleteFails = true;
     const whole = await del("id=prov-1&experiment=e-2&expected=5");
