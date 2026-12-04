@@ -2905,15 +2905,28 @@ test("provenance values: listed per experiment and import; deleting one leaves t
     assert.deepEqual(list.experiments.map((e: any) => [e.experiment, e.count, e.imports.map((i: any) => i.batch)]), [["e-1", 10, ["b-1"]], ["e-2", 5, ["b-2"]]]);
     assert.deepEqual(list.experiments[0], { experiment: "e-1", name: "Trial 1", count: 10, imports: [{ batch: "b-1", issued: "2026-12-01T10:00:00Z", count: 10 }] });
     // Nothing that could widen a delete is accepted: no experiment, or a batch that is named but empty.
-    for (const query of ["id=prov-1", "experiment=e-1", "id=prov-1&experiment=", "id=prov-1&experiment=e-1&batch="]) assert.equal((await del(query)).status, 400, query);
+    for (const query of ["id=prov-1&expected=15", "experiment=e-1&expected=10", "id=prov-1&experiment=&expected=10", "id=prov-1&experiment=e-1&batch=&expected=10",
+      "id=prov-1&experiment=e-1", "id=prov-1&experiment=e-1&expected=", "id=prov-1&experiment=e-1&expected=-1", "id=prov-1&experiment=e-1&expected=1.5", "id=prov-1&experiment=e-1&expected=all"]) assert.equal((await del(query)).status, 400, query);
+    // More (or fewer) values than the confirm named: nothing is deleted.
+    for (const query of ["id=prov-1&experiment=e-1&expected=9", "id=prov-1&experiment=e-1&batch=b-1&expected=11"]) {
+      const changed = await del(query);
+      assert.equal(changed.status, 409, query);
+      assert.match((await changed.json()).error, /The values changed .* Nothing was deleted/);
+    }
+    // Nothing there: no delete is sent to PHIS at all.
+    for (const query of ["id=prov-1&experiment=e-3&expected=0", "id=prov-1&experiment=e-3&expected=10", "id=prov-1&experiment=e-1&batch=b-2&expected=5"]) {
+      const none = await del(query);
+      assert.equal(none.status, 200, query);
+      assert.deepEqual(await none.json(), { deleted: 0 });
+    }
     assert.deepEqual(writes, []);
-    const one = await del("id=prov-1&experiment=e-1&batch=b-1");
+    const one = await del("id=prov-1&experiment=e-1&batch=b-1&expected=10");
     assert.equal(one.status, 200);
     assert.deepEqual(await one.json(), { deleted: 10 });
     assert.deepEqual(writes, ["DELETE /core/data?experiment=e-1&provenance=prov-1&batch_uri=b-1", "DELETE /core/documents/doc-1", "DELETE /core/data/batch_history/b-1"]);
     writes.length = 0;
     historyDeleteFails = true;
-    const whole = await del("id=prov-1&experiment=e-2");
+    const whole = await del("id=prov-1&experiment=e-2&expected=5");
     assert.equal(whole.status, 200, "a failed clean-up doesn't fail the delete");
     assert.deepEqual(await whole.json(), { deleted: 5 });
     assert.deepEqual(writes, ["DELETE /core/data?experiment=e-2&provenance=prov-1", "DELETE /core/documents/doc-2", "DELETE /core/data/batch_history/b-2"]);
@@ -2921,7 +2934,7 @@ test("provenance values: listed per experiment and import; deleting one leaves t
     // A batch that still has values elsewhere keeps its file and history.
     writes.length = 0;
     data = [{ experiment: "e-1", batch: "b-1", n: 3 }, { experiment: "e-2", batch: "b-1", n: 4 }];
-    assert.equal((await del("id=prov-1&experiment=e-1&batch=b-1")).status, 200);
+    assert.equal((await del("id=prov-1&experiment=e-1&batch=b-1&expected=3")).status, 200);
     assert.deepEqual(writes, ["DELETE /core/data?experiment=e-1&provenance=prov-1&batch_uri=b-1"]);
   });
 });

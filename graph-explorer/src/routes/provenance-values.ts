@@ -1,4 +1,4 @@
-import { authedDelete, authedGet, authedGetOne, authedPost, compactUri, respondOpenSilexErrors } from "../opensilex.ts";
+import { OpenSilexError, authedDelete, authedGet, authedGetOne, authedPost, compactUri, respondOpenSilexErrors } from "../opensilex.ts";
 import type { RouteHandler } from "../http.ts";
 import { countValues } from "./experiment-delete.ts";
 
@@ -58,30 +58,39 @@ async function tidyImport(batch: string) {
   }
 }
 
-async function remove(prov: string, experiment: string, batch: string | null) {
-  const deleted = await inExperiment(prov, experiment, batch ?? undefined);
+// `expected` is the count the user confirmed: if PHIS now holds another number, nothing is deleted.
+async function remove(prov: string, experiment: string, batch: string | null, expected: number) {
   // Which imports these are has to be read before their values are gone.
   const id = await compactUri(experiment);
   const batches = batch ? [batch] : (await importsOf(prov)).filter((i) => i.experiment === id).map((i) => i.batch);
+  // Counted last, right before the delete. With nothing there, no delete is sent at all.
+  const deleted = await inExperiment(prov, experiment, batch ?? undefined);
+  if (!deleted) return { deleted };
+  if (deleted !== expected) throw new OpenSilexError(409, `The values changed since you were asked: there are now ${deleted.toLocaleString("en")}, not ${expected.toLocaleString("en")}. Nothing was deleted; look again.`);
   await authedDelete(`/core/data?experiment=${enc(experiment)}&provenance=${enc(prov)}${batch ? `&batch_uri=${enc(batch)}` : ""}`);
   for (const b of batches) await tidyImport(b);
   return { deleted };
 }
 
 // GET    /api/provenance-values?id=<prov>                                -> its values per experiment and import
-// DELETE /api/provenance-values?id=<prov>&experiment=<exp>[&batch=<uri>] -> deletes that experiment's (or that import's)
+// DELETE /api/provenance-values?id=<prov>&experiment=<exp>[&batch=<uri>]&expected=<n> -> deletes that experiment's (or that import's)
 export const handleProvenanceValues: RouteHandler = async (req, res, { pathname, searchParams }) => {
   if (pathname !== "/api/provenance-values" || (req.method !== "GET" && req.method !== "DELETE")) return false;
   const id = searchParams.get("id"), experiment = searchParams.get("experiment"), batch = searchParams.get("batch");
   // A batch that is named but empty is refused: dropping it would delete the whole experiment's values instead.
-  const missing = !id ? "id is required" : req.method === "DELETE" && (!experiment || batch === "") ? "experiment (and batch, when given) can't be empty" : null;
+  const expected = searchParams.get("expected") ?? "";
+  const missing = !id ? "id is required"
+    : req.method !== "DELETE" ? null
+    : !experiment || batch === "" ? "experiment (and batch, when given) can't be empty"
+    : !/^\d+$/.test(expected) ? "expected (the number of values you were shown) is required"
+    : null;
   if (missing) {
     res.writeHead(400, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ error: missing }));
     return true;
   }
   await respondOpenSilexErrors(res, async () => {
-    const body = JSON.stringify(req.method === "GET" ? await list(id!) : await remove(id!, experiment!, batch));
+    const body = JSON.stringify(req.method === "GET" ? await list(id!) : await remove(id!, experiment!, batch, Number(expected)));
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(body);
   });

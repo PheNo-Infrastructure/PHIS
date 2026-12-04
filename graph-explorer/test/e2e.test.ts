@@ -4240,11 +4240,11 @@ test("e2e: a provenance lists its values per experiment and import, and deleting
     accept = true;
     await whole.click();
     await idle(page);
-    assert.deepEqual(deletes, ["?id=prov-1&experiment=e-1"]);
+    assert.deepEqual(deletes, ["?id=prov-1&experiment=e-1&expected=10"]);
     await box.getByRole("button", { name: "Undo this import" }).click();
     await idle(page);
     assert.match(asked[2], /2026-12-01 10:00 in Trial 1\?.*4 measured values .*they can't be recovered\./);
-    assert.deepEqual(deletes[1], "?id=prov-1&experiment=e-1&batch=b-1");
+    assert.deepEqual(deletes[1], "?id=prov-1&experiment=e-1&batch=b-1&expected=4");
   });
 });
 

@@ -3789,13 +3789,13 @@ async function deleteProvValues(item, experiment, batch) {
       ? `Undo the import of ${importDate(i)} in ${e.name}? This deletes its ${valuesText(i.count)} of ${item.label}.`
       : `Delete ${valuesText(e.count)} of ${item.label} in ${e.name}?`;
     if (!confirm(`${what} Measured values are research data: they can't be recovered.`)) return;
-    const res = await fetch(`api/provenance-values?id=${encodeURIComponent(item.id)}&experiment=${encodeURIComponent(experiment)}${batch ? `&batch=${encodeURIComponent(batch)}` : ""}`, { method: "DELETE" });
+    const res = await fetch(`api/provenance-values?id=${encodeURIComponent(item.id)}&experiment=${encodeURIComponent(experiment)}${batch ? `&batch=${encodeURIComponent(batch)}` : ""}&expected=${(batch ? i : e).count}`, { method: "DELETE" });
     const body = await res.json().catch(() => ({}));
     Object.keys(MEASUREMENTS).forEach(k => delete MEASUREMENTS[k]);
     delete NODE_DETAIL[item.id];
     deleteBlockedShown = null;
     await loadNodeDetail(item);
-    showToast(res.ok ? `Deleted ${valuesText(body.deleted)}.` : (body.error || `It didn't work (${res.status}).`), 3000);
+    showToast(res.ok ? `Deleted ${valuesText(body.deleted)}.` : (body.error || `It didn't work (${res.status}).`), res.ok ? 3000 : 6000);
   } catch (err) {
     showToast(`It didn't work: ${err.message || err}`, 6000);
   } finally {
