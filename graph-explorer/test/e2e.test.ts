@@ -2287,8 +2287,14 @@ test("e2e: the import review preselects the general provenance, can name a new o
     let cfg = { count: 12, sensors: ["A"], matched: "prov:pe" as string | undefined };
     const planUrls: string[] = [], runUrls: string[] = [];
     let hold: Promise<void> | null = null;
-    const plan = (sensorsChosen: number) => ({
-      instrument: "TraitFinder (PlantEye)", experiment: { name: "Trial", startDate: "2025-11-25", exists: true },
+    let fail: { status: number; contentType: string; body: string } | null = null, refuse = false;
+    const planEdits: any[] = [], scriptErrors: string[] = [];
+    // This test stubs a 500 too, and the browser logs it by itself; any other console error still fails.
+    page.removeAllListeners("console");
+    page.on("console", (msg) => { if (msg.type() === "error" && !/^Failed to load resource: the server responded with a status of (409|500)/.test(msg.text())) scriptErrors.push(msg.text()); });
+    const plan = (sensorsChosen: number, edits: any = {}) => ({
+      original: { experiment: { name: "Trial", startDate: "2025-11-25" }, germplasm: [], factors: [], variables: [] }, edits,
+      instrument: "TraitFinder (PlantEye)", experiment: { name: edits.experiment?.name ?? "Trial", startDate: "2025-11-25", exists: true },
       germplasm: { existing: [], missing: [], ambiguous: [], codes: [] }, speciesOptions: [], factors: [], vocabulary: [],
       variables: { existing: ["NDVI"], missing: [], parts: [] }, objects: { count: 0, kinds: [], sample: [], existing: 3, fills: { count: 0, what: { block: 0, germplasm: 0, levels: 0 } }, conflicts: { count: 0, examples: [] } },
       measurements: { count: sensorsChosen === 2 ? 8 : cfg.count, objects: 3, variables: 1, days: 1, first: "2025-11-25", last: "2025-11-25", skipped: { empty: 0, notNumbers: { count: 0, examples: [] }, contradictions: { count: 0, examples: [] } } },
@@ -2298,11 +2304,16 @@ test("e2e: the import review preselects the general provenance, can name a new o
     });
     await page.route("**/api/import/plan**", async (route) => {
       planUrls.push(route.request().url());
+      const header = route.request().headers()["x-import-edits"];
+      const edits = header ? JSON.parse(decodeURIComponent(header)) : {};
+      planEdits.push(edits);
+      const answer = fail ?? { status: 200, contentType: "application/json", body: JSON.stringify(plan(new URL(route.request().url()).searchParams.getAll("sensorDevice").length, edits)) };
       if (hold) await hold;
-      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(plan(new URL(route.request().url()).searchParams.getAll("sensorDevice").length)) });
+      return route.fulfill(answer);
     });
     await page.route("**/api/import/run**", (route) => {
       runUrls.push(route.request().url());
+      if (refuse) return route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ error: "Choose another provenance, or switch off reusing objects." }) });
       return route.fulfill({ status: 200, contentType: "application/x-ndjson", body: JSON.stringify({ result: { experiment: { id: "e", type: "experiment", label: "Trial" }, created: { germplasm: 0, factors: 0, objects: 0, values: 8 } } }) + "\n" });
     });
     const upload = async () => {
@@ -2383,10 +2394,68 @@ test("e2e: the import review preselects the general provenance, can name a new o
     assert.match(runUrls.at(-1)!, /provenance=prov%3Aother/);
     assert.match(runUrls.at(-1)!, /sensorDevice=A%3Dd1&sensorDevice=B%3Dd2/);
 
+    // Why Run is off is said in words, and so is the way out when the scanner isn't listed.
+    await upload();
+    const why = page.locator("#importWhy"), problem = page.locator(".import-problem");
+    assert.equal(await why.innerText(), "Choose the device of each sensor first");
+    assert.match(await page.locator('[data-section="choices"]').innerText(), /Device not listed\? Add it under Browse > Devices, then choose the file again\./);
+    await a.selectOption("d1");
+    await idle(page);
+
+    // A re-plan that fails says so, offers another try, and keeps Run off: the shown count is not the run's.
+    for (const [answer, said] of [[{ status: 500, contentType: "application/json", body: JSON.stringify({ error: "PHIS is down" }) }, /PHIS is down/], [{ status: 200, contentType: "application/json", body: "not json" }, /Couldn't update the counts/]] as const) {
+      fail = answer;
+      await b.selectOption("");
+      await b.selectOption("d2");
+      await idle(page);
+      assert.match(await problem.innerText(), said);
+      assert.equal(await run.isDisabled(), true);
+      assert.equal(await why.innerText(), "The counts weren't updated: use Try again.");
+      await provenance.selectOption("prov:other");
+      assert.equal(await run.isDisabled(), true, "another choice doesn't release it");
+      fail = null;
+      await problem.getByRole("button", { name: "Try again" }).click();
+      await idle(page);
+      assert.equal(await problem.count(), 0);
+      assert.equal(await run.isDisabled(), false);
+      assert.match(await run.innerText(), /8 measured values/);
+    }
+    assert.equal(await why.isVisible(), false);
+
+    // A pencil Save while a re-plan is pending: it carries the chosen sensors, and the older answer doesn't replace it.
+    let letGo = () => {};
+    hold = new Promise<void>((r) => { letGo = r; });
+    await a.selectOption("");
+    assert.equal(await why.innerText(), "Updating the counts…");
+    hold = null;
+    await page.locator('.import-edit[data-edit="experiment"]').click();
+    await page.locator('input[data-k="name"]').fill("Renamed");
+    await page.locator('.import-editor [data-act="save"]').click();
+    await page.locator(".import-edited").waitFor();
+    assert.deepEqual(new URL(planUrls.at(-1)!).searchParams.getAll("sensorDevice"), ["B=d2"]);
+    letGo();
+    await idle(page);
+    assert.equal(await page.locator(".import-edited").count(), 1, "the older answer is not shown");
+    await a.selectOption("d1");
+    await idle(page);
+    assert.deepEqual(planEdits.at(-1), { experiment: { name: "Renamed" } });
+
+    // A refusal at Run wrote nothing: the review is back, usable, with what was chosen and the reason.
+    refuse = true;
+    await run.click();
+    await problem.waitFor();
+    assert.match(await problem.innerText(), /Choose another provenance, or switch off reusing objects\./);
+    assert.deepEqual([await provenance.inputValue(), await a.inputValue(), await b.inputValue()], ["prov:other", "d1", "d2"]);
+    assert.deepEqual([await provenance.isEnabled(), await a.isEnabled(), await page.locator("#importPerson").isEnabled(), await run.isEnabled()], [true, true, true, true]);
+    refuse = false;
+    await run.click();
+    await page.locator("#importOpenBtn").waitFor();
+
     // No values: no provenance to choose.
     cfg = { count: 0, sensors: [], matched: "prov:pe" };
     await upload();
     assert.equal(await provenance.count(), 0);
+    assert.deepEqual(scriptErrors, []);
   });
 });
 

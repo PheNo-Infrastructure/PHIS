@@ -245,6 +245,7 @@ body:not([data-view="browse"]) #graphPane { display: none; }
 .import-footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; align-items: center; font-size: 12px; color: var(--ink-faint); }
 .import-footer .btn { white-space: normal; text-align: left; max-width: 100%; }
 .import-footer > span { flex: 1; min-width: 200px; }
+.import-footer #importWhy { flex-basis: 100%; color: var(--warn-ink); }
 .import-progress { flex: 1; display: flex; flex-direction: column; gap: 4px; }
 .import-progress progress { width: 100%; accent-color: var(--accent); }
 
@@ -5626,7 +5627,38 @@ function wireImportPage(opts) {
   // The chosen sensor devices go with every re-plan: with them, the count of values already in PHIS matches what the run writes.
   const planUrl = () => { const q = new URLSearchParams(sensorChoices().map((c) => ["sensorDevice", c])); return `api/import/plan${q.size ? `?${q}` : ""}`; };
   // Only the latest re-plan is shown; what the ones it overtook asked to change travels with it.
-  let asked = 0, askedPatch = {};
+  let asked = 0, askedPatch = {}, pending = false;
+  // A new plan with patch applied. latest: no later request overtook this one; only the latest may be shown.
+  const ask = async (f, patch) => {
+    const mine = ++asked;
+    pending = true;
+    askedPatch = { ...askedPatch, ...patch };
+    const candidate = { ...importEdits, ...askedPatch };
+    for (const k of Object.keys(candidate)) if (candidate[k] === undefined) delete candidate[k];
+    let body = null, error = "";
+    try {
+      const r = await fetch(planUrl(), { method: "POST", headers: importHeaders(f, candidate), body: f });
+      const answer = await r.json();
+      if (r.ok) body = answer; else error = answer.error || `Couldn't update the counts (${r.status}).`;
+    } catch {
+      error = "Couldn't update the counts";
+    }
+    const latest = mine === asked;
+    if (latest) pending = false;
+    if (latest && body) { askedPatch = {}; importEdits = candidate; }
+    return { latest, body, error };
+  };
+  // What went wrong, above the footer; retry adds a "Try again" button.
+  const showProblem = (message, retry) => {
+    const box = document.createElement("div");
+    box.className = "import-warning import-problem";
+    box.textContent = message;
+    if (retry) {
+      box.insertAdjacentHTML("beforeend", ` <button type="button" class="btn small">Try again</button>`);
+      box.querySelector("button").addEventListener("click", retry);
+    }
+    document.getElementById("importFooter")?.before(box);
+  };
   // Applying an edit asks the server for a new plan; what was already chosen in the dialog is kept.
   const render = (f, plan) => {
     const out = document.getElementById("importPlan");
@@ -5639,34 +5671,36 @@ function wireImportPage(opts) {
     if (note !== undefined && document.getElementById("importNote")) document.getElementById("importNote").checked = note;
     // A change that decides what the plan finds in PHIS (the device -> its facility -> what already stands there, or the reuse switch) asks for a new plan.
     const replan = async (patch) => {
-      const mine = ++asked;
-      askedPatch = { ...askedPatch, ...patch };
-      const candidate = { ...importEdits, ...askedPatch };
-      for (const k of Object.keys(candidate)) if (candidate[k] === undefined) delete candidate[k];
       const run = document.getElementById("importRunBtn"); // not while the count it names is on its way
-      if (run) { run.dataset.planning = "1"; run.disabled = true; }
-      const r = await fetch(planUrl(), { method: "POST", headers: importHeaders(f, candidate), body: f }).catch(() => null);
-      const body = r?.ok ? await r.json() : null;
-      if (mine !== asked) return;
-      askedPatch = {};
-      if (body) importEdits = candidate;
-      render(f, body ?? plan); // refused: the plan shown before stays
+      if (run) { run.dataset.planning = "1"; run.disabled = true; setRunWhy(run, "Updating the counts…"); }
+      const { latest, body, error } = await ask(f, patch);
+      if (!latest) return;
+      render(f, body ?? plan); // refused: the plan shown before stays, with the reason
+      if (body) return;
+      // With sensor devices the shown count depends on the answer, so nothing runs until a re-plan succeeds.
+      const shown = document.getElementById("importRunBtn");
+      if (shown && plan.sensors?.length > 1) { shown.dataset.stale = "1"; shown.disabled = true; setRunWhy(shown, STALE_COUNTS); }
+      showProblem(error, () => replan({}));
     };
-    wireImportRun(f, plan, close, (ids) => replan({ devices: ids }));
+    // The server refused the run before writing anything: the review again, with what was chosen, and why.
+    const refused = (message) => { render(f, plan); showProblem(message); };
+    wireImportRun(f, plan, close, (ids) => replan({ devices: ids }), refused);
     out.querySelectorAll("select[data-sensor]").forEach((el) => el.addEventListener("change", () => replan({})));
     document.getElementById("importReuse")?.addEventListener("change", (e) => replan({ reuseObjects: e.target.checked ? undefined : false }));
-    wireImportEditing(plan, async (candidate) => {
-      const r = await fetch(planUrl(), { method: "POST", headers: importHeaders(f, candidate), body: f });
-      const body = await r.json();
-      if (!r.ok) return body.error || `Couldn't apply that (${r.status}).`;
-      importEdits = candidate;
-      render(f, body);
-      return null;
+    wireImportEditing(plan, async (edited) => {
+      // Only what this Save changed goes on top of what a pending re-plan asked, so neither undoes the other.
+      const changed = Object.fromEntries(Object.keys({ ...plan.edits, ...edited }).filter((k) => JSON.stringify(edited[k]) !== JSON.stringify(plan.edits?.[k])).map((k) => [k, edited[k]]));
+      const overtook = pending;
+      const { latest, body, error } = await ask(f, changed);
+      if (body) { if (latest) render(f, body); return null; } // overtaken: the later re-plan carries the edit and draws
+      for (const k of Object.keys(changed)) delete askedPatch[k];
+      if (latest && overtook) { await replan({}); showProblem(error); } // the re-plan this Save overtook is asked again
+      return error;
     });
   };
   const readFile = async (f) => {
     const out = document.getElementById("importPlan");
-    asked++; askedPatch = {}; // a re-plan of the file before this one is not shown
+    asked++; askedPatch = {}; pending = false; // a re-plan of the file before this one is not shown
     if (!opts.resume) importEdits = opts.into ? { experiment: { name: opts.into.label } } : {};
     if (!f) { out.innerHTML = ""; return; }
     importSession = { ...opts, live: true }; // from now on the page keeps what it shows
@@ -5698,6 +5732,14 @@ const importHeaders = (f, edits = importEdits) => ({
 
 // "<sensor>=<device uri>" for each sensor that has its device chosen in the review.
 const sensorChoices = () => [...document.querySelectorAll("#importPlan select[data-sensor]")].filter((s) => s.value).map((s) => `${s.dataset.sensor}=${s.value}`);
+
+const STALE_COUNTS = "The counts weren't updated: use Try again.";
+// Why Run is off, on the button and in words in the footer.
+function setRunWhy(btn, why) {
+  btn.title = why;
+  const el = document.getElementById("importWhy");
+  if (el) { el.textContent = why; el.hidden = !why; }
+}
 
 // Variables the review lets you rename: the new ones, plus any already renamed (so a rename can be undone).
 function editableVariables(p) {
@@ -5946,7 +5988,8 @@ function importChoicesHtml(p) {
       ${provenanceHtml(p)}
       ${(p.sensors ?? []).length > 1 ? `${p.sensors.map(s => `<label for="importSensor-${escapeHtml(s)}">Sensor ${escapeHtml(s)}</label>
       <select id="importSensor-${escapeHtml(s)}" data-sensor="${escapeHtml(s)}"><option value="">Choose a device…</option>${opts(o.devices)}</select>`).join("")}
-      <p class="import-note">More than one PlantEye sensor measured these values: choose each one's device, a different one for each.</p>` : ""}
+      <p class="import-note">More than one PlantEye sensor measured these values: choose each one's device, a different one for each.</p>
+      <p class="import-note">Device not listed? Add it under Browse &gt; Devices, then choose the file again.</p>` : ""}
       <label class="import-check"><input type="checkbox" id="importNote" checked> <span>Record this import as an annotation on the experiment (files, what was written, what was left out, warnings)</span></label>
       <p class="import-note">Who ran it and the sensor are recorded in that annotation, so it is written whenever either is known.</p>
     </div>
@@ -6047,10 +6090,10 @@ function importFooterHtml(p) {
     : [`create ${andList(parts)}`];
   if (!label.length) return `<span>Everything in these files is already in PHIS. Nothing to do.</span>`;
   const text = andList(label);
-  return `<span>Nothing has been written to PHIS yet.${p.experiment.exists ? "" : " A new experiment is public unless you choose otherwise above."}</span><button class="btn primary" id="importRunBtn">${escapeHtml(text[0].toUpperCase() + text.slice(1))}</button>`;
+  return `<span>Nothing has been written to PHIS yet.${p.experiment.exists ? "" : " A new experiment is public unless you choose otherwise above."}</span><div id="importWhy" hidden></div><button class="btn primary" id="importRunBtn">${escapeHtml(text[0].toUpperCase() + text.slice(1))}</button>`;
 }
 
-function wireImportRun(file, plan, close, onDevices) {
+function wireImportRun(file, plan, close, onDevices, onRefused) {
   const btn = document.getElementById("importRunBtn");
   if (!btn) return;
   const species = document.getElementById("importSpecies");
@@ -6077,12 +6120,13 @@ function wireImportRun(file, plan, close, onDevices) {
     if (newSpecies) newSpecies.hidden = !adding;
     const naming = provenance?.value === "__new__";
     if (provenance) newProvenance.hidden = document.getElementById("importNewProvenanceNote").hidden = !naming;
-    const why = species && (!species.value || (adding && !newSpecies.value.trim())) ? (adding ? "Type the name of the new species first" : "Choose the species for the new germplasm first")
+    const why = btn.dataset.planning ? "Updating the counts…" : btn.dataset.stale ? STALE_COUNTS
+      : species && (!species.value || (adding && !newSpecies.value.trim())) ? (adding ? "Type the name of the new species first" : "Choose the species for the new germplasm first")
       : naming && !newProvenance.value.trim() ? "Type the name of the new provenance first"
       : sensors.some(s => !s.value) ? "Choose the device of each sensor first"
       : new Set(sensors.map(s => s.value)).size < sensors.length ? "Each sensor needs its own device" : "";
-    btn.disabled = !!why || !!btn.dataset.planning;
-    btn.title = why;
+    btn.disabled = !!why;
+    setRunWhy(btn, why);
   };
   species?.addEventListener("change", () => { sync(); if (!newSpecies.hidden) newSpecies.focus(); });
   newSpecies?.addEventListener("input", sync);
@@ -6117,7 +6161,7 @@ function wireImportRun(file, plan, close, onDevices) {
       const res = await fetch(`api/import/run${q.size ? `?${q}` : ""}`, { method: "POST", headers: importHeaders(file), body: file });
       if (!res.ok) {
         const b = await res.json().catch(() => ({}));
-        footer.innerHTML = `<div class="import-warning">${escapeHtml(b.error || `The import failed (${res.status}).`)}</div>`;
+        if (footer.isConnected) onRefused(b.error || `The import failed (${res.status}).`);
         return;
       }
       let body = null, failed = null, buf = "";
