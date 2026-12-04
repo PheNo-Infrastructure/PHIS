@@ -690,6 +690,7 @@ test("POST /api/import/run: a chosen provenance is used, a new one is made under
       [{ provenance: "prov:legacy" }, /That provenance isn't in PHIS/],
       [{ newProvenance: "  " }, /Name the new provenance/],
       [{ newProvenance: "boxeed_parameters" }, /already a provenance named "Boxeed_Parameters"/],
+      [{ provenance: "prov:boxeed", newProvenance: "PlantEye_v2" }, /not both/],
     ] as const) {
       const res = await run(q);
       assert.equal(res.status, 409);
@@ -743,10 +744,107 @@ test("filling in after a stop: with two sensors, a value PHIS already has is ski
   const { newValues } = await import("../src/import/existing.ts");
   const v = (sensor: string, value: number) => ({ object: "p", variable: "h", date: "t", value, metadata: { sensor } });
   const both = [v("A", 10), v("B", 13)];
-  assert.deepEqual(newValues(both, new Map([["p|h|t", [13]]])), { fresh: [both[0]], already: 1, differ: [] }, "B was written, A not yet");
-  assert.deepEqual(newValues(both, new Map([["p|h|t", [10, 13]]])), { fresh: [], already: 2, differ: [] });
-  assert.deepEqual(newValues(both, new Map([["p|h|t", [9, 13]]])), { fresh: [], already: 1, differ: ["p, h, t: PHIS has 9, the file 10"] });
-  assert.deepEqual(newValues([v("A", 10)], new Map([["p|h|t", [9]]])), { fresh: [], already: 0, differ: ["p, h, t: PHIS has 9, the file 10"] }, "one sensor: as before");
+  const phis = (...values: [number, string?][]) => new Map([["p|h|t", values.map(([value, device]) => ({ value, devices: device ? [device] : [] }))]]);
+  assert.deepEqual(newValues(both, phis([13])), { fresh: [both[0]], already: 1, differ: [] }, "B was written, A not yet");
+  assert.deepEqual(newValues(both, phis([10], [13])), { fresh: [], already: 2, differ: [] });
+  assert.deepEqual(newValues(both, phis([9], [13])), { fresh: [], already: 1, differ: ["p, h, t: PHIS has 9, the file 10"] });
+  assert.deepEqual(newValues([v("A", 10)], phis([9])), { fresh: [], already: 0, differ: ["p, h, t: PHIS has 9, the file 10"] }, "one sensor: as before");
+  // Equal values, only B in PHIS: by value A would take B's; by device only A is new.
+  const same = [v("A", 10), v("B", 10)];
+  const devices = new Map([["A", "dev:a"], ["B", "dev:b"]]);
+  assert.deepEqual(newValues(same, phis([10, "dev:b"]), devices), { fresh: [same[0]], already: 1, differ: [] });
+  assert.deepEqual(newValues(same, phis([9, "dev:b"]), devices), { fresh: [same[0]], already: 0, differ: ["p, h, t: PHIS has 9, the file 10"] }, "B's own value differs; A is still new");
+});
+
+// The existing experiment with one value already in PHIS for B1-C1 (so:old1): `rows` as /core/data/search answers.
+function withValuesInPhis(rows: unknown[]) {
+  const inner = globalThis.fetch;
+  globalThis.fetch = (async (url: string, init?: RequestInit) => url.includes("/core/data/search?experiments=")
+    ? jsonResponse(200, { result: rows }) : inner(url, init)) as typeof fetch;
+}
+
+test("two sensors into an existing experiment: a value PHIS has is matched to its sensor by the device it was written with, so with equal values and only sensor B in PHIS, only A is written (plan and run agree)", async () => {
+  await withServer(async (base) => {
+    const writes: { method: string; path: string; body: any }[] = [];
+    mockExistingExperiment(writes);
+    withValuesInPhis([{ target: "so:old1", variable: "var:Height", date: "2025-10-29T13:19:34.000+0100", value: 10, provenance: { uri: "prov:x", prov_was_associated_with: [{ uri: "dev-other", rdf_type: "vocabulary:Device" }] } }]);
+    const file = () => makeZip({ [FILE]: `${RAW}\n1:1:1,2025-10-29 13:19:34,B,Olve,G5,15C,10,0.5,1.2,3,97` }); // B saw what A saw
+    const q = "sensorDevice=A%3Ddev-tf&sensorDevice=B%3Ddev-other";
+    const plan = await (await realFetch(`${base}/api/import/plan?${q}`, { method: "POST", body: file() })).json();
+    assert.deepEqual([plan.measurements.count, plan.measurements.alreadyInPhis], [19, 1]);
+    const res = await realFetch(`${base}/api/import/run?species=${encodeURIComponent("agrovoc:barley")}&${q}`, { method: "POST", body: file() });
+    const lines = (await res.text()).trim().split("\n").map((l) => JSON.parse(l));
+    assert.equal(lines.at(-1).result.created.values, 19, "as the plan said");
+    const rows = csvRows(writes.find((w) => w.path.startsWith("/core/data/import?"))!.body.csv).filter((r) => r.object === "http://phis.test/so/old1");
+    assert.deepEqual(rows.map((r) => [r.devices[0], r["var:Height"]]).sort(), [["dev-other", undefined], ["dev-tf", 10]], "A's height is written; B's is in PHIS");
+  });
+});
+
+test("a reused object with values at the same time under the chosen provenance (from its other experiment) stops the run before anything is written, saying what to do", async () => {
+  await withServer(async (base) => {
+    const writes: { method: string; path: string; body: any }[] = [];
+    mockPhisForRun(writes);
+    mockStanding(writes);
+    const searched: { path: string; body: unknown }[] = [];
+    const inner = globalThis.fetch;
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      const path = url.replace(/^.*\/rest/, "");
+      const variable = url.match(/\/core\/variables\?name=([^&]+)/); // the variables exist, so PHIS can hold values of them
+      if (variable) { const n = decodeURIComponent(variable[1]).replace(/\\/g, ""); return jsonResponse(200, { result: [{ uri: `var:${n}`, name: n }] }); }
+      if (path.startsWith("/core/data/search?provenances=prov%3Aboxeed&")) {
+        searched.push({ path, body: JSON.parse(String(init!.body)) });
+        return jsonResponse(200, { result: [{ target: "so:old-b1c1", variable: "var:Height", date: "2025-10-29T13:19:34.000+0100", value: 7 }] });
+      }
+      return inner(url, init);
+    }) as typeof fetch;
+    const run = (headers: Record<string, string> = {}) => realFetch(`${base}/api/import/run?${barley}&device=dev-tf&provenance=prov%3Aboxeed`, { method: "POST", headers, body: EXPORT() });
+    const res = await run();
+    assert.equal(res.status, 409);
+    assert.match((await res.json()).error, /^1 value of 1 object that already stands there \(B1-C1\) is already in PHIS at the same time under the provenance "Boxeed_Parameters", from another experiment, so PHIS would refuse them\. Choose another provenance, or switch off reusing objects\.$/);
+    assert.deepEqual(searched[0].body, ["so:old-b1c1"], "only the reused objects with values are searched");
+    assert.deepEqual(writes, []);
+    const off = await run(editsHeader({ reuseObjects: false }));
+    assert.equal(off.status, 200);
+    await off.text();
+    assert.ok(writes.some((w) => w.path.startsWith("/core/data/import?provenance=prov%3Aboxeed&")), "with reuse off, the run goes ahead");
+  });
+});
+
+test("a run that stops after making a provenance names it and says to choose it next time", async () => {
+  await withServer(async (base) => {
+    const writes: { method: string; path: string; body: any }[] = [];
+    mockPhisForRun(writes);
+    const inner = globalThis.fetch;
+    globalThis.fetch = (async (url: string, init?: RequestInit) => url.includes("/core/data/import?")
+      ? jsonResponse(200, { result: { dataErrors: { validCSV: false, invalidObjectErrors: { "0": [{ value: "so:x" }] } } } }) : inner(url, init)) as typeof fetch;
+    const res = await realFetch(`${base}/api/import/run?${barley}&newProvenance=PlantEye_v2`, { method: "POST", body: EXPORT() });
+    const { error } = JSON.parse((await res.text()).trim().split("\n").at(-1));
+    assert.match(error, /PHIS refused the data file \(invalidObjectErrors: so:x\)\. It had created the experiment.* It also created the provenance "PlantEye_v2": choose it from the provenance list next time\. Import the same files again/);
+  });
+});
+
+test("a repeat that writes no values adds the note only when it was asked for; a provenance list PHIS cut short is refused", async () => {
+  await withServer(async (base) => {
+    const writes: { method: string; path: string; body: any }[] = [];
+    mockExistingExperiment(writes);
+    const lines = RAW.split("\n").slice(0, 3).join("\n"); // B1-C1 and B1-C2, both already in the experiment
+    const at = { "2025-10-29": "2025-10-29T13:19:34.000+0100", "2025-10-22": "2025-10-22T13:19:34.000+0200" };
+    withValuesInPhis([["so:old1", "2025-10-29", [10, 0.5, 1.2, 3, 97]], ["so:old2", "2025-10-22", [11, 0.6, 1.1, 4, 96]]].flatMap(([target, day, values]) =>
+      (values as number[]).map((value, i) => ({ target, variable: `var:${["Height", "NDVI Average", "Leaf inclination", "Hue [0:25]", "Hue [25:50]"][i]}`, date: at[day as keyof typeof at], value }))));
+    const run = async (q: string) => (await realFetch(`${base}/api/import/run?${barley}&${q}`, { method: "POST", body: makeZip({ [FILE]: lines }) })).text();
+    assert.match(await run("person=per-1"), /"values":0/);
+    assert.equal(writes.some((w) => w.path === "/core/annotations"), false, "a person and one sensor, but nothing new: no note");
+    assert.equal(writes.some((w) => w.path.startsWith("/core/data/import")), false);
+    await run("person=per-1&note=1");
+    assert.equal(writes.filter((w) => w.path === "/core/annotations").length, 1, "asked for: written");
+
+    const inner = globalThis.fetch;
+    globalThis.fetch = (async (url: string, init?: RequestInit) => /\/core\/provenances\?/.test(url)
+      ? jsonResponse(200, { result: [], metadata: { pagination: { totalCount: 20000 } } }) : inner(url, init)) as typeof fetch;
+    const cut = await realFetch(`${base}/api/import/run?${barley}`, { method: "POST", body: EXPORT() });
+    assert.equal(cut.status, 409);
+    assert.match((await cut.json()).error, /more provenances than the portal can read/);
+  });
 });
 
 test("POST /api/import/run without choices: public, no agents, the one sensor still noted on the experiment; private is allowed; an unknown device or group is refused before anything is written", async () => {

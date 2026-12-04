@@ -12,7 +12,7 @@ import { prepare, NOT_ALLOWED_LIST, type InvalidName } from "./plan.ts";
 import { createPart, createVariable, type PartKind } from "./variables.ts";
 import { createGeneralProvenance } from "./measurements.ts";
 import { dataCsvFiles, importDataCsv, withOffset, type Row } from "./data-csv.ts";
-import { writeFill } from "./existing.ts";
+import { valuesUnder, writeFill } from "./existing.ts";
 import { writeGroup } from "./variable-groups.ts";
 import type { Files } from "./plugins.ts";
 import type { Edits } from "./edits.ts";
@@ -39,7 +39,7 @@ const MOTIVATION_DESCRIBING = "http://www.w3.org/ns/oa#describing";
 export async function runImport(files: Files, choices: Choices, progress: (p: Progress) => void = () => {}) {
   // The devices picked in the dialog are also the ones whose facility places the objects (the page sends them as an edit once they change).
   const edits = choices.devices && !choices.edits?.devices ? { ...choices.edits, devices: choices.devices } : choices.edits;
-  const { trial, plan, variables, variableGroupPlans, values, experiment, fills, reused, unplaced, source, provenanceNames } = await prepare(files, edits);
+  const { trial, plan, variables, variableGroupPlans, values, experiment, fills, reused, unplaced, source, provenanceNames, provenancesCut } = await prepare(files, edits, choices.sensorDevices);
 
   // Everything that would stop the import is checked before the first write.
   const blockers: string[] = [];
@@ -60,6 +60,8 @@ export async function runImport(files: Files, choices: Choices, progress: (p: Pr
   if (!experiment && !["public", "private"].includes(share) && !plan.options.groups.some((g) => g.id === share)) blockers.push("That group isn't in PHIS.");
   // The general provenance: a chosen one, a new name, or (neither) the instrument's own, made if PHIS lacks it.
   const newProvenance = choices.newProvenance?.trim();
+  if (provenancesCut) blockers.push("PHIS has more provenances than the portal can read at once, so it can't tell whether the provenance already exists. Ask an administrator to remove unused provenances.");
+  if (choices.provenance && choices.newProvenance !== undefined) blockers.push("Choose a provenance from the list or name a new one, not both.");
   if (choices.provenance && !plan.provenance.options.some((p) => p.id === choices.provenance)) blockers.push("That provenance isn't in PHIS.");
   if (choices.newProvenance !== undefined) {
     const taken = provenanceNames.find((n) => n.trim().toLowerCase() === newProvenance!.toLowerCase());
@@ -94,6 +96,19 @@ export async function runImport(files: Files, choices: Choices, progress: (p: Pr
   const notThere = trial.objects.filter((o) => !experiment?.objects.has(o.name));
   const newObjects = notThere.filter((o) => !reused.has(o.name));
   const joining = notThere.filter((o) => reused.has(o.name)); // already in PHIS, in the same place: they join this experiment under their own uri
+  // A joining object may already have values at the same time under the chosen provenance (from its other experiment):
+  // PHIS would refuse the whole file, and again on every repeat. Checked before the first write.
+  const chosenProvenance = makesProvenance ? undefined : choices.provenance || plan.provenance.matched;
+  const joiningWithValues = new Map(joining.filter((o) => values.some((v) => v.object === o.name)).map((o) => [o.name, reused.get(o.name)!]));
+  if (values.length && chosenProvenance && joiningWithValues.size) {
+    const there = await valuesUnder(chosenProvenance, joiningWithValues, new Map(variables.existing.map((v) => [v.name, v.id])), trial.timezone ?? "UTC");
+    const clash = values.filter((v) => there.has(`${v.object}|${v.variable}|${v.date}`));
+    if (clash.length) {
+      const names = [...new Set(clash.map((v) => v.object))];
+      const label = plan.provenance.options.find((p) => p.id === chosenProvenance)?.label ?? chosenProvenance;
+      throw new OpenSilexError(409, `${plural(clash.length, "value")} of ${plural(names.length, "object")} that already ${names.length === 1 ? "stands" : "stand"} there (${names.slice(0, 3).join(", ")}${names.length > 3 ? ", …" : ""}) ${clash.length === 1 ? "is" : "are"} already in PHIS at the same time under the provenance "${label}", from another experiment, so PHIS would refuse them. Choose another provenance, or switch off reusing objects.`);
+    }
+  }
   // Where the new objects stand: a Move to the facility the picked device stands in, if it stands in one in PHIS.
   const facility = plan.places.facility as Facility | null;
   const placeItems = facility ? newObjects.filter((o) => o.place).map((o) => ({ name: o.name, text: o.place! })) : [];
@@ -265,9 +280,10 @@ export async function runImport(files: Files, choices: Choices, progress: (p: Pr
       }
     }
     // A note of what this import did, on the experiment. It also says who ran it and which sensor measured (neither can go on
-    // the values), so it is written whenever either is known. The data is already in PHIS, so a failed note is reported, never an import failure.
+    // the values), so it is written whenever either is known and values were written; a repeat that writes none adds it only
+    // when asked. The data is already in PHIS, so a failed note is reported, never an import failure.
     const person = plan.options.persons.find((p) => p.id === choices.person)?.label;
-    if (choices.note || person || plan.sensors.length === 1) {
+    if (choices.note || (done.values && (person || plan.sensors.length === 1))) {
       try {
         const names = [...files.keys()].filter((p) => !p.endsWith("/")).sort();
         const made = [
@@ -305,12 +321,15 @@ export async function runImport(files: Files, choices: Choices, progress: (p: Pr
       done.placed && `recorded where ${done.placed} objects stand`,
       done.values && `written ${done.values} of ${values.length} measured values`,
     ];
+    // A provenance it made is kept (shared, not the experiment's); a new name would be refused as taken next time.
+    const madeProvenance = makesProvenance && done.provenance ? ` It also created the provenance "${provenanceName}": choose it from the provenance list next time.` : "";
     const what = done.experiment && wrote.some(Boolean)
-      ? `It had ${andList(wrote.map((x) => x || 0))} in "${plan.experiment.name}". Import the same files again to finish: what is already in PHIS is skipped, nothing is written twice.`
+      ? `It had ${andList(wrote.map((x) => x || 0))} in "${plan.experiment.name}".${madeProvenance} Import the same files again to finish: what is already in PHIS is skipped, nothing is written twice.`
+      : madeProvenance ? `${madeProvenance.trim()} Import the same files again to finish.`
       : done.vocabulary || done.parts || done.variables || done.groups
         ? `Only ${andList([done.vocabulary && plural(done.vocabulary, "vocabulary term"), done.parts && plural(done.parts, "variable part"), done.variables && plural(done.variables, "variable"), done.groups && plural(done.groups, "variable group")])} ${done.vocabulary + done.parts + done.variables + done.groups === 1 ? "was" : "were"} added to PHIS (kept, and reused next time).`
         : "Nothing was written.";
-    throw new OpenSilexError(err instanceof OpenSilexError ? err.status : 502, `The import stopped part-way: ${err instanceof Error ? err.message : String(err)}. ${what}`);
+    throw new OpenSilexError(err instanceof OpenSilexError ? err.status : 502, `The import stopped part-way: ${(err instanceof Error ? err.message : String(err)).replace(/\.$/, "")}. ${what}`);
   }
   return {
     experiment: { id: done.experiment, type: "experiment", label: plan.experiment.name },
