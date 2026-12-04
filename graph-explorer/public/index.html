@@ -2453,7 +2453,7 @@ async function deleteExperimentEverything(item, p) {
     if (path[path.length - 1]?.id === item.id) { path = path.slice(0, -1); historyPaths.set(history.state?.n, path); }
     await reloadCategories(["cat-experiments", "cat-scientificobjects", "cat-factors", "cat-provenances"]);
     render();
-    showToast(`Deleted ${result.name}: ${result.deleted + result.removed} scientific objects, ${result.factors} factors${result.unlinked ? `, ${result.unlinked} shared ${result.unlinked === 1 ? "factor" : "factors"} let go (kept)` : ""}${result.kept.length ? `; kept ${result.kept.join(", ")} (still used elsewhere)` : ""}.`, 8000);
+    showToast(`Deleted ${result.name}: ${result.deleted + result.removed} scientific objects, ${result.factors} factors${result.unlinked ? `, ${result.unlinked} shared ${result.unlinked === 1 ? "factor" : "factors"} let go (kept)` : ""}${result.kept.length ? `; kept provenances: ${result.kept.join(", ")}` : ""}.`, 8000);
   } catch (err) {
     showToast(`The delete failed: ${err}`, 8000);
   }

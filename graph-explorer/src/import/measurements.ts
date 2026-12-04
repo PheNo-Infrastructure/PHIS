@@ -52,6 +52,9 @@ export function checkMeasurements(raw: Raw[]) {
 }
 
 const firstUri = (r: { result: unknown }) => String([r.result].flat()[0]);
+// A provenance an import made for itself (the description createProvenance is given). Anything else is general:
+// shared, and never deleted as a side effect.
+export const isPerImportProvenance = (p: Record<string, unknown>) => /^Imported from .+ by the Graph Explorer: /.test(String(p.description ?? ""));
 // One provenance per import: where the values came from and the period they cover.
 // agents: the device that measured and the person who ran it (their rdf_types as PHIS keeps them).
 export async function createProvenance(name: string, description: string, first: string, last: string, timezone: string, agents: { uri: string; rdf_type: string }[] = []) {

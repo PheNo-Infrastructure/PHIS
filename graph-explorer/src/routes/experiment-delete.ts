@@ -3,6 +3,7 @@ import type { RouteHandler } from "../http.ts";
 import { NODE_TYPES, updateNode } from "../node-types.ts";
 import { experimentsOfFactor, factorsOf, madeIn } from "../experiment-factors.ts";
 import { objectsElsewhere } from "./elsewhere.ts";
+import { isPerImportProvenance } from "../import/measurements.ts";
 
 const enc = encodeURIComponent;
 // The name is typed to confirm, and names carry dashes like "–" that few keyboards have: every kind of dash counts as "-",
@@ -103,10 +104,10 @@ export const handleExperimentDelete: RouteHandler = async (req, res, { pathname,
       await authedDelete(`/core/data?experiment=${enc(id)}&variable=${enc(String(v.uri))}`);
       tick(`Deleting measured values: variable ${++cleared.variables} of ${l.variables.length}`);
     }
-    // 2. Provenances that now describe nothing (one shared with another experiment's values stays).
+    // 2. Per-import provenances that now describe nothing. General ones, and any with values elsewhere, stay.
     let seen = 0;
     for (const p of l.provenances) {
-      if (await countValues(`provenances=${enc(String(p.uri))}`)) cleared.kept.push(String(p.name ?? p.uri));
+      if (!isPerImportProvenance(p) || await countValues(`provenances=${enc(String(p.uri))}`)) cleared.kept.push(String(p.name ?? p.uri));
       else { await authedDelete(`/core/provenances/${enc(String(p.uri))}`); cleared.provenances++; goneProvenances.push(String(p.uri)); }
       tick(`Cleaning up provenances: ${++seen} of ${l.provenances.length}`);
     }

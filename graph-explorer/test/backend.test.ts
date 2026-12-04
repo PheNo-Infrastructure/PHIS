@@ -3598,7 +3598,7 @@ test("link device + facility with a position: it goes on the move as text; the s
   });
 });
 
-test("delete an experiment and everything in it: the preview counts, the name must be typed, then values (per variable), empty provenances, plants then trays (a shared object only leaves this experiment), factors, tidied notes, the experiment — in that order", async () => {
+test("delete an experiment and everything in it: the preview counts, the name must be typed, then values (per variable), empty per-import provenances (general ones stay), plants then trays (a shared object only leaves this experiment), factors, tidied notes, the experiment — in that order", async () => {
   await withServer(async (base) => {
     const calls: string[] = [];
     const E = "exp-1";
@@ -3623,7 +3623,10 @@ test("delete an experiment and everything in it: the preview counts, the name mu
       if (path.startsWith("/core/experiments?")) return list([{ uri: E, name: "Trial" }, { uri: "exp-2", name: "Other" }]);
       if (path === `/core/experiments/${E}/factors`) return list([{ uri: "f-1", name: "Replicate", experiment: E }]);
       if (path === "/core/experiments/factors/f-1/experiments") return list([{ uri: E, name: "Trial" }]); // used by this experiment only
-      if (path.startsWith(`/core/experiments/${E}/provenances`)) return list([{ uri: "prov-1", name: "Import" }]);
+      if (path.startsWith(`/core/experiments/${E}/provenances`)) return list([
+        { uri: "prov-1", name: "Import", description: "Imported from TraitFinder by the Graph Explorer: 336 values" },
+        { uri: "prov-gen", name: "PlantEye_Parameters", description: "Plant phenotypic parameters" },
+      ]);
       if (path === `/core/experiments/${E}/variables`) return list([{ uri: "var-1" }, { uri: "var-2" }]);
       if (path.startsWith("/core/annotations?target=")) return list(path.includes(`target=${E}`) ? notes : path.includes("target=prov-1") ? [notes[0]] : []);
       if (path.match(/^\/core\/scientific_objects\/so-[a-z]+\/experiments/)) return list([{ experiment: E, experiment_name: "Trial" }]);
@@ -3631,7 +3634,7 @@ test("delete an experiment and everything in it: the preview counts, the name mu
     }) as typeof fetch;
 
     const prev = await (await realFetch(`${base}/api/experiment-delete/preview?id=${E}`)).json();
-    assert.deepEqual(prev, { name: "Trial", objects: 3, trays: 1, shared: 1, values: 336, factors: 1, unlinked: [], blocked: [], provenances: ["Import"], notes: 2 });
+    assert.deepEqual(prev, { name: "Trial", objects: 3, trays: 1, shared: 1, values: 336, factors: 1, unlinked: [], blocked: [], provenances: ["Import", "PlantEye_Parameters"], notes: 2 });
     assert.equal((await realFetch(`${base}/api/experiment-delete?id=${E}&name=nope`, { method: "DELETE" })).status, 400, "the name has to be typed");
     assert.equal((await realFetch(`${base}/api/experiment-delete?id=${E}&name=${encodeURIComponent("tri")}`, { method: "DELETE" })).status, 400, "part of a name is not the name");
     assert.deepEqual(calls, [], "nothing deleted yet");
@@ -3639,7 +3642,7 @@ test("delete an experiment and everything in it: the preview counts, the name mu
     const res = await realFetch(`${base}/api/experiment-delete?id=${E}&name=${encodeURIComponent("Trial")}`, { method: "DELETE" });
     assert.equal(res.status, 200, await res.clone().text());
     const lines = (await res.text()).trim().split("\n").map((l) => JSON.parse(l));
-    assert.deepEqual(lines.at(-1), { result: { name: "Trial", unlinked: 0, variables: 2, values: 336, provenances: 1, kept: [], removed: 1, deleted: 2, factors: 1, notes: 1 } });
+    assert.deepEqual(lines.at(-1), { result: { name: "Trial", unlinked: 0, variables: 2, values: 336, provenances: 1, kept: ["PlantEye_Parameters"], removed: 1, deleted: 2, factors: 1, notes: 1 } });
     assert.deepEqual(calls, [
       `DELETE /core/data?experiment=${E}&variable=var-1`, `DELETE /core/data?experiment=${E}&variable=var-2`,
       "DELETE /core/provenances/prov-1",
@@ -3651,6 +3654,7 @@ test("delete an experiment and everything in it: the preview counts, the name mu
       `PUT /core/annotations ${JSON.stringify(["dev-1"])}`, // also about a device: loses just the experiment
       `DELETE /core/experiments/${E}`,
     ]);
+    assert.ok(!calls.some((c) => c.includes("prov-gen")), "a general provenance is never deleted");
   });
 });
 
