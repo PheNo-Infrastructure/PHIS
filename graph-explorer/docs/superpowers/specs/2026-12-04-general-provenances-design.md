@@ -1,6 +1,6 @@
 # General provenances in the import
 
-Status: design approved 2026-12-04. Undo by batch tested and works; one point to settle before planning.
+Status: design approved 2026-12-04. Undo by batch tested and works; where the sensor goes is to be settled before planning.
 
 ## Why
 
@@ -27,7 +27,7 @@ one per processing level. The import should build on those.
 | How the numbers were produced | the shared provenance |
 | Scanner and software version | each value's `prov_was_associated_with`, as devices |
 | Institution and trial | each value's `experiments` |
-| Who ran the import | each value, if PHIS accepts a person there (to test); otherwise the import's annotation |
+| Who ran the import | the import's annotation |
 
 - The review step preselects the matching general provenance. A new one can still be created; it is meant for a
   change in method, not a new date or site.
@@ -47,10 +47,16 @@ one per processing level. The import should build on those.
   it; undo has to delete it too. Deleting the batch history after `DELETE ... batch_uri` answered 500 once and
   200 once.
 
+## What CSV import cannot carry (upstream 1.5.9 source, and validation on phis-test)
+
+- Its fixed columns are experiment, target, scientific_object, date, device, raw_data, object_annotation and
+  prov_used; every other column must be a variable URI. `metadata`, `sensor` and `operator` columns are refused.
+- Agents on a value come only from devices. So "who ran the import" goes in the import annotation.
+- Per-value `metadata.sensor` cannot be kept. The portal writes it today and nothing in the portal reads it.
+
 ## To settle before planning
 
-The portal writes per-value `metadata` (the PlantEye `sensor`) through the JSON route. Whether the CSV route can
-carry it, or an account as agent, is not tested.
+Where the PlantEye `sensor` goes: a device per sensor on each value, or a line in the import annotation.
 
 ## Approaches
 
