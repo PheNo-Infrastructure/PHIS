@@ -5622,29 +5622,41 @@ function flipIfCramped(menu) {
 function openImport(opts = {}) { importSession = opts; if (view === "import") renderPage(); else showView("import"); }
 function wireImportPage(opts) {
   const close = () => { importSession = null; renderPage(); };
-  const CHOICE_IDS = ["importSpecies", "importNewSpecies", "importPerson", "importShare"];
+  const CHOICE_IDS = ["importSpecies", "importNewSpecies", "importPerson", "importShare", "importProvenance", "importNewProvenance"];
+  // The chosen sensor devices go with every re-plan: with them, the count of values already in PHIS matches what the run writes.
+  const planUrl = () => { const q = new URLSearchParams(sensorChoices().map((c) => ["sensorDevice", c])); return `api/import/plan${q.size ? `?${q}` : ""}`; };
+  // Only the latest re-plan is shown; what the ones it overtook asked to change travels with it.
+  let asked = 0, askedPatch = {};
   // Applying an edit asks the server for a new plan; what was already chosen in the dialog is kept.
   const render = (f, plan) => {
     const out = document.getElementById("importPlan");
-    const kept = Object.fromEntries(CHOICE_IDS.map((id) => [id, document.getElementById(id)?.value]));
+    const ids = [...CHOICE_IDS, ...[...document.querySelectorAll("#importPlan select[data-sensor]")].map((s) => s.id)];
+    const kept = Object.fromEntries(ids.map((id) => [id, document.getElementById(id)?.value]));
     const note = document.getElementById("importNote")?.checked;
     importPickedDevices = document.getElementById("importDevice") ? [...document.querySelectorAll("#importDevice [data-id]")].map((c) => c.dataset.id) : null;
     if (opts.inSetup) paintSetupPlan(out, plan, opts.into); else out.innerHTML = importPlanHtml(plan);
-    for (const id of CHOICE_IDS) { const el = document.getElementById(id); if (el && kept[id] !== undefined && [...(el.options ?? [{ value: kept[id] }])].some((o) => o.value === kept[id])) el.value = kept[id]; }
+    for (const id of Object.keys(kept)) { const el = document.getElementById(id); if (el && kept[id] !== undefined && [...(el.options ?? [{ value: kept[id] }])].some((o) => o.value === kept[id])) el.value = kept[id]; }
     if (note !== undefined && document.getElementById("importNote")) document.getElementById("importNote").checked = note;
     // A change that decides what the plan finds in PHIS (the device -> its facility -> what already stands there, or the reuse switch) asks for a new plan.
     const replan = async (patch) => {
-      const candidate = { ...importEdits, ...patch };
+      const mine = ++asked;
+      askedPatch = { ...askedPatch, ...patch };
+      const candidate = { ...importEdits, ...askedPatch };
       for (const k of Object.keys(candidate)) if (candidate[k] === undefined) delete candidate[k];
-      const r = await fetch("api/import/plan", { method: "POST", headers: importHeaders(f, candidate), body: f });
-      if (!r.ok) return; // what is shown stays
-      importEdits = candidate;
-      render(f, await r.json());
+      const run = document.getElementById("importRunBtn"); // not while the count it names is on its way
+      if (run) { run.dataset.planning = "1"; run.disabled = true; }
+      const r = await fetch(planUrl(), { method: "POST", headers: importHeaders(f, candidate), body: f }).catch(() => null);
+      const body = r?.ok ? await r.json() : null;
+      if (mine !== asked) return;
+      askedPatch = {};
+      if (body) importEdits = candidate;
+      render(f, body ?? plan); // refused: the plan shown before stays
     };
     wireImportRun(f, plan, close, (ids) => replan({ devices: ids }));
+    out.querySelectorAll("select[data-sensor]").forEach((el) => el.addEventListener("change", () => replan({})));
     document.getElementById("importReuse")?.addEventListener("change", (e) => replan({ reuseObjects: e.target.checked ? undefined : false }));
     wireImportEditing(plan, async (candidate) => {
-      const r = await fetch("api/import/plan", { method: "POST", headers: importHeaders(f, candidate), body: f });
+      const r = await fetch(planUrl(), { method: "POST", headers: importHeaders(f, candidate), body: f });
       const body = await r.json();
       if (!r.ok) return body.error || `Couldn't apply that (${r.status}).`;
       importEdits = candidate;
@@ -5654,6 +5666,7 @@ function wireImportPage(opts) {
   };
   const readFile = async (f) => {
     const out = document.getElementById("importPlan");
+    asked++; askedPatch = {}; // a re-plan of the file before this one is not shown
     if (!opts.resume) importEdits = opts.into ? { experiment: { name: opts.into.label } } : {};
     if (!f) { out.innerHTML = ""; return; }
     importSession = { ...opts, live: true }; // from now on the page keeps what it shows
@@ -5682,6 +5695,9 @@ const importHeaders = (f, edits = importEdits) => ({
   ...(/\.csv$/i.test(f.name) ? { "Content-Type": "text/csv", "X-File-Name": encodeURIComponent(f.name) } : { "Content-Type": "application/zip" }),
   ...(Object.keys(edits).length ? { "X-Import-Edits": encodeURIComponent(JSON.stringify(edits)) } : {}),
 });
+
+// "<sensor>=<device uri>" for each sensor that has its device chosen in the review.
+const sensorChoices = () => [...document.querySelectorAll("#importPlan select[data-sensor]")].filter((s) => s.value).map((s) => `${s.dataset.sensor}=${s.value}`);
 
 // Variables the review lets you rename: the new ones, plus any already renamed (so a rename can be undone).
 function editableVariables(p) {
@@ -5927,9 +5943,24 @@ function importChoicesHtml(p) {
       <select id="importPerson"><option value="">No one</option>${opts(o.persons)}</select>
       ${p.experiment.exists ? "" : `<label for="importShare">Who can see the new experiment</label>
       <select id="importShare"><option value="public">Everyone in PHIS (public)</option><option value="private">Only this app's account (private)</option>${o.groups.map(g => `<option value="${escapeHtml(g.id)}">Only the group ${escapeHtml(g.label)}</option>`).join("")}</select>`}
-      <label class="import-check"><input type="checkbox" id="importNote" checked> <span>Record this import as an annotation on the experiment${p.measurements?.count ? " and the provenance" : ""} (files, what was written, what was left out, warnings)</span></label>
+      ${provenanceHtml(p)}
+      ${(p.sensors ?? []).length > 1 ? `${p.sensors.map(s => `<label for="importSensor-${escapeHtml(s)}">Sensor ${escapeHtml(s)}</label>
+      <select id="importSensor-${escapeHtml(s)}" data-sensor="${escapeHtml(s)}"><option value="">Choose a device…</option>${opts(o.devices)}</select>`).join("")}
+      <p class="import-note">More than one PlantEye sensor measured these values: choose each one's device, a different one for each.</p>` : ""}
+      <label class="import-check"><input type="checkbox" id="importNote" checked> <span>Record this import as an annotation on the experiment (files, what was written, what was left out, warnings)</span></label>
+      <p class="import-note">Who ran it and the sensor are recorded in that annotation, so it is written whenever either is known.</p>
     </div>
   </div>`;
+}
+
+// The general provenance the values go under. Nothing sent (value "") = the instrument's own, made if PHIS lacks it.
+function provenanceHtml(p) {
+  const pr = p.provenance;
+  if (!pr || !p.measurements?.count) return "";
+  return `<label for="importProvenance">Provenance</label>
+      <div><select id="importProvenance">${pr.matched ? "" : `<option value="">New: ${escapeHtml(pr.defaultName)}</option>`}${pr.options.map(x => `<option value="${escapeHtml(x.id)}"${x.id === pr.matched ? " selected" : ""}>${escapeHtml(x.label)}</option>`).join("")}<option value="__new__">New...</option></select>
+        <input id="importNewProvenance" type="text" placeholder="Name of the new provenance" aria-label="Name of the new provenance" hidden></div>
+      <p class="import-note" id="importNewProvenanceNote" hidden>A new provenance is for a change in how values are calculated, not for a new date or site.</p>`;
 }
 
 // Objects that already stand in the same place (same type, name, facility and position) join this experiment as the same objects.
@@ -6039,14 +6070,25 @@ function wireImportRun(file, plan, close, onDevices) {
     if (plan.places?.count) onDevices?.(ids); // the facility decides what already stands there
   };
   deviceBox?.addEventListener("click", (e) => { e.target.closest(".import-chip button")?.parentElement.remove(); refreshPlaces(); });
+  const provenance = document.getElementById("importProvenance"), newProvenance = document.getElementById("importNewProvenance");
+  const sensors = [...document.querySelectorAll("#importPlan select[data-sensor]")];
   const sync = () => {
     const adding = !!species && species.value === "__new__";
     if (newSpecies) newSpecies.hidden = !adding;
-    btn.disabled = !!species && (!species.value || (adding && !newSpecies.value.trim()));
-    btn.title = btn.disabled ? (adding ? "Type the name of the new species first" : "Choose the species for the new germplasm first") : "";
+    const naming = provenance?.value === "__new__";
+    if (provenance) newProvenance.hidden = document.getElementById("importNewProvenanceNote").hidden = !naming;
+    const why = species && (!species.value || (adding && !newSpecies.value.trim())) ? (adding ? "Type the name of the new species first" : "Choose the species for the new germplasm first")
+      : naming && !newProvenance.value.trim() ? "Type the name of the new provenance first"
+      : sensors.some(s => !s.value) ? "Choose the device of each sensor first"
+      : new Set(sensors.map(s => s.value)).size < sensors.length ? "Each sensor needs its own device" : "";
+    btn.disabled = !!why || !!btn.dataset.planning;
+    btn.title = why;
   };
   species?.addEventListener("change", () => { sync(); if (!newSpecies.hidden) newSpecies.focus(); });
   newSpecies?.addEventListener("input", sync);
+  provenance?.addEventListener("change", () => { sync(); if (!newProvenance.hidden) newProvenance.focus(); });
+  newProvenance?.addEventListener("input", sync);
+  sensors.forEach(s => s.addEventListener("change", sync));
   sync();
   btn.addEventListener("click", async () => {
     const footer = document.getElementById("importFooter");
@@ -6065,6 +6107,10 @@ function wireImportRun(file, plan, close, onDevices) {
         if (el && el.value) q.set(key, el.value);
         if (el) el.disabled = true;
       }
+      if (provenance?.value === "__new__") q.set("newProvenance", newProvenance.value.trim());
+      else if (provenance?.value) q.set("provenance", provenance.value);
+      for (const c of sensorChoices()) q.append("sensorDevice", c);
+      for (const el of [provenance, newProvenance, ...sensors]) if (el) el.disabled = true;
       const noteBox = document.getElementById("importNote");
       if (noteBox?.checked) q.set("note", "1");
       if (noteBox) noteBox.disabled = true;

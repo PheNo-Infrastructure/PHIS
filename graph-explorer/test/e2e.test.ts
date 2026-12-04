@@ -2282,6 +2282,114 @@ test("e2e: import review — objects that already stand in the same place are re
   });
 });
 
+test("e2e: the import review preselects the general provenance, can name a new one, and asks for a device per sensor only when there are several", async () => {
+  await withServerAndBrowser(async (base, page) => {
+    let cfg = { count: 12, sensors: ["A"], matched: "prov:pe" as string | undefined };
+    const planUrls: string[] = [], runUrls: string[] = [];
+    let hold: Promise<void> | null = null;
+    const plan = (sensorsChosen: number) => ({
+      instrument: "TraitFinder (PlantEye)", experiment: { name: "Trial", startDate: "2025-11-25", exists: true },
+      germplasm: { existing: [], missing: [], ambiguous: [], codes: [] }, speciesOptions: [], factors: [], vocabulary: [],
+      variables: { existing: ["NDVI"], missing: [], parts: [] }, objects: { count: 0, kinds: [], sample: [], existing: 3, fills: { count: 0, what: { block: 0, germplasm: 0, levels: 0 } }, conflicts: { count: 0, examples: [] } },
+      measurements: { count: sensorsChosen === 2 ? 8 : cfg.count, objects: 3, variables: 1, days: 1, first: "2025-11-25", last: "2025-11-25", skipped: { empty: 0, notNumbers: { count: 0, examples: [] }, contradictions: { count: 0, examples: [] } } },
+      options: { devices: [{ id: "d1", label: "PlantEye 1" }, { id: "d2", label: "PlantEye 2" }], persons: [{ id: "p1", label: "Kari" }], groups: [] },
+      provenance: { options: [{ id: "prov:other", label: "Other" }, ...(cfg.matched ? [{ id: cfg.matched, label: "PlantEye_Parameters" }] : [])], ...(cfg.matched ? { matched: cfg.matched } : {}), defaultName: "PlantEye_Parameters" },
+      sensors: cfg.sensors, warnings: [],
+    });
+    await page.route("**/api/import/plan**", async (route) => {
+      planUrls.push(route.request().url());
+      if (hold) await hold;
+      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(plan(new URL(route.request().url()).searchParams.getAll("sensorDevice").length)) });
+    });
+    await page.route("**/api/import/run**", (route) => {
+      runUrls.push(route.request().url());
+      return route.fulfill({ status: 200, contentType: "application/x-ndjson", body: JSON.stringify({ result: { experiment: { id: "e", type: "experiment", label: "Trial" }, created: { germplasm: 0, factors: 0, objects: 0, values: 8 } } }) + "\n" });
+    });
+    const upload = async () => {
+      await page.goto("about:blank");
+      await page.goto(base + "/#import");
+      await idle(page);
+      await page.locator("#importFile").setInputFiles({ name: "x.csv", mimeType: "text/csv", buffer: Buffer.from("unit\n") });
+      await page.locator('[data-section="choices"]').waitFor();
+      await idle(page);
+    };
+    const provenance = page.locator("#importProvenance"), name = page.locator("#importNewProvenance"), run = page.locator("#importRunBtn");
+    const selected = () => provenance.evaluate((el) => (el as HTMLSelectElement).selectedOptions[0].textContent);
+
+    // One sensor, a matching provenance in PHIS.
+    await upload();
+    assert.equal(await page.locator('label[for="importProvenance"]').innerText(), "Provenance");
+    assert.equal(await provenance.inputValue(), "prov:pe", "the matched one is preselected");
+    assert.equal(await page.locator("select[data-sensor]").count(), 0, "one sensor: nothing to ask");
+    assert.equal(await name.isVisible(), false);
+    const choices = (await page.locator('[data-section="choices"]').innerText()).replace(/\s+/g, " ");
+    assert.match(choices, /Record this import as an annotation on the experiment \(files, what was written, what was left out, warnings\) Who ran it and the sensor are recorded in that annotation, so it is written whenever either is known\./);
+    await provenance.selectOption({ label: "New..." });
+    assert.equal(await name.isVisible(), true);
+    assert.match(await page.locator('[data-section="choices"]').innerText(), /A new provenance is for a change in how values are calculated, not for a new date or site\./);
+    assert.equal(await run.isDisabled(), true, "no name yet");
+    await name.fill("PlantEye v2");
+    await run.click();
+    await page.locator("#importOpenBtn").waitFor();
+    let q = new URL(runUrls.at(-1)!).searchParams;
+    assert.equal(q.get("newProvenance"), "PlantEye v2");
+    assert.equal(q.has("provenance") || q.has("sensorDevice"), false);
+
+    // No match: the instrument's own name is offered as new, and nothing needs to be sent for it.
+    cfg = { count: 12, sensors: ["A"], matched: undefined };
+    await upload();
+    assert.equal(await selected(), "New: PlantEye_Parameters");
+    await run.click();
+    await page.locator("#importOpenBtn").waitFor();
+    q = new URL(runUrls.at(-1)!).searchParams;
+    assert.equal(q.has("provenance") || q.has("newProvenance"), false);
+
+    // Two sensors: a device for each, before the run; the plan is asked again with them, and what was chosen stays.
+    cfg = { count: 12, sensors: ["A", "B"], matched: "prov:pe" };
+    await upload();
+    assert.deepEqual(await page.locator("select[data-sensor]").evaluateAll((els) => els.map((e) => (e as HTMLSelectElement).labels![0].textContent)), ["Sensor A", "Sensor B"]);
+    assert.equal(await run.isDisabled(), true, "no devices yet");
+    await provenance.selectOption("prov:other");
+    await page.locator("#importPerson").selectOption("p1");
+    const a = page.locator('select[data-sensor="A"]'), b = page.locator('select[data-sensor="B"]');
+    await a.selectOption("d1");
+    await idle(page);
+    assert.equal(await run.isDisabled(), true, "sensor B has none");
+    assert.deepEqual(new URL(planUrls.at(-1)!).searchParams.getAll("sensorDevice"), ["A=d1"]);
+    await b.selectOption("d1");
+    await idle(page);
+    assert.equal(await run.isDisabled(), true, "each sensor needs its own device");
+    let release = () => {};
+    hold = new Promise<void>((r) => { release = r; });
+    await b.selectOption("d2");
+    await provenance.selectOption("prov:other"); // another choice while the new count is on its way must not enable the button
+    assert.equal(await run.isDisabled(), true, "the count is not in yet");
+    hold = null; release();
+    await idle(page);
+    assert.deepEqual(new URL(planUrls.at(-1)!).searchParams.getAll("sensorDevice"), ["A=d1", "B=d2"]);
+    assert.match(await run.innerText(), /8 measured values/);
+    assert.deepEqual([await provenance.inputValue(), await page.locator("#importPerson").inputValue(), await a.inputValue(), await b.inputValue()], ["prov:other", "p1", "d1", "d2"]);
+    await provenance.selectOption({ label: "New..." });
+    await name.fill("PlantEye v3");
+    await page.locator("#importNote").uncheck();
+    await a.selectOption("d2");
+    await idle(page);
+    await a.selectOption("d1");
+    await idle(page);
+    assert.deepEqual([await provenance.inputValue(), await name.inputValue(), await name.isVisible()], ["__new__", "PlantEye v3", true], "a typed name survives a re-plan");
+    await provenance.selectOption("prov:other");
+    await run.click();
+    await page.locator("#importOpenBtn").waitFor();
+    assert.match(runUrls.at(-1)!, /provenance=prov%3Aother/);
+    assert.match(runUrls.at(-1)!, /sensorDevice=A%3Dd1&sensorDevice=B%3Dd2/);
+
+    // No values: no provenance to choose.
+    cfg = { count: 0, sensors: [], matched: "prov:pe" };
+    await upload();
+    assert.equal(await provenance.count(), 0);
+  });
+});
+
 // ---------- search ----------
 async function stubSearch(page: import("playwright").Page, answer: (u: URL) => unknown, delayMs: (u: URL) => number = () => 0) {
   await page.route("**/api/search*", async (r) => {
