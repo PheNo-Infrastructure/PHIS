@@ -4,9 +4,9 @@ metadata:
   name: opensilex-data
   namespace: __NS__
 spec:
-  storageClassName: managed-csi
+  storageClassName: azureblob-fuse2-test
   accessModes:
-    - ReadWriteOnce
+    - ReadWriteMany
   resources:
     requests:
       storage: 10Gi
