@@ -84,13 +84,14 @@ export async function writeFill(fill: Fill, expId: string, ids: { germplasm: Map
   await putScientificObject({ uri: fill.uri, name: copy.name, rdf_type: copy.rdf_type, experiment: expId, relations });
 }
 
-// The values PHIS already has in the experiment, keyed like the file's: object|variable|local time.
+// The values PHIS already has in the experiment, keyed like the file's: object|variable|local time. A key can hold
+// several (two sensors at one time; the CSV import can't keep which sensor, so they are told apart by value).
 const PAGE = 5000;
 export async function valuesIn(exp: Experiment, variableIds: Map<string, string>, timezone: string) {
   const objectName = new Map(await Promise.all([...exp.objects].map(async ([n, u]) => [await compactUri(u), n] as const)));
   const variableName = new Map(await Promise.all([...variableIds].map(async ([n, u]) => [await compactUri(u), n] as const)));
   const local = new Intl.DateTimeFormat("sv-SE", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
-  const out = new Map<string, number>();
+  const out = new Map<string, number[]>();
   for (let page = 0; ; page++) {
     const rows = (await authedPost(`/core/data/search?experiments=${enc(exp.id)}&page_size=${PAGE}&page=${page}`, [])).result as unknown as { target: string; variable: string; date: string; value: unknown }[];
     for (const r of rows) {
@@ -98,22 +99,34 @@ export async function valuesIn(exp: Experiment, variableIds: Map<string, string>
       const v = variableName.get(await compactUri(r.variable));
       // PHIS answers "2025-10-22T13:19:34.000+0200"; Date wants "+02:00".
       const at = local.format(new Date(r.date.replace(/([+-]\d\d)(\d\d)$/, "$1:$2"))).replace(" ", "T");
-      if (o && v) out.set(`${o}|${v}|${at}`, Number(r.value));
+      const key = `${o}|${v}|${at}`;
+      if (o && v) out.set(key, [...(out.get(key) ?? []), Number(r.value)]);
     }
     if (rows.length < PAGE) break;
   }
   return out;
 }
 
-// The file's values against PHIS's: already there (same value), different (PHIS kept), or new.
-export function newValues(values: Value[], inPhis: Map<string, number>) {
+// The file's values against PHIS's: already there (same value), different (PHIS kept), or new. Several file values at one
+// key (one per sensor) each take one of PHIS's: an equal one first, then any left over (a difference); none left = new.
+// So an import that stopped between two sensors' rows finishes the other sensor's values.
+export function newValues(values: Value[], inPhis: Map<string, number[]>) {
   let already = 0;
   const differ: string[] = [];
-  const fresh = values.filter((v) => {
-    const there = inPhis.get(`${v.object}|${v.variable}|${v.date}`);
+  const left = new Map([...inPhis].map(([k, list]) => [k, [...list]]));
+  const keyOf = (v: Value) => `${v.object}|${v.variable}|${v.date}`;
+  const unmatched = values.filter((v) => {
+    const list = left.get(keyOf(v));
+    const i = list?.indexOf(v.value) ?? -1;
+    if (i < 0) return true;
+    list!.splice(i, 1);
+    already++;
+    return false;
+  });
+  const fresh = unmatched.filter((v) => {
+    const there = left.get(keyOf(v))?.shift();
     if (there === undefined) return true;
-    if (there === v.value) already++;
-    else differ.push(`${v.object}, ${v.variable}, ${v.date.replace("T", " ")}: PHIS has ${there}, the file ${v.value}`);
+    differ.push(`${v.object}, ${v.variable}, ${v.date.replace("T", " ")}: PHIS has ${there}, the file ${v.value}`);
     return false;
   });
   return { fresh, already, differ };

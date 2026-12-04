@@ -10,7 +10,7 @@ import { missingTerms } from "./ontology.ts";
 import { deviceFacilities, findStanding, withoutPlace } from "./places.ts";
 import { resolveVariables } from "./variables.ts";
 import { groupSummary, resolveGroups } from "./variable-groups.ts";
-import { checkMeasurements } from "./measurements.ts";
+import { checkMeasurements, isPerImportProvenance } from "./measurements.ts";
 import { compareObjects, newValues, readExperiment, valuesIn, type Experiment } from "./existing.ts";
 
 const enc = encodeURIComponent;
@@ -146,6 +146,12 @@ export async function prepare(files: Files, edits?: Edits) {
     : [];
   const persons = (await authedGet("/security/persons?page_size=500")).result.map((p) => ({ id: String(p.uri), label: personName(p) })).sort(byLabel);
   const groups = (await authedGet("/security/groups?page_size=500")).result.map((g) => ({ id: String(g.uri), label: String(g.name ?? g.uri) })).sort(byLabel);
+  // The general provenance the values go under: the instrument's own by name if PHIS has it. Ones an earlier import made for itself aren't offered.
+  const provenances = (await authedGet("/core/provenances?page_size=10000")).result.map((p) => ({ id: String(p.uri), label: String(p.name ?? p.uri), legacy: isPerImportProvenance(p) }));
+  const defaultName = trial.provenance ?? `${trial.source ?? plugin.label}_Parameters`;
+  const provenanceOptions = provenances.filter((p) => !p.legacy).map(({ id, label }) => ({ id, label })).sort(byLabel);
+  const matchedProvenance = provenanceOptions.find((p) => same(p.label, defaultName))?.id;
+  const sensors = [...new Set(measurements.values.map((v) => v.metadata?.sensor).filter((s): s is string => !!s))].sort();
 
   const plan = {
     instrument: plugin.label,
@@ -200,6 +206,9 @@ export async function prepare(files: Files, edits?: Edits) {
     // Where the objects stand: recorded only when a chosen device stands in a facility in PHIS (its facility is on the device).
     places: { count: placed + unplaced.length, facility, ...(unplaced.length ? { existing: unplaced.length } : {}) },
     options: { devices: devices.map((d) => (facilityOf.has(d.id) ? { ...d, facility: facilityOf.get(d.id) } : d)), persons, groups, ...(matched.length === 1 ? { matchedDevice: matched[0].id, matchedBecause: trial.source } : {}) },
+    provenance: { options: provenanceOptions, ...(matchedProvenance ? { matched: matchedProvenance } : {}), defaultName },
+    // The PlantEye sensors in the values: with two or more, each needs its own device.
+    sensors,
     // What the file itself called things (the page keys its edits by these) and the edits applied.
     original: { experiment: original.experiment, ...namesIn(original), codes: original.germplasmCodes ?? {} },
     edits: edits ?? {},
@@ -208,7 +217,7 @@ export async function prepare(files: Files, edits?: Edits) {
     warnings,
   };
   Object.assign(plan, { invalidNames: invalidFactorNames(plan.factors) });
-  return { trial, plan, variables, variableGroupPlans, values: against.fresh, experiment, fills: compared.fills, reused: standing.found, unplaced };
+  return { trial, plan, variables, variableGroupPlans, values: against.fresh, experiment, fills: compared.fills, reused: standing.found, unplaced, source: trial.source ?? plugin.label, provenanceNames: provenances.map((p) => p.label) };
 }
 
 export async function buildPlan(files: Files, edits?: Edits) {

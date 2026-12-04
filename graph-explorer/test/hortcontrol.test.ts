@@ -33,6 +33,7 @@ test("parse: experiment name and start date come from the file name and the firs
   assert.deepEqual(t.experiment, { name: "UiT_MDK_ArcticFrontiers_01 – TraitFinder – 2025-11-25", startDate: "2025-11-25" });
   assert.equal(t.timezone, "Europe/Oslo");
   assert.equal(t.source, "TraitFinder");
+  assert.equal(t.provenance, "PlantEye_Parameters", "the general provenance the values go under");
 });
 
 test("parse: single-value traits become variables (entity, unit from the header's end); every bin is its own variable with its edges in the description", () => {

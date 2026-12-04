@@ -125,7 +125,7 @@ const plugin: InstrumentPlugin = {
       experiment: { name: `${base.split(/_TraitFinder/i)[0]} – TraitFinder – ${startDate}`, startDate },
       objects: [...blocks, ...plants], germplasmCodes, variables, variableGroups, measurements,
       // ponytail: the export has no time zone; the TraitFinder is in Norway. Shown in the plan.
-      timezone: "Europe/Oslo", source: "TraitFinder", warnings,
+      timezone: "Europe/Oslo", source: "TraitFinder", provenance: "PlantEye_Parameters", warnings,
     };
   },
 };
