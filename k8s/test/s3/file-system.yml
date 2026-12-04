@@ -1,16 +1,13 @@
 # Replaces the file-system block of opensilex.yml in the phis-test ConfigMap.
-# Only data files go to S3; everything else stays on the local disk.
+# All files OpenSILEX handles go to S3 (the documented one-bucket setup).
+# WARNING: this removes the safety net the files had on the Azure storage account
+# (second-region copy, versioning, soft delete). Turn on bucket versioning before
+# anything irreplaceable goes in, and before production switches.
 file-system:
   fs:
     config:
-      defaultFS: "local"
-      customPath:
-        datafile/: s3
+      defaultFS: "s3"
       connections:
-        local:
-          implementation: org.opensilex.fs.local.LocalFileSystemConnection
-          config:
-            basePath: "/home/opensilex/data/files"
         s3:
           implementation: org.opensilex.fs.s3.S3FileStorageConnection
           config:
