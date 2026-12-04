@@ -1,6 +1,6 @@
 # General provenances in the import
 
-Status: design approved 2026-12-04. Undo by batch tested and works; where the sensor goes is to be settled before planning.
+Status: design approved 2026-12-04. Undo by batch tested and works; sensor decided; ready for a plan.
 
 ## Why
 
@@ -54,9 +54,17 @@ one per processing level. The import should build on those.
 - Agents on a value come only from devices. So "who ran the import" goes in the import annotation.
 - Per-value `metadata.sensor` cannot be kept. The portal writes it today and nothing in the portal reads it.
 
-## To settle before planning
+## The PlantEye sensor (decided 2026-12-04)
 
-Where the PlantEye `sensor` goes: a device per sensor on each value, or a line in the import annotation.
+One sensor in the file: noted in the import annotation. Several: the review step asks which device each one is,
+and it is recorded per value as a device.
+
+## What PHIS itself says
+
+The 1.5.9 user guide (`user-guide/provenances_data.md`) prescribes neither general nor specific; it asks to keep
+what explains the data and shows software and devices as agents. The OpenSILEX workshop examples
+(`reference/opensilex-official-patterns/provenance-patterns.py`) use reusable ones, one per software version.
+Open, not blocking: what sensor `A` means on a DualScan; whether a new HortControl version needs a new provenance.
 
 ## Approaches
 
