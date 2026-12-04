@@ -1,0 +1,20 @@
+# Replaces the file-system block of opensilex.yml in the phis-test ConfigMap.
+# Only data files go to S3; everything else stays on the local disk.
+file-system:
+  fs:
+    config:
+      defaultFS: "local"
+      customPath:
+        datafile/: s3
+      connections:
+        local:
+          implementation: org.opensilex.fs.local.LocalFileSystemConnection
+          config:
+            basePath: "/home/opensilex/data/files"
+        s3:
+          implementation: org.opensilex.fs.s3.S3FileStorageConnection
+          config:
+            endpoint: "https://s3.eu-north-1.amazonaws.com"
+            region: "eu-north-1"
+            bucket: "fof-phis-test-bucket"
+            useDefaultCredentialsProvider: true
