@@ -4,6 +4,8 @@ import { createServer } from "node:http";
 import { deflateRawSync } from "node:zlib";
 import { handleRequest, _resetAuthCacheForTests } from "../src/index.ts";
 import { parseCsv, readZip } from "../src/import/files.ts";
+import { dataCsvFiles, importDataCsv, withOffset } from "../src/import/data-csv.ts";
+import { expandUri } from "../src/opensilex.ts";
 
 const nativeFetch = globalThis.fetch;
 // Calls to the server carry the page's write header on changes, as the page's own fetch does.
@@ -904,4 +906,56 @@ test("GET /api/import/factors lists every factor in PHIS with its unit and level
     const units = await (await realFetch(`${base}/api/import/units`)).json();
     assert.ok(units.some((u: any) => u.name === "DegreeCelsius"));
   });
+});
+
+test("withOffset gives a local time the offset its time zone had then", () => {
+  assert.equal(withOffset("2025-11-25T08:42:23", "Europe/Oslo"), "2025-11-25T08:42:23+01:00");
+  assert.equal(withOffset("2025-07-01T08:00:00", "Europe/Oslo"), "2025-07-01T08:00:00+02:00");
+  assert.equal(withOffset("2025-07-01T08:00:00", "UTC"), "2025-07-01T08:00:00+00:00");
+  assert.equal(withOffset("2025-03-30T01:30:00", "Europe/Oslo"), "2025-03-30T01:30:00+01:00", "just before the clocks go forward");
+});
+
+test("dataCsvFiles lays out PHIS's CSV import: device columns, variable columns, two description rows, split by size", () => {
+  const row = { object: "so:a", date: "d1", devices: ["dev:s", "dev:sw"], values: new Map([["v:1", 1.5], ["v:2", 2]]) };
+  const [csv] = dataCsvFiles([row, { object: "so:b", date: "d1", devices: [], values: new Map([["v:2", 3]]) }]);
+  const lines = csv.trimEnd().split("\r\n");
+  assert.equal(lines[0], "scientific_object,device,device,date,v:1,v:2");
+  assert.equal(lines.length, 5);
+  assert.deepEqual(lines.slice(3), ["so:a,dev:s,dev:sw,d1,1.5,2", "so:b,,,d1,,3"]);
+  assert.equal(dataCsvFiles(Array(3).fill(row), 2).length, 2);
+});
+
+test("importDataCsv fails with PHIS's own report when the answer is 200 with errors", async () => {
+  const sent: { url: string; init: RequestInit }[] = [];
+  let dataErrors: Record<string, unknown> = { validCSV: false, tooLargeDataset: false, invalidObjectErrors: {}, invalidDeviceErrors: { "0": [{ value: "dev:x" }] } };
+  globalThis.fetch = (async (url: string, init: RequestInit) => {
+    if (url.endsWith("/security/authenticate")) return jsonResponse(200, { result: { token: "t" } });
+    sent.push({ url, init });
+    return jsonResponse(200, { result: { errors: null, dataErrors } });
+  }) as typeof fetch;
+  try {
+    await assert.rejects(importDataCsv("a,b\r\n", "prov:a/1", "exp:b"), (err: Error) => /invalidDevice.*dev:x/.test(err.message) && !/invalidObject/.test(err.message));
+    assert.equal(sent[0].init.method, "POST");
+    assert.ok(sent[0].url.endsWith("/core/data/import?provenance=prov%3Aa%2F1&experiment=exp%3Ab"), sent[0].url);
+    assert.equal(await ((sent[0].init.body as FormData).get("file") as Blob).text(), "a,b\r\n");
+    dataErrors = { validCSV: false, tooLargeDataset: true };
+    await assert.rejects(importDataCsv("a", "p", "e"), /too many rows/);
+    dataErrors = { validCSV: true };
+    await importDataCsv("a", "p", "e");
+  } finally {
+    globalThis.fetch = nativeFetch;
+    _resetAuthCacheForTests();
+  }
+});
+
+test("expandUri is compactUri backwards, and leaves a full URI alone", async () => {
+  globalThis.fetch = (async (url: string) => url.endsWith("/security/authenticate") ? jsonResponse(200, { result: { token: "t" } })
+    : jsonResponse(200, { result: { dev: "http://phis.example/id/device/" } })) as typeof fetch;
+  try {
+    assert.equal(await expandUri("dev:x"), "http://phis.example/id/device/x");
+    assert.equal(await expandUri("http://phis.example/other"), "http://phis.example/other");
+  } finally {
+    globalThis.fetch = nativeFetch;
+    _resetAuthCacheForTests();
+  }
 });
