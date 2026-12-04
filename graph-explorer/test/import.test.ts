@@ -913,6 +913,10 @@ test("withOffset gives a local time the offset its time zone had then", () => {
   assert.equal(withOffset("2025-07-01T08:00:00", "Europe/Oslo"), "2025-07-01T08:00:00+02:00");
   assert.equal(withOffset("2025-07-01T08:00:00", "UTC"), "2025-07-01T08:00:00+00:00");
   assert.equal(withOffset("2025-03-30T01:30:00", "Europe/Oslo"), "2025-03-30T01:30:00+01:00", "just before the clocks go forward");
+  assert.equal(withOffset("2025-10-26T02:30:00", "Europe/Oslo"), "2025-10-26T02:30:00+02:00", "an hour that happens twice: the earlier one");
+  assert.equal(withOffset("2025-03-30T02:30:00", "Europe/Oslo"), "2025-03-30T02:30:00+01:00", "an hour that never happens: the offset from before");
+  assert.equal(withOffset("2025-11-02T01:30:00", "America/New_York"), "2025-11-02T01:30:00-04:00", "twice, west of Greenwich");
+  assert.equal(withOffset("2025-03-09T02:30:00", "America/New_York"), "2025-03-09T02:30:00-05:00", "never, west of Greenwich");
 });
 
 test("dataCsvFiles lays out PHIS's CSV import: device columns, variable columns, two description rows, split by size", () => {
@@ -940,7 +944,16 @@ test("importDataCsv fails with PHIS's own report when the answer is 200 with err
     assert.equal(await ((sent[0].init.body as FormData).get("file") as Blob).text(), "a,b\r\n");
     dataErrors = { validCSV: false, tooLargeDataset: true };
     await assert.rejects(importDataCsv("a", "p", "e"), /too many rows/);
-    dataErrors = { validCSV: true };
+    // validCSV is set after validation; a failure while inserting does not always take it back.
+    dataErrors = { validCSV: true, duplicatedDataErrors: { "0": [{ value: "1" }] } };
+    await assert.rejects(importDataCsv("a", "p", "e"), /duplicatedData.*: 1/);
+    dataErrors = { validCSV: true, tooLargeDataset: true };
+    await assert.rejects(importDataCsv("a", "p", "e"), /too many rows/);
+    dataErrors = { validCSV: false, errorMessage: "CSV file is empty", emptyHeaders: [3] };
+    await assert.rejects(importDataCsv("a", "p", "e"), /CSV file is empty.*emptyHeaders: 3/);
+    dataErrors = { validCSV: false, invalidDeviceErrors: { "0": [{ value: "dev:x" }], "1": [{ value: "dev:x" }], "2": [{ value: "dev:y" }, { value: "dev:z" }, { value: "dev:w" }] } };
+    await assert.rejects(importDataCsv("a", "p", "e"), /invalidDeviceErrors: dev:x, dev:y, dev:z[)]/);
+    dataErrors = { validCSV: true, tooLargeDataset: false, errorMessage: null, emptyHeaders: [], invalidDeviceErrors: {}, duplicatedDataErrors: {} };
     await importDataCsv("a", "p", "e");
   } finally {
     globalThis.fetch = nativeFetch;

@@ -12,9 +12,12 @@ export function withOffset(local: string, timeZone: string): string {
   // "GMT+02:00", or a bare "GMT" at zero.
   const offsetAt = (ms: number) => format.formatToParts(ms).find((p) => p.type === "timeZoneName")!.value.slice(3) || "+00:00";
   const minutes = (offset: string) => Number(offset[0] + "1") * (Number(offset.slice(1, 3)) * 60 + Number(offset.slice(4, 6)));
-  // The offset belongs to an instant: guess it from the local time read as UTC, then ask again at the corrected instant.
   const asUtc = Date.parse(`${local}Z`);
-  return local + offsetAt(asUtc - minutes(offsetAt(asUtc)) * 60_000);
+  // The offsets in force a day either side; an offset fits if the instant it gives really has it.
+  const [before, after] = [-1, 1].map((day) => offsetAt(asUtc + day * 86_400_000));
+  const fits = (offset: string) => offsetAt(asUtc - minutes(offset) * 60_000) === offset;
+  // As Java does: an hour that happens twice is the earlier one (`before`), and so is the offset of an hour that never happens.
+  return local + (!fits(before) && fits(after) ? after : before);
 }
 
 const cell = (text: string) => (/[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text);
@@ -39,16 +42,18 @@ const named = (group: unknown): string[] =>
   : "value" in group ? [String(group.value)]
   : Object.values(group).flatMap(named);
 
-// PHIS answers 200 even when it refuses the file, so only validCSV: true counts as written.
+// PHIS answers 200 even when it refuses the file. validCSV is set after validation and a failed insert does not always
+// take it back, so written means validCSV: true and nothing reported.
 export async function importDataCsv(csv: string, provenance: string, experiment: string): Promise<void> {
   const form = new FormData();
   form.append("file", new Blob([csv], { type: "text/csv" }), "data.csv");
   const answer = await authedPostForm(`/core/data/import?provenance=${encodeURIComponent(provenance)}&experiment=${encodeURIComponent(experiment)}`, form);
   const report = (answer.result as { dataErrors?: Record<string, unknown> } | null)?.dataErrors ?? {};
-  if (report.validCSV === true) return;
   const problems = Object.entries(report)
-    .filter(([name, group]) => /error|invalid|duplicat|missing|ambig/i.test(name) && typeof group === "object" && group !== null && Object.keys(group).length)
-    .map(([name, group]) => `${name}: ${named(group).slice(0, 3).join(", ")}`);
+    .filter(([name, group]) => /error|invalid|duplicat|missing|ambig|emptyHeader/i.test(name) && typeof group === "object" && group !== null && Object.keys(group).length)
+    .map(([name, group]) => `${name}: ${[...new Set(named(group))].slice(0, 3).join(", ")}`);
+  if (report.errorMessage) problems.unshift(String(report.errorMessage));
   if (report.tooLargeDataset === true) problems.unshift("too many rows");
+  if (report.validCSV === true && !problems.length) return;
   throw new OpenSilexError(409, `PHIS refused the data file (${problems.join("; ") || "no reason given"}).`);
 }
