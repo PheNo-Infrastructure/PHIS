@@ -5649,6 +5649,7 @@ function wireImportPage(opts) {
     return { latest, body, error };
   };
   // What went wrong, above the footer; retry adds a "Try again" button.
+  let refusal = ""; // why the server turned the last run down; shown once the plan has been read again
   const showProblem = (message, retry) => {
     const box = document.createElement("div");
     box.className = "import-warning import-problem";
@@ -5669,6 +5670,7 @@ function wireImportPage(opts) {
     if (opts.inSetup) paintSetupPlan(out, plan, opts.into); else out.innerHTML = importPlanHtml(plan);
     for (const id of Object.keys(kept)) { const el = document.getElementById(id); if (el && kept[id] !== undefined && [...(el.options ?? [{ value: kept[id] }])].some((o) => o.value === kept[id])) el.value = kept[id]; }
     if (note !== undefined && document.getElementById("importNote")) document.getElementById("importNote").checked = note;
+    if (refusal && !pending) { showProblem(refusal); refusal = ""; }
     // A change that decides what the plan finds in PHIS (the device -> its facility -> what already stands there, or the reuse switch) asks for a new plan.
     const replan = async (patch) => {
       const run = document.getElementById("importRunBtn"); // not while the count it names is on its way
@@ -5682,9 +5684,16 @@ function wireImportPage(opts) {
       if (shown && plan.sensors?.length > 1) { shown.dataset.stale = "1"; shown.disabled = true; setRunWhy(shown, STALE_COUNTS); }
       showProblem(error, () => replan({}));
     };
-    // The server refused the run before writing anything: the review again, with what was chosen, and why.
-    const refused = (message) => { render(f, plan); showProblem(message); };
-    wireImportRun(f, plan, close, (ids) => replan({ devices: ids }), refused);
+    // A run starts: no old problem or "Try again" stays beside it, nothing can ask for a new plan, and an answer still on its way is not drawn.
+    const started = () => {
+      asked++; pending = false;
+      out.querySelectorAll(".import-problem, .import-editor").forEach((el) => el.remove());
+      out.querySelectorAll(".import-edit, #importUndoEdits, #importReuse").forEach((el) => { el.disabled = true; });
+    };
+    // The run answered with an error status: refused before writing, or stopped before its first progress line. The review comes back
+    // with what was chosen, the plan is read again (counts and provenances as they are now), then the server's reason.
+    const refused = (message) => { render(f, plan); refusal = message; replan({}); };
+    wireImportRun(f, plan, close, (ids) => replan({ devices: ids }), started, refused);
     out.querySelectorAll("select[data-sensor]").forEach((el) => el.addEventListener("change", () => replan({})));
     document.getElementById("importReuse")?.addEventListener("change", (e) => replan({ reuseObjects: e.target.checked ? undefined : false }));
     wireImportEditing(plan, async (edited) => {
@@ -5700,7 +5709,7 @@ function wireImportPage(opts) {
   };
   const readFile = async (f) => {
     const out = document.getElementById("importPlan");
-    asked++; askedPatch = {}; pending = false; // a re-plan of the file before this one is not shown
+    asked++; askedPatch = {}; pending = false; refusal = ""; // a re-plan of the file before this one is not shown
     if (!opts.resume) importEdits = opts.into ? { experiment: { name: opts.into.label } } : {};
     if (!f) { out.innerHTML = ""; return; }
     importSession = { ...opts, live: true }; // from now on the page keeps what it shows
@@ -6093,7 +6102,7 @@ function importFooterHtml(p) {
   return `<span>Nothing has been written to PHIS yet.${p.experiment.exists ? "" : " A new experiment is public unless you choose otherwise above."}</span><div id="importWhy" hidden></div><button class="btn primary" id="importRunBtn">${escapeHtml(text[0].toUpperCase() + text.slice(1))}</button>`;
 }
 
-function wireImportRun(file, plan, close, onDevices, onRefused) {
+function wireImportRun(file, plan, close, onDevices, onStart, onRefused) {
   const btn = document.getElementById("importRunBtn");
   if (!btn) return;
   const species = document.getElementById("importSpecies");
@@ -6136,6 +6145,7 @@ function wireImportRun(file, plan, close, onDevices, onRefused) {
   sync();
   btn.addEventListener("click", async () => {
     const footer = document.getElementById("importFooter");
+    onStart();
     if (species) species.disabled = true;
     if (newSpecies) newSpecies.disabled = true;
     // The server streams one line per write (NDJSON), so the bar shows real progress; closing the

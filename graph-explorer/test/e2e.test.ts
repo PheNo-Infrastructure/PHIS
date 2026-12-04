@@ -2284,10 +2284,11 @@ test("e2e: import review — objects that already stand in the same place are re
 
 test("e2e: the import review preselects the general provenance, can name a new one, and asks for a device per sensor only when there are several", async () => {
   await withServerAndBrowser(async (base, page) => {
-    let cfg = { count: 12, sensors: ["A"], matched: "prov:pe" as string | undefined };
+    let cfg: { count: number; sensors: string[]; matched: string | undefined; reuse?: boolean } = { count: 12, sensors: ["A"], matched: "prov:pe" };
     const planUrls: string[] = [], runUrls: string[] = [];
     let hold: Promise<void> | null = null;
     let fail: { status: number; contentType: string; body: string } | null = null, refuse = false;
+    let runHold: Promise<void> | null = null;
     const planEdits: any[] = [], scriptErrors: string[] = [];
     // This test stubs a 500 too, and the browser logs it by itself; any other console error still fails.
     page.removeAllListeners("console");
@@ -2297,6 +2298,7 @@ test("e2e: the import review preselects the general provenance, can name a new o
       instrument: "TraitFinder (PlantEye)", experiment: { name: edits.experiment?.name ?? "Trial", startDate: "2025-11-25", exists: true },
       germplasm: { existing: [], missing: [], ambiguous: [], codes: [] }, speciesOptions: [], factors: [], vocabulary: [],
       variables: { existing: ["NDVI"], missing: [], parts: [] }, objects: { count: 0, kinds: [], sample: [], existing: 3, fills: { count: 0, what: { block: 0, germplasm: 0, levels: 0 } }, conflicts: { count: 0, examples: [] } },
+      ...(cfg.reuse ? { objects: { count: 1, kinds: [{ type: "plant", count: 1 }], sample: [], reuse: { count: 1, kinds: [{ type: "plant", count: 1 }], ambiguous: [], off: edits.reuseObjects === false } } } : {}),
       measurements: { count: sensorsChosen === 2 ? 8 : cfg.count, objects: 3, variables: 1, days: 1, first: "2025-11-25", last: "2025-11-25", skipped: { empty: 0, notNumbers: { count: 0, examples: [] }, contradictions: { count: 0, examples: [] } } },
       options: { devices: [{ id: "d1", label: "PlantEye 1" }, { id: "d2", label: "PlantEye 2" }], persons: [{ id: "p1", label: "Kari" }], groups: [] },
       provenance: { options: [{ id: "prov:other", label: "Other" }, ...(cfg.matched ? [{ id: cfg.matched, label: "PlantEye_Parameters" }] : [])], ...(cfg.matched ? { matched: cfg.matched } : {}), defaultName: "PlantEye_Parameters" },
@@ -2311,8 +2313,9 @@ test("e2e: the import review preselects the general provenance, can name a new o
       if (hold) await hold;
       return route.fulfill(answer);
     });
-    await page.route("**/api/import/run**", (route) => {
+    await page.route("**/api/import/run**", async (route) => {
       runUrls.push(route.request().url());
+      if (runHold) await runHold;
       if (refuse) return route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ error: "Choose another provenance, or switch off reusing objects." }) });
       return route.fulfill({ status: 200, contentType: "application/x-ndjson", body: JSON.stringify({ result: { experiment: { id: "e", type: "experiment", label: "Trial" }, created: { germplasm: 0, factors: 0, objects: 0, values: 8 } } }) + "\n" });
     });
@@ -2442,14 +2445,53 @@ test("e2e: the import review preselects the general provenance, can name a new o
 
     // A refusal at Run wrote nothing: the review is back, usable, with what was chosen and the reason.
     refuse = true;
+    const asked = planUrls.length;
     await run.click();
     await problem.waitFor();
+    await idle(page);
+    assert.equal(planUrls.length, asked + 1, "the plan is read again, so counts and the provenance list are current");
+    assert.equal(await problem.count(), 1);
     assert.match(await problem.innerText(), /Choose another provenance, or switch off reusing objects\./);
     assert.deepEqual([await provenance.inputValue(), await a.inputValue(), await b.inputValue()], ["prov:other", "d1", "d2"]);
     assert.deepEqual([await provenance.isEnabled(), await a.isEnabled(), await page.locator("#importPerson").isEnabled(), await run.isEnabled()], [true, true, true, true]);
     refuse = false;
+    let finish = () => {};
+    runHold = new Promise<void>((r) => { finish = r; });
     await run.click();
+    await page.locator("#importStep").waitFor();
+    assert.equal(await problem.count(), 0, "the refusal is gone once the run starts again");
+    runHold = null; finish();
     await page.locator("#importOpenBtn").waitFor();
+    assert.equal(await problem.count(), 0);
+
+    // With one sensor Run stays usable after a failed re-plan; once clicked nothing offers or draws a second run.
+    cfg = { count: 12, sensors: ["A"], matched: "prov:pe", reuse: true };
+    await upload();
+    fail = { status: 500, contentType: "application/json", body: JSON.stringify({ error: "PHIS is down" }) };
+    await page.locator("#importReuse").uncheck();
+    await problem.waitFor();
+    await idle(page);
+    assert.equal(await run.isEnabled(), true);
+    fail = null;
+    await page.locator('.import-edit[data-edit="experiment"]').click();
+    await page.locator('input[data-k="name"]').fill("Late");
+    let answer = () => {};
+    hold = new Promise<void>((r) => { answer = r; });
+    await page.locator('.import-editor [data-act="save"]').click(); // still on its way when Run is clicked
+    hold = null;
+    runHold = new Promise<void>((r) => { finish = r; });
+    await run.click();
+    await page.locator("#importStep").waitFor();
+    assert.equal(await problem.count(), 0, "no Try again during a run");
+    assert.deepEqual([await page.locator("#importReuse").isDisabled(), await page.locator('.import-edit[data-edit="experiment"]').isDisabled(), await page.locator(".import-editor").count()], [true, true, 0]);
+    const late = page.waitForResponse("**/api/import/plan**");
+    answer();
+    await (await late).finished();
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    assert.deepEqual([await page.locator("#importStep").count(), await run.count()], [1, 0], "the late answer doesn't draw over the run");
+    runHold = null; finish();
+    await page.locator("#importOpenBtn").waitFor();
+    assert.equal(await problem.count(), 0);
 
     // No values: no provenance to choose.
     cfg = { count: 0, sensors: [], matched: "prov:pe" };
