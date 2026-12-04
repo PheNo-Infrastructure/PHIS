@@ -1,6 +1,6 @@
 # General provenances in the import
 
-Status: design approved 2026-12-04. One open question (below), tested on phis-test before planning.
+Status: design approved 2026-12-04. Undo by batch tested and works; one point to settle before planning.
 
 ## Why
 
@@ -35,12 +35,22 @@ one per processing level. The import should build on those.
 - Experiment delete: keeps provenances the portal did not create for that import.
 - The two deletion changes ship before or together with the import change.
 
-## Open question
+## Undo of one import (tested on phis-test 2026-12-04, throwaway data)
 
-Values written with `POST /core/data` (what the portal does) get no `batchUri`; CSV-imported values do, and
-`DELETE /core/data` accepts `batch_uri`. Test with throwaway data: can the portal write through PHIS's CSV
-import and delete exactly one batch? If not, undo is per experiment, and that is confirmed with the owner before
-building.
+- `POST /core/data/import` (CSV) gives every import its own `batchUri` and records the device columns per value.
+- `DELETE /core/data?experiment=&provenance=&batch_uri=` removed exactly that batch (2 of 5 values); the other
+  CSV batch and a JSON-written value stayed.
+- `POST /core/data` (JSON) accepts an account as a per-value agent. A person URI is refused: agents must be a
+  Device or an Account.
+- The import answers 200 also when it carries a report of errors: read `dataErrors`, not only the status.
+- Each CSV import leaves a document (a zip of the CSV). Deleting the values or the batch history does not remove
+  it; undo has to delete it too. Deleting the batch history after `DELETE ... batch_uri` answered 500 once and
+  200 once.
+
+## To settle before planning
+
+The portal writes per-value `metadata` (the PlantEye `sensor`) through the JSON route. Whether the CSV route can
+carry it, or an account as agent, is not tested.
 
 ## Approaches
 
