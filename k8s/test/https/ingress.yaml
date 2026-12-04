@@ -1,0 +1,34 @@
+# HTTPS address for the long-lived phis-test, mirroring k8s/opensilex/ingress.yaml.
+# Applied by hand; not part of Flux or scripts/test-env.ps1 (one name per IP, so
+# throwaway environments keep their own IP).
+# Needs the DNS label in k8s/ingress-nginx/install/helmrelease.yaml.
+#
+# The live phis-test ConfigMap must then use this address in server.publicURI and
+# security.openID.redirectURI (.../app/openid, also registered in Feide).
+# Leave ontologies.baseURI as it is.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: opensilex
+  namespace: phis-test
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-body-size: "0"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - pheno-phis-test.westeurope.cloudapp.azure.com
+      secretName: opensilex-test-tls
+  rules:
+    - host: pheno-phis-test.westeurope.cloudapp.azure.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: opensilex
+                port:
+                  number: 80

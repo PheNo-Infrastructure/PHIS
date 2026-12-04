@@ -23,3 +23,6 @@ spec:
         annotations:
           service.beta.kubernetes.io/azure-pip-name: "phis-debian12-TEST-ip"
           service.beta.kubernetes.io/azure-pip-resource-group: "MC_phis-rg_phis-cluster_westeurope"
+          # Free Azure name on the same IP, used by the long-lived test environment:
+          # pheno-phis-test.westeurope.cloudapp.azure.com
+          service.beta.kubernetes.io/azure-dns-label-name: "pheno-phis-test"
