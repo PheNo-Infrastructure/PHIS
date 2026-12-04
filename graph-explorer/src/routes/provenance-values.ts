@@ -46,7 +46,10 @@ async function list(prov: string) {
 }
 
 // An import's stored file, read before its values go: a delete by batch_uri can take the history (which names the file) with it.
-const documentOf = (batch: string) => authedGetOne(`/core/data/batch_history/${enc(batch)}`).then((r) => (r.result.documentUri ? String(r.result.documentUri) : undefined), () => undefined);
+const documentOf = (batch: string) => authedGetOne(`/core/data/batch_history/${enc(batch)}`).then((r) => (r.result.documentUri ? String(r.result.documentUri) : undefined), (err) => {
+  console.error(`reading the history of import ${batch} failed, so a stored file of it would be left behind:`, err);
+  return undefined;
+});
 
 // An import's stored file and history go once nothing at all is left of it. The values are already deleted by now,
 // so a failure here is only logged (PHIS answered 500 once on a history delete).

@@ -36,9 +36,9 @@ async function look(id: string) {
   }
   const provenances = (await authedGet(`/core/experiments/${enc(id)}/provenances?page_size=500`)).result;
   const variables = values ? (await authedGet(`/core/experiments/${enc(id)}/variables`)).result : [];
-  // Notes about the experiment or its provenances (the import keeps one).
+  // Notes about the experiment or the per-import provenances that may go with it; general provenances are kept.
   const notes = new Map<string, Record<string, unknown>>();
-  for (const uri of [id, ...provenances.map((p) => String(p.uri))]) for (const n of (await authedGet(`/core/annotations?target=${enc(uri)}&page_size=200`)).result) notes.set(String(n.uri), n);
+  for (const uri of [id, ...provenances.filter(isPerImportProvenance).map((p) => String(p.uri))]) for (const n of (await authedGet(`/core/annotations?target=${enc(uri)}&page_size=200`)).result) notes.set(String(n.uri), n);
   return { exp, name: String(exp.name ?? id), objects, isTray, elsewhere, values, factors, linkedIn, blocked, provenances, variables, notes: [...notes.values()] };
 }
 // A note about what has just been deleted: gone if that was all it was about, otherwise it loses those targets.

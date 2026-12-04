@@ -134,10 +134,10 @@ export function newValues(values: Value[], inPhis: Map<string, PhisValue[]>, sen
     const i = list?.findIndex((p) => (own ? p.devices.includes(device!) : !device || unattributed(p)) && also(p)) ?? -1;
     return i < 0 ? undefined : list!.splice(i, 1)[0];
   };
-  // Equal values first (the sensor's own, then unattributed), then differences in the same order; none left = new.
+  // The sensor's own values first (equal, then different), then unattributed ones in the same order; none left = new.
   let rest = values;
-  for (const own of [true, false]) rest = rest.filter((v) => !(take(v, own, (p) => p.value === v.value) && ++already));
   for (const own of [true, false]) {
+    rest = rest.filter((v) => !(take(v, own, (p) => p.value === v.value) && ++already));
     rest = rest.filter((v) => {
       const there = take(v, own, () => true);
       if (there) differ.push(`${v.object}, ${v.variable}, ${v.date.replace("T", " ")}: PHIS has ${there.value}, the file ${v.value}`);

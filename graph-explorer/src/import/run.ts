@@ -262,6 +262,7 @@ export async function runImport(files: Files, choices: Choices, progress: (p: Pr
       } else done.provenance = choices.provenance || plan.provenance.matched!;
       const picked = await Promise.all((choices.devices ?? []).map(expandUri));
       const ofSensor = new Map(await Promise.all([...sensorDevice].map(async ([s, d]) => [s, await expandUri(d)] as const)));
+      const sensorOwn = new Set(ofSensor.values()); // on a sensor's row, no sensor's device counts as picked (the review preselects one)
       const variableFull = new Map(await Promise.all([...variableUri].map(async ([n, u]) => [n, await expandUri(u)] as const)));
       for (let i = 0; i < rowGroups.length; i += ROWS_PER_FILE) {
         const part = rowGroups.slice(i, i + ROWS_PER_FILE);
@@ -270,7 +271,7 @@ export async function runImport(files: Files, choices: Choices, progress: (p: Pr
           return {
             object: await expandUri(objectUri.get(group[0].object)!),
             date: withOffset(group[0].date, tz),
-            devices: own ? [own, ...picked.filter((d) => d !== own)] : picked,
+            devices: own ? [own, ...picked.filter((d) => !sensorOwn.has(d))] : picked,
             values: new Map(group.map((v) => [variableFull.get(v.variable)!, v.value])),
           };
         }));

@@ -731,11 +731,12 @@ test("two sensors on the same plant and time: both values are kept, each sensor 
       assert.match((await res.json()).error, error);
     }
     assert.deepEqual(writes, []);
-    const res = await run(["A=dev-tf", "B=dev-other"]);
+    // sensor A's device also picked as a normal device (the review preselects the matched one): sensor B's rows must not get it
+    const res = await realFetch(`${base}/api/import/run?species=agrovoc%3Abarley&device=dev-tf&sensorDevice=A%3Ddev-tf&sensorDevice=B%3Ddev-other`, { method: "POST", body: TWO_SENSORS() });
     assert.equal(res.status, 200);
     await res.text();
     const rows = csvRows(writes.find((w) => w.path.startsWith("/core/data/import?"))!.body.csv).filter((r) => r.object === "http://phis.test/so/B1-C1");
-    assert.deepEqual(rows.map((r) => [r.devices[0], r["variables:Height"]]).sort(), [["dev-other", 13], ["dev-tf", 10]]);
+    assert.deepEqual(rows.map((r) => [r.devices.join(), r["variables:Height"]]).sort(), [["dev-other", 13], ["dev-tf", 10]]);
     assert.equal(writes.some((w) => w.path === "/core/annotations"), false, "two sensors are in the values; no note was asked for");
   });
 });
@@ -761,6 +762,8 @@ test("filling in after a stop: with two sensors, a value PHIS already has is ski
   // A value with the sensor's device goes to that sensor first, so the unattributed one is left for the other.
   assert.deepEqual(newValues(same, phis([10], [10, "dev:a"]), devices), { fresh: [], already: 2, differ: [] });
   assert.deepEqual(newValues([v("B", 10), v("A", 10)], phis([10], [10, "dev:a"]), devices), { fresh: [], already: 2, differ: [] }, "whichever row comes first");
+  // A's own value differs: that is settled before an equal unattributed value, which is left for B.
+  assert.deepEqual(newValues(same, phis([9, "dev:a"], [10]), devices), { fresh: [], already: 1, differ: ["p, h, t: PHIS has 9, the file 10"] });
 });
 
 // The existing experiment with one value already in PHIS for B1-C1 (so:old1): `rows` as /core/data/search answers.

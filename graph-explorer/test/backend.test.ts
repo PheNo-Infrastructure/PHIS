@@ -2946,6 +2946,14 @@ test("provenance values: listed per experiment and import; deleting one leaves t
     data = [{ experiment: "e-1", batch: "b-1", n: 3 }, { experiment: "e-2", batch: "b-1", n: 4 }];
     assert.equal((await del("id=prov-1&experiment=e-1&batch=b-1&expected=3")).status, 200);
     assert.deepEqual(writes, ["DELETE /core/data?experiment=e-1&provenance=prov-1&batch_uri=b-1"]);
+    // A history that can't be read before the delete (it names the stored file) is logged.
+    data = [{ experiment: "e-1", batch: "b-gone", n: 2 }];
+    const logged: string[] = [], log = console.error;
+    console.error = (...a: unknown[]) => { logged.push(a.map(String).join(" ")); };
+    try {
+      assert.equal((await del("id=prov-1&experiment=e-1&batch=b-gone&expected=2")).status, 200);
+    } finally { console.error = log; }
+    assert.ok(logged.some((l) => /b-gone.*Invalid or unknown batch URI/.test(l)), logged.join(" | "));
   });
 });
 
@@ -3704,7 +3712,8 @@ test("delete an experiment and everything in it: the preview counts, the name mu
         { uri: "prov-gen", name: "PlantEye_Parameters", description: "Plant phenotypic parameters" },
       ]);
       if (path === `/core/experiments/${E}/variables`) return list([{ uri: "var-1" }, { uri: "var-2" }]);
-      if (path.startsWith("/core/annotations?target=")) return list(path.includes(`target=${E}`) ? notes : path.includes("target=prov-1") ? [notes[0]] : []);
+      if (path.startsWith("/core/annotations?target=")) return list(path.includes(`target=${E}`) ? notes : path.includes("target=prov-1") ? [notes[0]]
+        : path.includes("target=prov-gen") ? [{ uri: "n-gen", description: "about the general provenance", targets: ["prov-gen"] }] : []); // kept, so not counted
       if (path.match(/^\/core\/scientific_objects\/so-[a-z]+\/experiments/)) return list([{ experiment: E, experiment_name: "Trial" }]);
       throw new Error(`unexpected fetch: ${method} ${url}`);
     }) as typeof fetch;

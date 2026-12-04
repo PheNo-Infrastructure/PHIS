@@ -2472,23 +2472,36 @@ test("e2e: the import review preselects the general provenance, can name a new o
     await problem.waitFor();
     await idle(page);
     assert.equal(await run.isEnabled(), true);
-    fail = null;
+    // While a pencil Save is on its way Run is held (names become permanent URIs): refused or accepted, it is released after.
     await page.locator('.import-edit[data-edit="experiment"]').click();
     await page.locator('input[data-k="name"]').fill("Late");
-    let answer = () => {};
-    hold = new Promise<void>((r) => { answer = r; });
-    await page.locator('.import-editor [data-act="save"]').click(); // still on its way when Run is clicked
-    hold = null;
+    for (const refusing of [true, false]) {
+      if (!refusing) fail = null;
+      let answer = () => {};
+      hold = new Promise<void>((r) => { answer = r; });
+      await page.locator('.import-editor [data-act="save"]').click();
+      assert.equal(await run.isDisabled(), true, "held while the Save is on its way");
+      assert.equal(await why.innerText(), "Updating the counts…");
+      hold = null; answer();
+      await idle(page);
+      assert.equal(await run.isEnabled(), true, "released");
+      assert.equal(await why.isVisible(), false);
+      assert.equal(await page.locator(".import-editor").count(), refusing ? 1 : 0);
+    }
+    // A run with an editor open and a failed re-plan beside it: both go, and the section shows its text again.
+    fail = { status: 500, contentType: "application/json", body: JSON.stringify({ error: "PHIS is down" }) };
+    await page.locator("#importReuse").click();
+    await problem.waitFor();
+    await idle(page);
+    fail = null;
+    await page.locator('.import-edit[data-edit="experiment"]').click();
     runHold = new Promise<void>((r) => { finish = r; });
     await run.click();
     await page.locator("#importStep").waitFor();
     assert.equal(await problem.count(), 0, "no Try again during a run");
     assert.deepEqual([await page.locator("#importReuse").isDisabled(), await page.locator('.import-edit[data-edit="experiment"]').isDisabled(), await page.locator(".import-editor").count()], [true, true, 0]);
-    const late = page.waitForResponse("**/api/import/plan**");
-    answer();
-    await (await late).finished();
-    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
-    assert.deepEqual([await page.locator("#importStep").count(), await run.count()], [1, 0], "the late answer doesn't draw over the run");
+    assert.equal(await page.locator(".import-section.editing").count(), 0);
+    assert.equal(await page.locator('[data-section="experiment"] > p').first().isVisible(), true);
     runHold = null; finish();
     await page.locator("#importOpenBtn").waitFor();
     assert.equal(await problem.count(), 0);

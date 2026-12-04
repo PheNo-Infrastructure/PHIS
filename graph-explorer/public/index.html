@@ -5671,10 +5671,14 @@ function wireImportPage(opts) {
     for (const id of Object.keys(kept)) { const el = document.getElementById(id); if (el && kept[id] !== undefined && [...(el.options ?? [{ value: kept[id] }])].some((o) => o.value === kept[id])) el.value = kept[id]; }
     if (note !== undefined && document.getElementById("importNote")) document.getElementById("importNote").checked = note;
     if (refusal && !pending) { showProblem(refusal); refusal = ""; }
+    // Run is off while a new plan is on its way: not on the old count, and not without an edit (names become permanent URIs).
+    const holdRun = () => {
+      const run = document.getElementById("importRunBtn");
+      if (run) { run.dataset.planning = "1"; run.disabled = true; setRunWhy(run, "Updating the counts…"); }
+    };
     // A change that decides what the plan finds in PHIS (the device -> its facility -> what already stands there, or the reuse switch) asks for a new plan.
     const replan = async (patch) => {
-      const run = document.getElementById("importRunBtn"); // not while the count it names is on its way
-      if (run) { run.dataset.planning = "1"; run.disabled = true; setRunWhy(run, "Updating the counts…"); }
+      holdRun();
       const { latest, body, error } = await ask(f, patch);
       if (!latest) return;
       render(f, body ?? plan); // refused: the plan shown before stays, with the reason
@@ -5688,6 +5692,7 @@ function wireImportPage(opts) {
     const started = () => {
       asked++; pending = false;
       out.querySelectorAll(".import-problem, .import-editor").forEach((el) => el.remove());
+      out.querySelectorAll(".import-section.editing").forEach((el) => el.classList.remove("editing"));
       out.querySelectorAll(".import-edit, #importUndoEdits, #importReuse").forEach((el) => { el.disabled = true; });
     };
     // The run answered with an error status: refused before writing, or stopped before its first progress line. The review comes back
@@ -5700,10 +5705,12 @@ function wireImportPage(opts) {
       // Only what this Save changed goes on top of what a pending re-plan asked, so neither undoes the other.
       const changed = Object.fromEntries(Object.keys({ ...plan.edits, ...edited }).filter((k) => JSON.stringify(edited[k]) !== JSON.stringify(plan.edits?.[k])).map((k) => [k, edited[k]]));
       const overtook = pending;
+      holdRun();
       const { latest, body, error } = await ask(f, changed);
       if (body) { if (latest) render(f, body); return null; } // overtaken: the later re-plan carries the edit and draws
       for (const k of Object.keys(changed)) delete askedPatch[k];
       if (latest && overtook) { await replan({}); showProblem(error); } // the re-plan this Save overtook is asked again
+      else if (latest) document.getElementById("importRunBtn")?.release();
       return error;
     });
   };
@@ -6142,6 +6149,7 @@ function wireImportRun(file, plan, close, onDevices, onStart, onRefused) {
   provenance?.addEventListener("change", () => { sync(); if (!newProvenance.hidden) newProvenance.focus(); });
   newProvenance?.addEventListener("input", sync);
   sensors.forEach(s => s.addEventListener("change", sync));
+  btn.release = () => { delete btn.dataset.planning; sync(); };
   sync();
   btn.addEventListener("click", async () => {
     const footer = document.getElementById("importFooter");
