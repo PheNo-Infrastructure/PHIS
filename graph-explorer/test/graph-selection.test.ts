@@ -770,3 +770,24 @@ test("e2e: graph: the pane says it is loading, and says so when the graph cannot
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+// Owner, 2026-12-07: Measurement grid on and off, then Reset layout: every node shrank to a dot (the layout changed size, the node scale did not).
+test("e2e: graph: Reset layout keeps the nodes visible after types were added from the legend", async () => {
+  await withGraph(async (page) => {
+    const nodes: { id: string; type: string; label: string }[] = [], edges: { source: string; target: string }[] = [];
+    const add = (type: string, n: number) => Array.from({ length: n }, (_, i) => { const id = `${type}-${i}`; nodes.push({ id, type, label: id }); return id; });
+    const org = add("organization", 9), fac = add("facility", 28), v = add("variable", 78), ch = add("characteristic", 80), ent = add("entity", 5), unit = add("unit", 11);
+    fac.forEach((f, i) => edges.push({ source: f, target: org[i % 9] }));
+    v.forEach((x, i) => [ent[i % 5], ch[i], unit[i % 11]].forEach((target) => edges.push({ source: x, target })));
+    await page.route("**/api/graph", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ nodes, edges }) }));
+    await page.reload(); await page.waitForFunction(() => (window as any).__graph?.g.order > 0); await settled(page);
+    const median = () => page.evaluate(() => { const G = (window as any).__graph, s = G.g.nodes().filter((n: string) => G.isVisible(n)).map((n: string) => G.sigma.scaleSize(G.sigma.getNodeDisplayData(n).size)).sort((a: number, b: number) => a - b); return s[s.length >> 1] as number; });
+    const measurement = () => page.locator('#legend button[data-g="Measurement"]').click({ modifiers: ["Control"] });
+    await measurement(); await settled(page);
+    await measurement(); await settled(page);
+    const before = await median();
+    await page.locator("#reset").click(); await settled(page);
+    const after = await median();
+    assert.ok(after > before / 2 && after < before * 2, `median node on screen: ${before.toFixed(1)} px before Reset, ${after.toFixed(1)} px after`);
+  });
+});

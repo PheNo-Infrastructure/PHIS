@@ -822,7 +822,7 @@ async function openInPortal(n) {
     if (arr || catView) return; // a grid or the selection view is arranged by its own rules: resetting would scatter the nodes over it
     const wasLive = liveOn; stopLive();
     g.forEachNode((id) => inLayout(id) && g.mergeNodeAttributes(id, { x:Math.random(), y:Math.random() }));
-    if (!layoutTwoLevel()) relax(300, null, true); placeLoose(); collide(60); fitView(); if (wasLive) startLive();
+    if (!clusters.length) relax(300, null, true); relayout(); if (wasLive) startLive(); // as on first load, so the node size follows the new layout
   };
   document.getElementById("fit").onclick = () => fitView();
 
