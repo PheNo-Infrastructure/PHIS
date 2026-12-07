@@ -331,7 +331,6 @@ test("PHIS links: the address opens the item, and the item links back to its PHI
       assert.equal(await page.getAttribute("#openInPhis", "target"), "phis");
       assert.equal(await page.locator("#goToPhis").isVisible(), true);
       await page.goto(`${base}/#browse&type=experiment&open=nope`);
-      await page.reload();
       await page.waitForSelector("text=That item could not be opened.");
 
       // The shared account has no PHIS next to it to link to.
@@ -357,10 +356,11 @@ test("PHIS links reuse one PHIS tab, and never take over a tab that has become t
       await page.goto(`${base}/#overview`);
       const [phis] = await Promise.all([context.waitForEvent("page"), page.click("#goToPhis")]);
       await phis.waitForURL("**/app/");
-      await phis.evaluate(() => history.replaceState(null, "", "/app/somewhere-else"));
+      await phis.evaluate(() => { history.replaceState(null, "", "/app/somewhere-else"); (window as any).left = true; });
       await page.click("#goToPhis");
-      await phis.waitForURL("**/app/");
-      assert.equal(context.pages().length, 2, "the second click loads into the same tab");
+      await page.evaluate(() => new Promise((r) => setTimeout(r, 500)));
+      assert.equal(context.pages().length, 2, "the second click goes to the same tab");
+      assert.equal(await phis.evaluate(() => (window as any).left && location.pathname), "/app/somewhere-else", "as it was left");
 
       // The PHIS menu button turns that tab into a portal: the next click must leave it alone.
       await phis.evaluate(() => location.assign("/#import"));
@@ -368,6 +368,34 @@ test("PHIS links reuse one PHIS tab, and never take over a tab that has become t
       const [another] = await Promise.all([context.waitForEvent("page"), page.click("#goToPhis")]);
       await another.waitForURL("**/app/");
       assert.match(phis.url(), /#import/);
+    } finally {
+      await browser.close();
+    }
+  });
+});
+
+test("a link from PHIS into an open portal shows the item without reloading, but leaves an import review alone", async () => {
+  await withLogin(onePhis, async (base) => {
+    const browser = await chromium.launch();
+    try {
+      const context = await browser.newContext();
+      await context.addCookies([{ name: "opensilex-token", value: jwt("a"), url: base }]);
+      const page = await context.newPage();
+      await page.goto(`${base}/#overview`);
+      await page.waitForFunction(() => document.getElementById("who")!.textContent === "Person a");
+      await page.evaluate(() => { (window as any).same = true; });
+      const link = `browse&type=experiment&open=${encodeURIComponent("http://phis.example/id/experiment/e1")}`;
+      await page.evaluate((h) => { location.hash = h; }, link);
+      await page.waitForSelector(".node-card >> text=Barley trial");
+      assert.equal(await page.evaluate(() => (window as any).same), true, "not reloaded");
+
+      await page.evaluate(() => { location.hash = "import"; });
+      await page.waitForFunction(() => document.body.dataset.view === "import");
+      await page.evaluate("importSession = { inSetup: false }");
+      await page.evaluate((h) => { location.hash = h; }, link);
+      await page.evaluate(() => new Promise((r) => setTimeout(r, 500)));
+      assert.equal(await page.evaluate(() => document.body.dataset.view), "import");
+      assert.equal(await page.evaluate("importSession !== null"), true);
     } finally {
       await browser.close();
     }
