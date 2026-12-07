@@ -5103,6 +5103,8 @@ async function stableXY(frame: import("playwright").Frame, id: string) {
   for (let i = 0; i < 40; i++) { await frame.waitForTimeout(120); const now = await nodeXY(frame, id); if (Math.hypot(now.x - prev.x, now.y - prev.y) < 0.5) return now; prev = now; }
   return prev;
 }
+// The layout is random, so a node can come to rest under the toolbar or the hint line, and a click there presses that instead. Zoomed out a little, every node is clear of both.
+const clearOfBars = (frame: import("playwright").Frame) => frame.evaluate(() => (window as any).__graph.sigma.getCamera().setState({ ratio: 1.4 }));
 const graphSel = (frame: import("playwright").Frame) => frame.evaluate(() => [...(window as any).__graph.sel]);
 async function ctrlClick(page: import("playwright").Page, x: number, y: number) {
   await page.keyboard.down("Control"); await page.mouse.click(x, y); await page.keyboard.up("Control");
@@ -5268,6 +5270,7 @@ test("e2e: graph: a big graph with clear groups is clustered by default, a rando
 test("e2e: graph: Ctrl+click on a node puts it in the Selection pane, and removing it there clears it in the graph", async () => {
   await withServerAndBrowser(async (base, page) => {
     const frame = await openGraph(page, base);
+    await clearOfBars(frame);
     const box = (await page.locator("#graphPane iframe").boundingBox())!, v = await stableXY(frame, "t:org-a");
     await ctrlClick(page, box.x + v.x, box.y + v.y);
     await page.locator(".sel-label", { hasText: "Org A" }).waitFor();
@@ -5296,6 +5299,7 @@ test("e2e: graph in Browse: every legend change is a history step, and Back rest
 test("e2e: graph: a plain click opens the resource and leaves the selection alone; a click on empty space clears the selection", async () => {
   await withServerAndBrowser(async (base, page) => {
     const frame = await openGraph(page, base);
+    await clearOfBars(frame);
     await page.evaluate(() => { (window as any).__opened = []; (window as any).openRelatedNode = (item: any) => (window as any).__opened.push(item.id); });
     const box = (await page.locator("#graphPane iframe").boundingBox())!;
     let v = await stableXY(frame, "t:org-a");
