@@ -53,6 +53,12 @@ export const handleStatic: RouteHandler = async (req, res) => {
     return true;
   }
 
+  if (req.url === "/signin.js" && req.method === "GET") {
+    res.writeHead(200, { "Content-Type": "text/javascript; charset=utf-8" });
+    res.end(await readFile(path.resolve(PUBLIC, "../src/signin.js"), "utf8"));
+    return true;
+  }
+
   if (req.url === "/adjacency.js" && req.method === "GET") {
     const js = await readFile(ADJACENCY_PATH, "utf8");
     res.writeHead(200, { "Content-Type": "text/javascript; charset=utf-8" });

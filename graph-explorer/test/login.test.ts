@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
+import { chromium } from "playwright";
 import { handleRequest, _resetAuthCacheForTests } from "../src/index.ts";
 
 // Login mode (no PHIS_AUTH=service): the server acts as whoever's PHIS cookie came with the request. PHIS is stubbed.
@@ -130,5 +131,44 @@ test("login: an import with under 15 minutes left is refused before anything is 
     assert.equal(res.status, 409);
     assert.equal((await res.json()).error, "Your PHIS sign-in ends in less than 15 minutes. Log out and in again in PHIS, then import.");
     assert.ok(calls.every((c) => c.url.includes("/vuejs/user_config")));
+  });
+});
+
+test("sign-in dialog: shown once for many refused calls, survives Escape, closes by itself and retries", async () => {
+  await withLogin(accepting, async (base) => {
+    const browser = await chromium.launch();
+    try {
+      const context = await browser.newContext();
+      const page = await context.newPage();
+      const asked: { path: string; status: number }[] = [];
+      page.on("response", (r) => { const u = new URL(r.url()); if (u.pathname.startsWith("/api/")) asked.push({ path: u.pathname + u.search, status: r.status() }); });
+      await page.goto(`${base}/#browse`);
+      await page.waitForSelector("#signin[open]");
+      assert.equal(await page.locator("#signin").count(), 1);
+      assert.equal(await page.getAttribute("#signin a", "href"), "/app/");
+      await page.keyboard.press("Escape");
+      await page.keyboard.press("Escape");
+      await page.waitForSelector("#signin[open]");
+      await context.addCookies([{ name: "opensilex-token", value: jwt("a"), url: base }]);
+      await page.waitForSelector("#signin[open]", { state: "detached" });
+      await page.waitForFunction(() => document.getElementById("who")!.textContent === "Person a");
+      await page.waitForLoadState("networkidle");
+      const refused = asked.filter((r) => r.status === 401 && r.path !== "/api/whoami");
+      for (const r of refused) assert.ok(asked.some((x) => x.path === r.path && x.status !== 401), `retried: ${r.path}`);
+
+      // Signed out again: the next call brings the dialog back over the same view.
+      const before = page.url();
+      await context.clearCookies();
+      await page.evaluate(() => { fetch("api/organizations"); });
+      await page.waitForSelector("#signin[open]");
+      assert.equal(page.url(), before);
+
+      // Somebody else signs in: the page starts over instead of showing them the first person's things.
+      await page.evaluate(() => { (window as any).__before = true; });
+      await context.addCookies([{ name: "opensilex-token", value: jwt("b"), url: base }]);
+      await page.waitForFunction(() => !(window as any).__before && document.getElementById("who")?.textContent === "Person b");
+    } finally {
+      await browser.close();
+    }
   });
 });
