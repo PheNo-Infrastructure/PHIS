@@ -6,6 +6,9 @@
   const refused = (res) => res.headers.get("x-sign-in") === "1";
   let who; // the account this page was filled for
   let waiting; // one dialog, shared by every refused call
+  // Links to PHIS go to the tab named "phis", so there is only ever one. A tab that now shows the portal (the PHIS menu
+  // button turns that very tab into one) must give the name up, or the next link would replace the work in it.
+  if (window === window.top) window.name = "portal";
 
   // Nothing to show an account without rights. A new sign-in carries new rights, so the page starts over once one appears.
   let blocked;
@@ -37,7 +40,7 @@
     const dialog = document.createElement("dialog");
     dialog.id = "signin";
     dialog.style.cssText = "max-width:340px;padding:20px 24px;border:1px solid #bbb;border-radius:8px;font:inherit;line-height:1.5";
-    dialog.innerHTML = '<p></p><p><a href="/app/" target="_blank" rel="noopener"></a></p>';
+    dialog.innerHTML = '<p></p><p><a href="/app/" target="phis"></a></p>';
     dialog.querySelector("p").textContent = text;
     dialog.querySelector("a").textContent = linkText;
     dialog.addEventListener("cancel", (e) => e.preventDefault());
