@@ -50,10 +50,11 @@
   .verdict.later { background:rgba(208,138,46,.14); border:1px solid #d08a2e; }
   button[disabled] { opacity:.45; cursor:not-allowed; }
   .row { display:flex; gap:6px; margin:8px 0; flex-wrap:wrap; }
+  #wait { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; text-align:center; padding:20px; pointer-events:none; }
 </style>
 </head>
 <body>
-<div id="graph"><canvas id="terr"></canvas><canvas id="halo"></canvas><canvas id="links"></canvas><div id="crumbs" hidden></div><div id="keys"></div><div id="marquee"></div><div id="bar"><label class="chk" title="Group the graph into clusters. Set by the size and structure of the graph; switch it either way"><input type="checkbox" id="compact"> Clusters</label><label class="chk"><input type="checkbox" id="live"> ForceAtlas</label><button id="reset">Reset layout</button><button id="fit">Fit</button><button id="selview" hidden title="Arrange the selection, what it links to and everything else as grids">Selection view</button><button id="focusbtn" hidden title="Gather what is selected and what it links to, and zoom on it">Focus selection</button></div></div>
+<div id="graph"><canvas id="terr"></canvas><canvas id="halo"></canvas><canvas id="links"></canvas><div id="wait" class="muted" role="status">Loading the graph from PHIS...</div><div id="crumbs" hidden></div><div id="keys"></div><div id="marquee"></div><div id="bar"><label class="chk" title="Group the graph into clusters. Set by the size and structure of the graph; switch it either way"><input type="checkbox" id="compact"> Clusters</label><label class="chk"><input type="checkbox" id="live"> ForceAtlas</label><button id="reset">Reset layout</button><button id="fit">Fit</button><button id="selview" hidden title="Arrange the selection, what it links to and everything else as grids">Selection view</button><button id="focusbtn" hidden title="Gather what is selected and what it links to, and zoom on it">Focus selection</button></div></div>
 <aside id="side"><h1>Graph</h1><div id="stats" class="muted">Loading...</div><div id="legend"></div><div id="sel"></div></aside>
 <script src="signin.js"></script>
 <script src="vendor/graphology.umd.min.js"></script>
@@ -123,7 +124,9 @@ async function openInPortal(n) {
   document.getElementById("sel").innerHTML = HINT;
   const params = new URLSearchParams(location.search);
   const { ADJACENT } = await import("./adjacency.js"); // the portal's own rules for which types link
-  const data = await (await fetch("api/graph")).json();
+  const waitNote = document.getElementById("wait");
+  const data = await fetch("api/graph").then(r => r.ok ? r.json() : Promise.reject(new Error(`api/graph ${r.status}`))).catch(e => { waitNote.textContent = "The graph could not be loaded. Reload the page to try again."; throw e; });
+  waitNote.remove();
   const inst = await (await fetch("api/instance")).json().catch(() => ({ test: false }));
   const { Graph } = graphology, FA2 = graphologyLibrary.layoutForceAtlas2;
   const g = new Graph({ type:"undirected" });
@@ -529,7 +532,7 @@ async function openInPortal(n) {
     hctx.imageSmoothingEnabled = true; hctx.imageSmoothingQuality = "high";
     hctx.drawImage(shape, 0, 0, w, h);
   }
-  // ---- the connected view moves everything unselected aside (see gather); their first places are kept here and they glide back when the selection is cleared (a node you drag yourself stays where you put it) ----
+  // ---- the connected view moves everything unselected aside (see gather); their first places are kept here and they go back when the selection is cleared (a node you drag yourself stays where you put it) ----
   function pushStep() {
     if (!lit || !lens().length) return 0;
     const o = sigma.graphToViewport({ x:0, y:0 }), px = Math.abs(sigma.graphToViewport({ x:1, y:0 }).x - o.x) || 1;
@@ -554,30 +557,21 @@ async function openInPortal(n) {
     });
     return worst;
   }
-  function startRestore() {
+  function startRestore() { // on the next frame: they are back, no glide
     if (restoring || !home.size) return;
-    restoring = true; let last = 0;
-    const loop = t => {
-      if (lit) { restoring = false; return; } // selected again: they are pushed from where they are, and still remember home
-      // the same speed at any frame rate (14% of the way per 1/60 s), and done within half a pixel of home; what is not drawn goes home at once
-      const dt = Math.min(6, last ? (t - last) / 16.7 : 1), f = 1 - Math.pow(.86, dt); last = t;
-      const o = sigma.graphToViewport({ x:0, y:0 }), px = Math.abs(sigma.graphToViewport({ x:1, y:0 }).x - o.x) || 1; // screen pixels per graph unit
-      for (const [id, h] of [...home]) {
-        if (!g.hasNode(id) || g.getNodeAttribute(id, "fixed")) { home.delete(id); continue; }
-        const a = g.getNodeAttributes(id), dx = h.x - a.x, dy = h.y - a.y;
-        if (Math.hypot(dx, dy) * px < .5 || !isVisible(id)) { g.mergeNodeAttributes(id, { x:h.x, y:h.y }); home.delete(id); } else g.mergeNodeAttributes(id, { x:a.x + dx * f, y:a.y + dy * f });
-      }
-      if (!home.size) { restoring = false; return; }
-      requestAnimationFrame(loop);
-    };
-    requestAnimationFrame(loop);
+    restoring = true;
+    requestAnimationFrame(() => {
+      restoring = false; if (lit) return; // selected again: they still remember home
+      for (const [id, h] of home) if (g.hasNode(id) && !g.getNodeAttribute(id, "fixed")) g.mergeNodeAttributes(id, { x:h.x, y:h.y });
+      home.clear();
+    });
   }
   function startFlow() { // a slow drift while something is selected; it stops with the selection
     if (flowing) return;
     flowing = true; let last = 0;
     const loop = t => {
       if (!cache || !lit || arr || catView) { flowing = false; return; }
-      if (!plain() && !arr && !marking) { if (litSeen !== lit) { litSeen = lit; pushBudget = 150; } if (pushBudget > 0 && pushStep() > .3) pushBudget--; } // a big graph: the others are eased out of the tint one by one for about 2.5 s (a plain graph gathers instead)
+      if (!plain() && !arr && !marking) { if (litSeen !== lit) { litSeen = lit; pushBudget = 150; } while (pushBudget > 0 && pushStep() > .3) pushBudget--; } // a big graph: the others are moved out of the tint, all in this frame (a plain graph gathers instead)
       const moving = stepLag(); if (moving) rebuild(); // the areas are still catching up with their nodes
       if (moving || t - last > 40) { if (t - last > 40) phase += .02; paintHalo(); last = t; }
       requestAnimationFrame(loop);
@@ -656,6 +650,9 @@ async function openInPortal(n) {
     loose.forEach((id, i) => { const r = R * Math.sqrt((i + .5) / loose.length), th = i * 2.399963; g.mergeNodeAttributes(id, { x: cx + Math.cos(th) * r, y: cy + Math.sin(th) * r }); }); // a sunflower: even spacing
   }
   // With clusters, ForceAtlas moves each cluster as one block (its inside is laid out already) and loose nodes alone; the blocks then keep their gaps. It is cheap, and it does not undo the layout.
+  // A live run cools down: the share of a full step that is still allowed. Without it a tight group is pulled together and pushed apart for ever and shakes.
+  // Dragging runs at full strength (1), so the graph follows the hand.
+  const WARM = .35, COOL = .96; let heat = WARM;
   function relaxClusters(iterations, pinned) {
     const loose = looseIds(), L = new Set(loose);
     const units = clusters.map(c => c.members.filter(id => g.hasNode(id) && inLayout(id) && !L.has(id))).filter(l => l.length);
@@ -669,7 +666,7 @@ async function openInPortal(n) {
     g.forEachEdge((e, a, s2, t2) => { const u = uOf.get(s2), v = uOf.get(t2); if (u === undefined || v === undefined || u === v) return; if (sup.hasEdge(u, v)) sup.updateEdgeAttribute(sup.edge(u, v), "weight", w => w + 1); else sup.addEdge(u, v, { weight: 1 }); });
     sup.forEachEdge((e, a) => sup.setEdgeAttribute(e, "weight", Math.sqrt(a.weight)));
     FA2.assign(sup, { iterations, settings: { ...FA2.inferSettings(sup), gravity: 1, scalingRatio: 6, slowDown: iterations <= 5 ? Math.min(6, 1 + linked / 100) : 6, barnesHutOptimize: sup.order > 500 } });
-    sup.forEachNode((k, a) => { const dx = a.x - start[+k][0], dy = a.y - start[+k][1]; for (const id of units[+k]) { const q = g.getNodeAttributes(id); if (!q.fixed) g.mergeNodeAttributes(id, { x: q.x + dx, y: q.y + dy }); } });
+    sup.forEachNode((k, a) => { const h = iterations <= 5 ? heat : 1, dx = (a.x - start[+k][0]) * h, dy = (a.y - start[+k][1]) * h; for (const id of units[+k]) { const q = g.getNodeAttributes(id); if (!q.fixed) g.mergeNodeAttributes(id, { x: q.x + dx, y: q.y + dy }); } });
     spreadClusters(3); placeLoose(); collide(2);
   }
   let lastMove = Infinity; // the biggest move of the last live step (graph units): a short run ends when it falls under a small share of a node's size
@@ -688,7 +685,7 @@ async function openInPortal(n) {
     // once the two-level layout has set the scale (small, dense), the live step must not use the global strong repulsion: it would blow the clusters apart
     // A live step (a few iterations per frame) restarts ForceAtlas at full speed every frame, and a dense clump is kicked hard: a node may move only about a node radius per step.
     // slowDown divides every move (Gephi's tolerance/speed): a live step runs it lower than the full solve, and the cap above keeps that safe.
-    const step = iterations <= 5, cap = step && K ? K * 1 * iterations : Infinity, from = new Map(); if (cap < Infinity) sub.forEachNode((id, a) => from.set(id, [a.x, a.y]));
+    const step = iterations <= 5, cap = step && K ? K * iterations * heat : Infinity, from = new Map(); if (cap < Infinity) sub.forEachNode((id, a) => from.set(id, [a.x, a.y]));
     FA2.assign(sub, { iterations, settings: K && clusters.length ? { ...settingsFor(sub), gravity: 2, scalingRatio: .6 } : step ? { ...settingsFor(sub), slowDown: Math.min(6, 1 + sub.order / 100) } : settingsFor(sub) }); // a plain graph was laid out with settingsFor: the live step must not change the physics under it
     let moved = 0;
     sub.forEachNode((id, a) => {
@@ -792,7 +789,7 @@ async function openInPortal(n) {
   function fitView() {
     if (catView) return catView.fitCam && sigma.getCamera().animate(catView.fitCam, { duration: 400 }); // in a grid, Fit shows the grid
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
-    g.forEachNode((id, a) => { if (inLayout(id)) { const q = home.get(id) ?? a; x0 = Math.min(x0, q.x); x1 = Math.max(x1, q.x); y0 = Math.min(y0, q.y); y1 = Math.max(y1, q.y); } }); // nodes still gliding home count where they are going
+    g.forEachNode((id, a) => { if (inLayout(id)) { const q = home.get(id) ?? a; x0 = Math.min(x0, q.x); x1 = Math.max(x1, q.x); y0 = Math.min(y0, q.y); y1 = Math.max(y1, q.y); } }); // nodes not yet back home count where they are going
     if (x0 === Infinity) return;
     sigma.setCustomBBox({ x:[x0, Math.max(x1, x0 + 1)], y:[y0, Math.max(y1, y0 + 1)] }); bboxFrozen = false;
     refresh();
@@ -804,10 +801,10 @@ async function openInPortal(n) {
   const live = document.getElementById("live");
   const stopLive = () => { liveOn = false; cancelAnimationFrame(raf); };
   const startLive = () => {
-    stopLive(); liveOn = true; cost = 0; let calm = 0;
+    stopLive(); liveOn = true; cost = 0; heat = WARM; let calm = 0;
     const tick = () => {
       if (!liveOn) return;
-      const t = performance.now(); relax(4);
+      const t = performance.now(); heat = drag ? 1 : heat * COOL; relax(4);
       if (!live.checked && !dragRun && lastMove < (K || 1) * .03) { if (++calm >= 8) return endBurst(); } else calm = 0; // a short run stops as soon as nothing moves
       cost = cost * .9 + (performance.now() - t) * .1;
       if (cost > 30) { live.checked = false; stopLive(); document.getElementById("stats").textContent += " ForceAtlas switched off: too many nodes for it."; return; }
@@ -819,7 +816,7 @@ async function openInPortal(n) {
   // a short ForceAtlas run: used when a group opens, so its members spread out instead of crowding the hub, whether or not ForceAtlas is switched on
   let burstTimer = 0;
   function burst() {
-    if (!liveOn) startLive();
+    if (!liveOn) startLive(); else heat = WARM;
     clearTimeout(burstTimer);
     burstTimer = setTimeout(endBurst, 4000); // at most this long (it usually ends sooner, when nothing moves any more)
   }
@@ -828,7 +825,7 @@ async function openInPortal(n) {
     if (arr || catView) return; // a grid or the selection view is arranged by its own rules: resetting would scatter the nodes over it
     const wasLive = liveOn; stopLive();
     g.forEachNode((id) => inLayout(id) && g.mergeNodeAttributes(id, { x:Math.random(), y:Math.random() }));
-    if (!layoutTwoLevel()) relax(300, null, true); placeLoose(); collide(60); fitView(); if (wasLive) startLive();
+    if (!clusters.length) relax(300, null, true); relayout(); if (wasLive) startLive(); // as on first load, so the node size follows the new layout
   };
   document.getElementById("fit").onclick = () => fitView();
 
@@ -836,6 +833,10 @@ async function openInPortal(n) {
   // The legend: a plain click hides or shows a type; Ctrl+click adds it to (or removes it from) the grid; Shift+click selects the range from the last Ctrl-clicked type; "All" selects every shown type.
   let kindCount = {}, kindAnchor = null;
   const leaveSelection = () => { if (sel.size) setSelection([], "replace"); }; // a grid and a selection do not live together: opening a grid from the legend clears the selection, here and in the portal
+  // A grid is a temporary look: a type that was off and only came on to be in it goes off again with it. A type with a selected node stays.
+  const gridOn = new Set();
+  const showForGrid = k => { if (hiddenKinds.delete(k)) gridOn.add(k); };
+  const gridOff = (keep = []) => { const used = new Set([...sel].filter(id => g.hasNode(id)).map(id => filterKind(g.getNodeAttributes(id)))); for (const k of gridOn) if (!keep.includes(k) && !used.has(k)) { hiddenKinds.add(k); gridOn.delete(k); } };
   function legendClick(t, ev) {
     const cur = catView?.kinds ?? [], shown = FILTERS.filter(k => !hiddenKinds.has(k) && kindCount[k]);
     const grids = true; // Ctrl, Shift and All build grids from the legend (clustered graphs too: a grid takes every node of its types, whatever its cluster)
@@ -844,14 +845,14 @@ async function openInPortal(n) {
       if (ev.ctrlKey || ev.metaKey) return grids && setKinds(cur.length === shown.length ? [] : shown);
       return hiddenKinds.size ? setHidden([], FILTERS) : undefined;
     }
-    if (grids && (ev.ctrlKey || ev.metaKey)) { hiddenKinds.delete(t); kindAnchor = t; return setKinds(cur.includes(t) ? cur.filter(k => k !== t) : [...cur, t]); }
+    if (grids && (ev.ctrlKey || ev.metaKey)) { showForGrid(t); kindAnchor = t; return setKinds(cur.includes(t) ? cur.filter(k => k !== t) : [...cur, t]); }
     if (grids && ev.shiftKey) { const a = FILTERS.indexOf(kindAnchor ?? cur[0] ?? t), b = FILTERS.indexOf(t), [x, y] = a < b ? [a, b] : [b, a]; return setKinds(FILTERS.slice(x, y + 1).filter(k => !hiddenKinds.has(k) && kindCount[k])); }
     hiddenKinds.has(t) ? setHidden([], [t]) : setHidden([t]);
   }
   function legendGroup(name, ev) { // a group's toggle: any type of it shown -> hide them all, none shown -> show them all; Ctrl+click does to the group's types what Ctrl+click does to one type
     const kinds = GROUPS.find(x => x.name === name).kinds, present = kinds.filter(k => kindCount[k]), ctrl = ev.ctrlKey || ev.metaKey;
     if (ctrl && present.length) {
-      present.forEach(k => hiddenKinds.delete(k)); kindAnchor = present[0];
+      present.forEach(!catView && sel.size ? k => hiddenKinds.delete(k) : showForGrid); kindAnchor = present[0];
       if (!catView && sel.size) { const all = present.every(k => soloKinds.has(k)); present.forEach(k => all ? soloKinds.delete(k) : soloKinds.add(k)); computeFocus(); refresh(); stats(); renderChips(); renderPanel(); return connected(); }
       { const cur = catView?.kinds ?? []; return setKinds(present.every(k => cur.includes(k)) ? cur.filter(k => !kinds.includes(k)) : [...cur, ...present.filter(k => !cur.includes(k))]); }
     }
@@ -870,7 +871,7 @@ async function openInPortal(n) {
   function setHidden(hide, show = [], opts = {}) {
     if (catView) return exitCat(false, () => setHidden(hide, show, opts)); // a plain click, a group or a right-click takes the legend out of grid mode first (Ctrl+click is what builds a grid)
     const { from = null, silent = false } = opts, ts = [...hide, ...show];
-    hide.forEach(t => hiddenKinds.add(t)); show.forEach(t => hiddenKinds.delete(t)); soloFrom = from;
+    hide.forEach(t => hiddenKinds.add(t)); show.forEach(t => hiddenKinds.delete(t)); ts.forEach(t => gridOn.delete(t)); soloFrom = from; // chosen by hand: no longer the grid's
     if (!silent) { history.pushState({ lg: ++legendN }, "", location.href); legendHist.set(legendN, legendSnap()); }
     restyle();
     for (const t of ts) {
@@ -878,7 +879,7 @@ async function openInPortal(n) {
       if (hiddenKinds.has(t) && mine.length) { stashOwn = true; setSelection([...sel].filter(id => !mine.includes(id)), "replace"); stashOwn = false; stash.set(t, mine); } // a hidden type is not selected, but it is remembered
       else if (!hiddenKinds.has(t) && stash.has(t)) { const back = stash.get(t).filter(id => g.hasNode(id)); stash.delete(t); stashOwn = true; setSelection(back, "add"); stashOwn = false; } // shown again: back in the selection
     }
-    if (sel.size) { computeFocus(); refresh(); stats(); renderChips(); renderPanel(); return connected(); } // a selection that is left keeps its connected view
+    if (sel.size) { if (unlaid()) reflow(); computeFocus(); refresh(); stats(); renderChips(); renderPanel(); return connected(); } // a selection that is left keeps its connected view
     reflow(); refreshView(); burst(); // hiding or showing a type: clusters and layout are made again on what is shown, then ForceAtlas runs briefly
   }
   history.replaceState({ lg: 0 }, "", location.href); legendHist.set(0, legendSnap());
@@ -1037,13 +1038,13 @@ async function openInPortal(n) {
   }
   // Motion: linked nodes are pulled together fast, touch, and settle with a small bounce, with a ring where they meet and the new link flashing; unlinked nodes
   // are thrown apart, overshoot a little and settle, with a ring and sparks where the link was.
-  // After a link the two nodes touch, and a node can end up on top of another: those are moved apart (they glide there), nothing else moves. Not in a grid or the selection view, which place their own nodes.
+  // After a link the two nodes touch, and a node can end up on top of another: those are moved apart, nothing else moves. Not in a grid or the selection view, which place their own nodes.
   function settleOverlaps() {
     if (arr || catView) return;
     const before = new Map(g.nodes().map(id => [id, { x: g.getNodeAttribute(id, "x"), y: g.getNodeAttribute(id, "y") }]));
     collide(80, id => sigma.getNodeDisplayData(id)?.size ?? g.getNodeAttribute(id, "size"));
     const moves = []; for (const [id, p] of before) { const a = g.getNodeAttributes(id); if (Math.hypot(a.x - p.x, a.y - p.y) > 1e-9) { moves.push({ id, x: a.x, y: a.y }); g.mergeNodeAttributes(id, p); } }
-    if (moves.length) tween(moves, 450, () => sigma.refresh());
+    if (moves.length) snapTo(moves, () => sigma.refresh());
   }
   function animatePairs(linked, unlinked) {
     const T0 = performance.now(), DUR = 750, moves = [];
@@ -1097,7 +1098,7 @@ async function openInPortal(n) {
     if (!leaving && sel.size && !catView) { if (selView && focusSec) refreshSection(); else connected(mode !== "replace" || inPlace); } // an opened section stays open: a node taken out of the selection leaves it, one put in joins it (leaving it arranges the selection again)
     if (!sel.size) { selView = false; backToGrid = null; marking = false; }
     selBtn();
-    if (!sel.size && zoomedToSelection && !catView) { zoomedToSelection = false; releasePulled(); labelSlot.clear(); stopGathering(); fitView(); } // back from the connected view: the whole graph again, everything gliding home
+    if (!sel.size && zoomedToSelection && !catView) { zoomedToSelection = false; releasePulled(); labelSlot.clear(); stopGathering(); fitView(); } // back from the connected view: the whole graph again, everything going home
   }
   // Inside the portal the selection is shared with its Selection pane: ours goes up, theirs comes in. The portal's action bar does the linking.
   let fromPortal = false, told = "";
@@ -1121,10 +1122,10 @@ async function openInPortal(n) {
   const regrid = kinds => { const prev = catView; catView = null; enterCat(null, kinds, prev?.saved, prev?.sizes0); };
   function setKinds(kinds, tries = 20) { // the types shown as grid sections, in the legend's order; none = back to the graph
     kinds = FILTERS.filter(k => kinds.includes(k));
-    if (!kinds.length) return catView && exitCat(false);
+    if (!kinds.length) return catView && exitCat(false, () => sel.size || burst()); // left from the legend: ForceAtlas settles the graph, as after any legend change
     if (catView && catView.kinds.join() === kinds.join()) return;
     if (!pxu1 && tries) return setTimeout(() => setKinds(kinds, tries - 1), 150); // the first frame has not been measured yet
-    regrid(kinds); // replacing one grid by another goes straight there, no trip back to the graph
+    gridOff(kinds); regrid(kinds); renderChips(); // replacing one grid by another goes straight there, no trip back to the graph
   }
   const showCategory = kind => setKinds(kind ? [kind] : []);
   // A resource opened in Browse (a search result, say) is brought into view: its type is shown again if it was hidden, and the camera goes to it when it is not already on screen
@@ -1313,9 +1314,9 @@ async function openInPortal(n) {
   }
   // ---- a category view: the nodes of one type in one cluster, in a grid that fills the screen with every name readable. Everything else is hidden for the time being; clicking empty space puts it all back. ----
   const crumbs = document.getElementById("crumbs");
-  const tween = (moves, ms, done) => { const t0 = performance.now(), from = moves.map(m => { const a = g.getNodeAttributes(m.id); return [a.x, a.y]; });
-    const step = t => { if (moves.stop) return; const k = Math.min(1, (t - t0) / ms), e = 1 - Math.pow(1 - k, 3); moves.forEach((m, i) => g.hasNode(m.id) && g.mergeNodeAttributes(m.id, { x: from[i][0] + (m.x - from[i][0]) * e, y: from[i][1] + (m.y - from[i][1]) * e })); sigma.refresh(); if (k < 1) requestAnimationFrame(step); else done?.(); };
-    requestAnimationFrame(step); };
+  // A rearrangement is there on the next frame, no glide. Still a frame later, not at once: callers go on to set up the view before 'done' runs.
+  const SNAP = { duration: 1 }; // the same for the camera move that goes with it
+  const snapTo = (moves, done) => requestAnimationFrame(() => { if (moves.stop) return; for (const m of moves) if (g.hasNode(m.id)) g.mergeNodeAttributes(m.id, { x: m.x, y: m.y }); lag.clear(); sigma.refresh(); done?.(); }); // lag: the tint is not left to spring after them
   const LINKS_FULL = 300, LINKS_OFF = 1000; // guesses: tune on real data
   function enterCat(key, kind, keep, keepSizes) { // kind: one type or a list of types; keep: the first positions, when a grid is replaced by another
     const kinds = [].concat(kind);
@@ -1376,8 +1377,8 @@ async function openInPortal(n) {
     // the camera: the whole grid centred, zoomed out as far as it takes to see all of it
     sigma.refresh(); // measure against the camera as it is now, not as it was at the last render
     const zoomOut = Math.max(1, lay.H / uh, lay.W / uw), vp = sigma.graphToViewport({ x: cx, y: cy + 40 * zoomOut / sc }), fr = sigma.viewportToFramedGraph(vp); // 40 px lower on screen: the breadcrumb is above
-    catView.fitCam = { x: fr.x, y: fr.y, ratio: pxu1 / sc * zoomOut }; sigma.getCamera().animate(catView.fitCam, { duration: 500 });
-    tween(moves, 500, () => { ids.forEach(id => g.setNodeAttribute(id, "fixed", true)); collide(40); ids.forEach(id => g.removeNodeAttribute(id, "fixed")); sigma.refresh(); }); refresh(); stats(); showCrumbs();
+    catView.fitCam = { x: fr.x, y: fr.y, ratio: pxu1 / sc * zoomOut }; sigma.getCamera().animate(catView.fitCam, SNAP);
+    snapTo(moves, () => { ids.forEach(id => g.setNodeAttribute(id, "fixed", true)); collide(40); ids.forEach(id => g.removeNodeAttribute(id, "fixed")); sigma.refresh(); }); refresh(); stats(); showCrumbs();
   }
   // A grid title of the connected view zooms onto that grid; a section title brings that section and what its nodes link to side by side into the free space right of the arrangement (laid out the same way) and zooms there.
   // Everything else stays where it is. Leaving goes back to the arrangement (moved nodes return to their blocks) and keeps the selection.
@@ -1406,8 +1407,8 @@ async function openInPortal(n) {
       if (unlinkOpen) setTimeout(() => {
         const T = arr?.titles.find(x => x.toggle), E = extentPx(true), box = terr.getBoundingClientRect(); if (!T || !E) return;
         const dy = Math.min(sigma.graphToViewport({ x: arr.cx, y: T.y }).y - 70, Math.max(0, E.bottom + 64 - box.height)); if (dy < 1) return; // no further than the end of the arrangement
-        const c = sigma.getCamera(), st = c.getState(), fr = sigma.viewportToFramedGraph({ x: box.width / 2, y: box.height / 2 + dy }); c.animate({ x: st.x, y: fr.y, ratio: st.ratio }, { duration: 400 });
-      }, 560);
+        const c = sigma.getCamera(), st = c.getState(), fr = sigma.viewportToFramedGraph({ x: box.width / 2, y: box.height / 2 + dy }); c.animate({ x: st.x, y: fr.y, ratio: st.ratio }, SNAP);
+      }, 50);
       return;
     }
     zoomBand(t);
@@ -1418,7 +1419,7 @@ async function openInPortal(n) {
     focusSec = { name: t.text, n: t.n, band: true }; labelSlot.clear(); sigma.refresh();
     const fr = framedAt(r.x + r.w / 2, r.y - r.h / 2 + 30 * upp); sigma.getCamera().animate({ x: fr.x, y: fr.y, ratio: Math.max(arr.ratio * .4, pxu1 * upp * 1.04) }, { duration: 500 }); // 30 px lower on screen: the breadcrumb is above
   }
-  function openHit(P, gone = []) { // gone: nodes just taken out of the section, which glide back to their first places
+  function openHit(P, gone = []) { // gone: nodes just taken out of the section, which go back to their first places
     if (P.act) return setSelection(P.sec.ids, P.act, true); // the section's Select all / Clear
     if (P.band) return openBand(P.band);
     if (!P.sec) return enterCat(P.key, P.kind);
@@ -1433,8 +1434,8 @@ async function openInPortal(n) {
     const moves = [...sub.pos].map(([id, q]) => ({ id, x: q[0] + dx, y: q[1] + dy })); for (const id of gone) { const q = home.get(id); if (q && g.hasNode(id)) moves.push({ id, x: q.x, y: q.y, final: true }); }
     arr = { ...A, cellG: sub.cellG, rowG: sub.rowG, ratio: sub.ratio, heads: [...A.heads, ...sub.heads.map(q => ({ ...q, x: q.x + dx, y: q.y + dy, band: null }))], titles: [...A.titles, ...sub.titles.map(q => ({ ...q, x: q.x + dx, y: q.y + dy, band: null }))] };
     focusSec = { name: Name, n: h.n, from: h.band.replace(" resources", ""), pair: new Set([...h.ids, ...nb]), base: A, hit: P }; labelSlot.clear();
-    stopGathering(); gathering = moves; tween(moves, 500, () => { if (gathering === moves) gathering = null; });
-    sigma.refresh(); const fr = framedAt(sub.cx + dx, sub.cy + dy - 18 * sub.u); sigma.getCamera().animate({ x: fr.x, y: fr.y, ratio: sub.ratio }, { duration: 500 }); // the pair fills the pane
+    stopGathering(); gathering = moves; snapTo(moves, () => { if (gathering === moves) gathering = null; });
+    sigma.refresh(); const fr = framedAt(sub.cx + dx, sub.cy + dy - 18 * sub.u); sigma.getCamera().animate({ x: fr.x, y: fr.y, ratio: sub.ratio }, SNAP); // the pair fills the pane
   }
   function refreshSection() { // the opened section of the selected: what is selected of its type (a section of the connected keeps its nodes, they are only marked)
     const P = focusSec?.hit; if (!P || focusSec.band) return;
@@ -1445,14 +1446,14 @@ async function openInPortal(n) {
     openHit({ ...P, sec: { ...P.sec, ids, n: ids.length } }, gone);
   }
   let zoomedToSelection = false, gathering = null;
-  // A new arrangement stops the one still gliding. Nodes that were on their way back to their first places (final) must not be left half way: nothing remembers them, so the next round would start from where they stopped, and a little drift adds up.
+  // A new arrangement stops the one not yet placed. Nodes that were on their way back to their first places (final) must not be left half way: nothing remembers them, so the next round would start from where they stopped, and a little drift adds up.
   function stopGathering() { if (!gathering) return; gathering.stop = true; for (const m of gathering) if (m.final && g.hasNode(m.id)) g.mergeNodeAttributes(m.id, { x: m.x, y: m.y }); }
   function fitLit() { // the camera onto the selection and what it links to
     zoomedToSelection = true;
     const box = terr.getBoundingClientRect(), pts = [...lit].filter(isVisible).map(id => sigma.graphToViewport(g.getNodeAttributes(id))); if (!pts.length) return;
     const x0 = Math.min(...pts.map(q => q.x)), x1 = Math.max(...pts.map(q => q.x)), y0 = Math.min(...pts.map(q => q.y)), y1 = Math.max(...pts.map(q => q.y)), st = sigma.getCamera().getState();
     const f = Math.max((x1 - x0) * 1.4 / (box.width * .9), (y1 - y0) * 1.4 / (box.height * .85), .05), to = sigma.viewportToFramedGraph({ x:(x0 + x1) / 2, y:(y0 + y1) / 2 });
-    sigma.getCamera().animate({ x:to.x, y:to.y, ratio: Math.max(.3, st.ratio * f) }, { duration: 500 }); // never closer than about 3x: a lone node is not blown up to fill the screen
+    sigma.getCamera().animate({ x:to.x, y:to.y, ratio: Math.max(.3, st.ratio * f) }, SNAP); // never closer than about 3x: a lone node is not blown up to fill the screen
   }
   // The connected view arranges what is involved like the category grid: one painted section per type, names to the right of the nodes, the selected nodes first in each section and larger.
   function layoutLit(groups, cx, cy) { // groups: [{ title, ids, off }]. Each group is a rectangle: those not off stand side by side across the pane, wide by how many nodes they hold; a group marked off goes below the screen at the same density.
@@ -1514,7 +1515,7 @@ async function openInPortal(n) {
     const ds = L.map(id => { const a = sub.getNodeAttributes(id); return Math.hypot(a.x - mx, a.y - my); }).sort((p, q) => p - q), r90 = Math.max(1e-9, ds[Math.floor(ds.length * .9)]);
     const avgR = L.reduce((t, id) => t + g.getNodeAttribute(id, "size"), 0) / L.length * K, R = Math.sqrt(L.length * Math.pow(3.2 * avgR, 2) / Math.PI), f = R / r90; // room for every node to be seen, names beside them
     const moves = L.map(id => { const a = sub.getNodeAttributes(id); return { id, x: cx + (a.x - mx) * f, y: cy + (a.y - my) * f }; });
-    const all = [...moves, ...back]; gathering = all; tween(all, 500, () => { if (gathering === all) gathering = null; fitLit(); });
+    const all = [...moves, ...back]; gathering = all; snapTo(all, () => { if (gathering === all) gathering = null; fitLit(); });
   }
   function spreadLit(L) { // the involved nodes keep their places, nudged apart where their drawn discs (larger while selected) would overlap
     const pos = new Map(L.map(id => { const a = g.getNodeAttributes(id); return [id, { x: a.x, y: a.y }]; })), r = new Map(L.map(id => [id, (litSize.get(id) ?? g.getNodeAttribute(id, "size")) * K * 1.05])), cell = 2 * Math.max(...r.values());
@@ -1555,9 +1556,9 @@ async function openInPortal(n) {
     for (const id of L) { const a = g.getNodeAttributes(id), t = tgt.get(id); if (Math.hypot(t.x - a.x, t.y - a.y) > 1e-9) { home.set(id, { x: a.x, y: a.y }); moves.push({ id, x: t.x, y: t.y }); } } // nudged apart
     for (const u of U) for (const id of u.list) { const a = g.getNodeAttributes(id), tx = u.x + (a.x - u.ox), ty = u.y + (a.y - u.oy); home.set(id, { x: a.x, y: a.y }); moves.push({ id, x: tx, y: ty }); }
     const first = new Set(moves.map(m => m.id));
-    for (const [id, p] of was) { const o = orig.get(id); g.mergeNodeAttributes(id, p); if (!first.has(id)) moves.push({ id, x: o.x, y: o.y, final: true }); } // earlier pushes start the tween from where they are, and what is now connected goes home
-    gathering = moves; tween(moves, 500, () => { if (gathering === moves) gathering = null; });
-    cam.animate({ ...sigma.viewportToFramedGraph({ x: (x0 + x1) / 2, y: (y0 + y1) / 2 }), ratio }, { duration: 500 });
+    for (const [id, p] of was) { const o = orig.get(id); g.mergeNodeAttributes(id, p); if (!first.has(id)) moves.push({ id, x: o.x, y: o.y, final: true }); } // earlier pushes start from where they are, and what is now connected goes home
+    gathering = moves; snapTo(moves, () => { if (gathering === moves) gathering = null; });
+    cam.animate({ ...sigma.viewportToFramedGraph({ x: (x0 + x1) / 2, y: (y0 + y1) / 2 }), ratio }, SNAP);
   }
   // Two ways to show a selection in the painted view. Inspect (a plain click): the view is reorganised around it. Mark in place (Ctrl/Shift+click, a box, the legend): nothing moves, so the next node can be found
   // and the structure of the graph stays; what was pushed aside by an inspect goes back to its first place. "Focus selection" does the inspect on demand.
@@ -1570,14 +1571,14 @@ async function openInPortal(n) {
     const moves = [...home].filter(([id]) => g.hasNode(id)).map(([id, h]) => ({ id, x: h.x, y: h.y, final: true })); home.clear();
     const done = () => { if (gathering === moves) gathering = null; const bx = terr.getBoundingClientRect(); // only if a marked node is now out of sight does the camera move: it shows everything again
       if ([...lit].some(id => { if (!g.hasNode(id) || !isVisible(id)) return false; const v = sigma.graphToViewport(g.getNodeAttributes(id)); return v.x < 20 || v.y < 20 || v.x > bx.width - 20 || v.y > bx.height - 20; })) { fitView(); } };
-    if (moves.length) { gathering = moves; tween(moves, 450, done); } // nothing pushed aside: nothing moves and neither does the camera
+    if (moves.length) { gathering = moves; snapTo(moves, done); } // nothing pushed aside: nothing moves and neither does the camera
     selBtn();
   }
   function focusSel() { if (!sel.size || catView || selView) return; marking = false; plain() ? gatherBasic() : gatherBigBasic(); selBtn(); }
   let backToGrid = null; // the legend types of the grid the selection view was opened from: leaving the selection view returns to it
   function enterSelView() {
     if (!sel.size) return;
-    if (catView) { backToGrid = [...catView.kinds]; selView = true; exitCat(false, selBtn); return; } // the grid is left (its nodes glide home), and the selection is arranged in its place
+    if (catView) { backToGrid = [...catView.kinds]; selView = true; exitCat(false, selBtn); return; } // the grid is left (its nodes go home), and the selection is arranged in its place
     selView = true; releasePulled(); gather(); selBtn();
   }
   function leaveSelView() { if (!selView) return; selView = false; arr = null; focusSec = null; faState(); crumbs.dataset.h = ""; crumbs.hidden = true; labelSlot.clear(); stopGathering(); snapHome(); connected(); selBtn(); if (backToGrid) { const k = backToGrid; backToGrid = null; setKinds(k); } } // every node goes back to its first place first: the connected view is measured from there (and the way home after a clear stays right)
@@ -1604,10 +1605,10 @@ async function openInPortal(n) {
     if ((off || grey) && (live.checked || liveOn)) { live.checked = false; if (!dragRun) stopLive(); }
   }
   const noForceAtlas = () => faState(); // the arrangement is the layout: physics would undo it
-  const releasePulled = () => { arr = null; focusSec = null; for (const [id, p] of pulled) if (g.hasNode(id)) home.set(id, p); pulled.clear(); }; // the restore glide takes the moved nodes home (`home` holds their first places)
+  const releasePulled = () => { arr = null; focusSec = null; for (const [id, p] of pulled) if (g.hasNode(id)) home.set(id, p); pulled.clear(); }; // the restore takes the moved nodes home (`home` holds their first places)
   const snapHome = () => { for (const [id, h] of home) if (g.hasNode(id)) g.mergeNodeAttributes(id, { x: h.x, y: h.y }); home.clear(); };
   // The connected view: the camera frames only the selection and what it links to (they stay where they are). Everything else moves aside as whole blocks, each group of unselected nodes that link to each other as one,
-  // to just beyond the frame, so it keeps its shape and its place among the others and is in sight when you zoom out. Clearing the selection glides everything home.
+  // to just beyond the frame, so it keeps its shape and its place among the others and is in sight when you zoom out. Clearing the selection puts everything back.
   function gather() {
     if (!lit || catView) return; focusSec = null; // the selection view does not depend on the clustering: every node is arranged, the cluster paint is off while it is up
     const L = [...lit].filter(isVisible); if (!L.length) return;
@@ -1624,15 +1625,15 @@ async function openInPortal(n) {
     arr = lay; labelSlot.clear(); noForceAtlas();
     const moves = [];
     for (const [id, q] of lay.pos) { home.set(id, first.get(id)); g.mergeNodeAttributes(id, was.get(id) ?? first.get(id)); moves.push({ id, x: q[0], y: q[1] }); }
-    // a node no longer arranged is already back in its first place (snapHome): a tween for it would be lost if the next arrangement stopped this one halfway
-    gathering = moves; tween(moves, 500, () => { if (gathering === moves) gathering = null; });
-    sigma.getCamera().animate({ ...sigma.viewportToFramedGraph(sigma.graphToViewport({ x: lay.cx, y: lay.cy })), ratio: lay.ratio }, { duration: 500 });
+    // a node no longer arranged is already back in its first place (snapHome): a move for it would be lost if the next arrangement stopped this one first
+    gathering = moves; snapTo(moves, () => { if (gathering === moves) gathering = null; });
+    sigma.getCamera().animate({ ...sigma.viewportToFramedGraph(sigma.graphToViewport({ x: lay.cx, y: lay.cy })), ratio: lay.ratio }, SNAP);
   }
   function exitCat(toCluster, done) {
     if (!catView) return;
-    const { saved, key, typeKind, sizes0 } = catView; if (typeKind) toCluster = false; catView = null; for (const [id, v] of sizes0) if (g.hasNode(id)) g.setNodeAttribute(id, "size", v); if (byVisible) restyle(saved); crumbs.hidden = true; labelSlot.clear();
-    tween([...saved].map(([id, p]) => ({ id, x: p.x, y: p.y })), 450, () => { refresh(); stats(); if (sel.size && lit) { sigma.refresh(); connected(); } else if (toCluster) zoomToCluster(key); else { fitView(); sigma.refresh(); } done?.(); }); // the render makes Sigma use the refitted camera at once; whatever 'done' measures (fitLit) must see it // the way back refits the whole graph
-    refresh(); stats();
+    const { saved, key, typeKind, sizes0 } = catView; if (typeKind) toCluster = false; catView = null; for (const [id, v] of sizes0) if (g.hasNode(id)) g.setNodeAttribute(id, "size", v); if (!backToGrid) gridOff(); if (byVisible) restyle(saved); crumbs.hidden = true; labelSlot.clear();
+    snapTo([...saved].map(([id, p]) => ({ id, x: p.x, y: p.y })), () => { refresh(); stats(); if (unlaid()) { reflow(); refreshView(); } if (sel.size && lit) { sigma.refresh(); connected(); } else if (toCluster) zoomToCluster(key); else { fitView(); sigma.refresh(); } done?.(); }); // a type kept on because a node of it was picked has never been laid out: it is now // the render makes Sigma use the refitted camera at once; whatever 'done' measures (fitLit) must see it // the way back refits the whole graph
+    refresh(); stats(); renderChips();
   }
   function showCrumbs() {
     if (!catView && focusSec) { crumbs.hidden = false; const html = `<button data-c="sel">Selection</button> &rsaquo; ${focusSec.from ? e(focusSec.from) + " &rsaquo; " : ""}<b>${e(focusSec.name)}, ${focusSec.n}</b>`; if (crumbs.dataset.h !== html) { crumbs.dataset.h = html; crumbs.innerHTML = html; crumbs.querySelector("button").onclick = leaveSection; } return; }
@@ -1788,8 +1789,10 @@ async function openInPortal(n) {
   });
   window.addEventListener("mouseup", () => { pan = null; });
 
+  let laid = new Set(); // the nodes the current layout covers: the others have no real place yet
+  const unlaid = () => g.nodes().some(id => inLayout(id) && !laid.has(id));
   function relayout() { // the first layout of the current mode: clusters laid out and placed, or the plain graph as it is
-    findClusters(); const twoLevel = layoutTwoLevel(); if (!twoLevel && clusters.length) relax(300, null, true); setK(); if (twoLevel) K = .28 / (() => { let t = 0, n = 0; g.forEachNode((id, a) => { t += a.size; n++; }); return t / n; })(); placeLoose(); collide(60); fitView(); measurePx(); // no two nodes overlap; their size in graph units is fixed from here on
+    findClusters(); const twoLevel = layoutTwoLevel(); if (!twoLevel && clusters.length) relax(300, null, true); setK(); if (twoLevel) K = .28 / (() => { let t = 0, n = 0; g.forEachNode((id, a) => { t += a.size; n++; }); return t / n; })(); placeLoose(); collide(60); fitView(); measurePx(); laid = new Set(g.nodes().filter(inLayout)); // no two nodes overlap; their size in graph units is fixed from here on
   }
   // The graph is laid out from scratch on what the legend shows: clusters found among the shown nodes, then ForceAtlas (or the two-level layout) on them. Done at open and after every type toggle.
   let clusterForced = false; // the Clusters box was set by hand: it stays as set
