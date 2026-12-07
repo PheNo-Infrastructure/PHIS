@@ -1731,7 +1731,14 @@ function applyView(next) {
   scheduleUrl();
 }
 function showView(next) { if (location.hash === "#" + next) applyView(next); else location.hash = next; }
-window.addEventListener("hashchange", () => applyView(viewFromHash()));
+window.addEventListener("hashchange", (e) => {
+  const link = new URLSearchParams(location.hash.slice(1));
+  if (!link.get("open")) return applyView(viewFromHash());
+  // The PHIS menu button, into this already open portal. The address goes back to what it was; opening the item then
+  // moves on from there, so Back returns. An import under review would be lost by moving, so it stays.
+  history.replaceState(history.state, "", new URL(e.oldURL).hash || "#overview");
+  if (!importSession && !adding) openFromPhis(link.get("type") ?? "", link.get("open")).catch(() => showToast("That item could not be opened.", 6000));
+});
 // Browse in the navbar always starts at the root (the pages send you to a specific spot; this is the front door).
 document.querySelector('#mainnav a[href="#browse"]').addEventListener("click", ev => { ev.preventDefault(); navigateTo([path[0]]); });
 function renderPage() {

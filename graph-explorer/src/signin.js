@@ -9,6 +9,19 @@
   // Links to PHIS go to the tab named "phis", so there is only ever one. A tab that now shows the portal (the PHIS menu
   // button turns that very tab into one) must give the name up, or the next link would replace the work in it.
   if (window === window.top) window.name = "portal";
+  // A link to PHIS switches to the PHIS tab as it was left; it only loads a page there when the link names one
+  // (an item, or data-load), or there was no PHIS in it. Ctrl+click and the like still do what the browser does.
+  addEventListener("click", (e) => {
+    const link = e.target.closest?.('a[target="phis"]');
+    if (!link || e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    const tab = window.open("", "phis");
+    if (!tab) return;
+    e.preventDefault();
+    let there = "";
+    try { there = tab.location.pathname; } catch { /* it has left for another site */ }
+    if (link.getAttribute("href") !== "/app/" || "load" in link.dataset || !there.startsWith("/app")) tab.location.assign(link.href);
+    tab.focus();
+  });
 
   // Nothing to show an account without rights. A new sign-in carries new rights, so the page starts over once one appears.
   let blocked;
@@ -40,7 +53,7 @@
     const dialog = document.createElement("dialog");
     dialog.id = "signin";
     dialog.style.cssText = "max-width:340px;padding:20px 24px;border:1px solid #bbb;border-radius:8px;font:inherit;line-height:1.5";
-    dialog.innerHTML = '<p></p><p><a href="/app/" target="phis"></a></p>';
+    dialog.innerHTML = '<p></p><p><a href="/app/" target="phis" data-load></a></p>';
     dialog.querySelector("p").textContent = text;
     dialog.querySelector("a").textContent = linkText;
     dialog.addEventListener("cancel", (e) => e.preventDefault());
