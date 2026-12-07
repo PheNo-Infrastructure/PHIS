@@ -3442,7 +3442,7 @@ function renderNodeDetail(focusNode, { local } = { local: false }) {
 
   html += `
     <div class="node-card" style="${typeStyle(type)}">
-      <div class="node-kicker"><span class="swatch"></span>${type === "category" ? "group" : typeName(type)}${node?.typeName ? ` · ${node.typeName}` : ""}</div>
+      <div class="node-kicker"><span class="swatch"></span>${type === "category" ? "group" : typeName(type)}${node?.typeName ? ` · ${escapeHtml(node.typeName)}` : ""}</div>
       <div class="node-title-row">
         ${isCategoryMembers
           ? `<div class="node-title">${escapeHtml(label)}</div>`

@@ -172,3 +172,54 @@ test("sign-in dialog: shown once for many refused calls, survives Escape, closes
     }
   });
 });
+
+test("pages are sent with a policy that only lets them connect to their own address", async () => {
+  await withLogin(accepting, async (base) => {
+    for (const path of ["/", "/graph"]) {
+      const policy = (await nativeFetch(`${base}${path}`)).headers.get("content-security-policy") ?? "";
+      assert.match(policy, /connect-src 'self';/, path);
+      assert.match(policy, /default-src 'self';/, path);
+    }
+  });
+});
+
+test("script injection: hostile text from PHIS is shown, never run, on every kind of page", async () => {
+  const evil = `"><img src=x onerror="window.__xss=1">`;
+  const rec = { uri: "phis:x", name: evil, label: evil, title: evil, short_name: evil, description: evil, rdf_type: "vocabulary:Device", rdf_type_name: evil, symbol: evil, first_name: evil, last_name: evil, email: evil, code: evil, species_name: evil };
+  await withLogin((c) => c.url.includes("/vuejs/user_config") ? anonymous(false)
+    : json(200, { metadata: { pagination: { totalCount: 1 } }, result: /\/[^/?]*%3A[^/?]*($|\?)/.test(c.url) ? rec : [rec] }), async (base) => {
+    const browser = await chromium.launch();
+    try {
+      const context = await browser.newContext();
+      await context.addCookies([{ name: "opensilex-token", value: jwt("a"), url: base }]);
+      const page = await context.newPage();
+      // Settled = no API call unanswered for half a second (the embedded graph keeps "networkidle" away).
+      const pending = new Set<import("playwright").Request>();
+      page.on("request", (r) => { if (r.url().includes("/api/")) pending.add(r); });
+      for (const done of ["requestfinished", "requestfailed"] as const) page.on(done, (r) => pending.delete(r));
+      const clean = async (where: string) => {
+        const give = Date.now() + 15_000;
+        for (let calm = 0; calm < 5; ) {
+          await page.evaluate(() => new Promise((r) => setTimeout(r, 100)));
+          calm = pending.size ? 0 : calm + 1;
+          assert.ok(Date.now() < give, `${where}: no answer for ${[...pending].map((r) => r.url().split("/api/")[1].slice(0, 60)).join(", ")}`);
+        }
+        assert.equal(await page.evaluate(() => (window as any).__xss), undefined, where);
+        assert.equal(await page.locator('img[src="x"]').count(), 0, where);
+      };
+      for (const hash of ["#overview", "#import", "#setup", "#browse"]) { await page.goto(`${base}/${hash}`); await clean(hash); }
+      const types: string[] = await page.evaluate("Object.keys(TYPES).filter(t => t !== 'category')");
+      assert.ok(types.length > 10);
+      for (const type of types) {
+        await page.evaluate(([t, l]) => { (window as any).openRelatedNode({ id: "phis:x", type: t, label: l }); }, [type, evil]);
+        await clean(`detail page: ${type}`);
+      }
+      await page.fill("#searchInput", "img");
+      await clean("search");
+      await page.goto(`${base}/graph`);
+      await clean("graph");
+    } finally {
+      await browser.close();
+    }
+  });
+});
