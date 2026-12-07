@@ -4,14 +4,14 @@
 {
   const nativeFetch = window.fetch.bind(window);
   const refused = (res) => res.headers.get("x-sign-in") === "1";
-  let who; // the email this page was filled for
+  let who; // the account this page was filled for
   let waiting; // one dialog, shared by every refused call
 
   // False when somebody else is signed in: what is on the page is not theirs, so it starts over.
   const seen = (me) => {
     if (me.service) return true;
-    if (who && me.email !== who) { location.reload(); return false; }
-    who = me.email;
+    if (who && me.account !== who) { location.reload(); return false; }
+    who = me.account;
     const label = document.getElementById("who");
     if (label) label.textContent = me.name;
     return true;

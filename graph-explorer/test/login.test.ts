@@ -223,3 +223,43 @@ test("script injection: hostile text from PHIS is shown, never run, on every kin
     }
   });
 });
+
+test("after a note is unlinked, its page shows the new targets at once", async () => {
+  let targets = ["phis:dev-1", "phis:dev-2"];
+  const phis: Phis = (c) => {
+    if (c.url.includes("/vuejs/user_config")) return anonymous(false);
+    if (c.method === "PUT") { targets = ["phis:dev-2"]; return json(200, { result: "phis:n-1" }); }
+    if (c.url.includes("/core/annotations/")) return json(200, { result: { uri: "phis:n-1", description: "Checked", motivation: "oa:commenting", targets } });
+    if (c.url.includes("/core/uri_search/")) return json(200, { result: { name: decodeURIComponent(c.url.split("/").pop()!), context: "x/set/device" } });
+    return json(200, { result: [] });
+  };
+  await withLogin(phis, async (base) => {
+    const headers = { ...cookie(jwt("a")), "X-Graph-Explorer": "1", "Content-Type": "application/json" };
+    const page = async () => (await nativeFetch(`${base}/api/node-detail?type=annotation&id=phis%3An-1`, { headers })).text();
+    assert.match(await page(), /dev-1/);
+    const res = await nativeFetch(`${base}/api/node`, { method: "PUT", headers, body: JSON.stringify({ type: "annotation", id: "phis:n-1", unlink: { field: "targets_device", uri: "phis:dev-1" } }) });
+    assert.equal(res.status, 200, await res.text());
+    assert.doesNotMatch(await page(), /dev-1/);
+  });
+});
+
+test("login: an account without a right still gets the rest of the graph", async () => {
+  const phis: Phis = (c) => c.url.includes("/vuejs/user_config") ? anonymous(false)
+    : /\/core\/(devices|scientific_objects)/.test(c.url) ? json(403, { result: { message: "no" } })
+    : c.url.includes("/core/organisations") ? json(200, { result: [{ uri: "phis:org", name: "Still here" }] })
+    : c.url.includes("/core/facilities") ? json(200, { result: [{ uri: "phis:fac", name: "Fac" }] })
+    : c.url.includes("/core/experiments?") ? json(200, { result: [{ uri: "phis:exp", name: "Exp" }] })
+    : json(200, { result: [] });
+  await withLogin(phis, async (base) => {
+    const res = await nativeFetch(`${base}/api/graph`, { headers: cookie(jwt("limited")) });
+    assert.equal(res.status, 200);
+    assert.match(await res.text(), /Still here/);
+  });
+});
+
+test("login: whoami tells accounts apart even when neither has an email", async () => {
+  await withLogin(accepting, async (base) => {
+    const me = await (await nativeFetch(`${base}/api/whoami`, { headers: cookie(jwt("phis:account-1")) })).json();
+    assert.equal(me.account, "phis:account-1");
+  });
+});

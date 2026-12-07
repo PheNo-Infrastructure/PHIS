@@ -700,7 +700,7 @@ async function changeNoteTargets(id: string, change: (have: string[]) => string[
   const targets = [...new Set(await change(((dto.targets ?? []) as string[]).map(String)))];
   if (!targets.length) throw new OpenSilexError(400, "An annotation has to be about at least one thing. Delete the annotation instead.");
   await putNote(dto, String(dto.description ?? ""), targets);
-  memo.delete(`note-targets:${id}`);
+  memo.delete(accountKey(`note-targets:${id}`));
 }
 async function putNote(dto: Record<string, unknown>, description: string, targets: string[]) {
   const m = dto.motivation as { uri?: string } | string | null;

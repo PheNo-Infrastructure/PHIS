@@ -128,6 +128,7 @@ jobs:
           kubectl set image deployment/graph-explorer "graph-explorer=${IMAGE}:${GITHUB_SHA}" -n graph-explorer
           kubectl rollout status deployment/graph-explorer -n graph-explorer --timeout=180s
           kubectl set image deployment/graph-explorer "graph-explorer=${IMAGE}:${GITHUB_SHA}" -n graph-explorer-login
+          echo "login=moved" >> "$GITHUB_OUTPUT"
           kubectl rollout status deployment/graph-explorer -n graph-explorer-login --timeout=180s
 
       - name: Check the live portal
@@ -137,6 +138,8 @@ jobs:
           test "$(curl -s -o /dev/null -w '%{http_code}' "$PORTAL_URL/")" = 200
           test "$(curl -s -o /dev/null -w '%{http_code}' "$PORTAL_URL/api/instance")" = 200
           test "$(curl -s -o /dev/null -w '%{http_code}' -X DELETE "$PORTAL_URL/api/experiment-delete?id=x&name=x")" = 403
+          # The open portal must still answer: without PHIS_AUTH=service it would ask everyone to sign in.
+          test "$(curl -s -o /dev/null -w '%{http_code}' "$PORTAL_URL/api/organizations")" = 200
           # The login portal answers nobody who has not signed in.
           test "$(curl -s -o /dev/null -w '%{http_code}' "$LOGIN_URL/")" = 200
           test "$(curl -s -o /dev/null -w '%{http_code}' "$LOGIN_URL/api/organizations")" = 401
@@ -146,4 +149,4 @@ jobs:
         if: failure() && steps.rollout.outcome != 'skipped'
         run: |
           kubectl rollout undo deployment/graph-explorer -n graph-explorer
-          kubectl rollout undo deployment/graph-explorer -n graph-explorer-login
+          if [ "${{ steps.rollout.outputs.login }}" = moved ]; then kubectl rollout undo deployment/graph-explorer -n graph-explorer-login; fi

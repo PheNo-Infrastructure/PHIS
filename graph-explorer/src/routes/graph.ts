@@ -1,6 +1,6 @@
-import { authedGet, authedGetOne, authedPostText, compactUri, type RawItem } from "../opensilex.ts";
+import { authedGet, authedGetOne, authedPostText, compactUri, OpenSilexError, type RawItem } from "../opensilex.ts";
 import type { RouteHandler } from "../http.ts";
-import { accountKey } from "../session.ts";
+import { accountKey, currentSession } from "../session.ts";
 
 // The structure layer as nodes + edges, built from the link fields the list endpoints already return. The rule is "what GraphDB holds is in the graph, what MongoDB holds (measured values) is not".
 // People and groups come from the security endpoints; where an instance lacks one (optional), the graph is simply built without it.
@@ -80,8 +80,14 @@ async function mapLimit<T, R>(items: T[], fn: (x: T) => Promise<R>): Promise<R[]
 // Concurrent readers share one rebuild.
 const inflight = new Map<string, { gen: number; p: Promise<string> }>(); // a rebuild that began before a change is not joined by a read that came after it
 
+// A signed-in person may lack the right to one kind of thing: the graph is then drawn without it.
+const unless403 = (e: unknown) => {
+  if (currentSession() && e instanceof OpenSilexError && e.status === 403) return { result: [], metadata: {} } as unknown as Awaited<ReturnType<typeof authedGet>>;
+  throw e;
+};
+
 async function build(): Promise<string> {
-  const pages = await Promise.all(SOURCES.map((s) => authedGet(s.url).catch((e) => { if (s.optional) return { result: [], metadata: {} } as unknown as Awaited<ReturnType<typeof authedGet>>; throw e; })));
+  const pages = await Promise.all(SOURCES.map((s) => authedGet(s.url).catch((e) => { if (s.optional) return { result: [], metadata: {} } as unknown as Awaited<ReturnType<typeof authedGet>>; return unless403(e); })));
   // Germplasm: the varieties and accessions are nodes (a species is the species node), under the same ids the portal lists them by.
   const germAt = SOURCES.findIndex((s) => s.type === "germplasm");
   pages[germAt].result = await Promise.all(pages[germAt].result.filter((g) => !String(g.rdf_type ?? "").endsWith("Species")).map(async (g) => ({ ...g, uri: await compactUri(String(g.uri)) })));
@@ -133,7 +139,7 @@ async function build(): Promise<string> {
   const me = accountKey("");
   let links = deviceLinks.get(me);
   if (!links || Date.now() - links.at > DEVICE_MS) {
-    const located = await mapLimit(facilities, (f) => authedGet(`/core/devices?facility=${encodeURIComponent(f.uri)}&page_size=500`));
+    const located = await mapLimit(facilities, (f) => authedGet(`/core/devices?facility=${encodeURIComponent(f.uri)}&page_size=500`).catch(unless403));
     links = { at: Date.now(), pairs: located.flatMap((r, i) => r.result.map((d: RawItem) => [facilities[i].uri, d.uri] as [string, string])) };
     deviceLinks.set(me, links);
   }
@@ -168,7 +174,7 @@ async function build(): Promise<string> {
   });
   // The scientific objects: every one is a node, joined to each experiment it is in (one request per experiment). An experiment also shows how many it holds.
   const experiments = pages[SOURCES.findIndex((s) => s.type === "experiment")].result;
-  const held = await mapLimit(experiments, (x) => authedGet(`/core/scientific_objects?experiment=${encodeURIComponent(x.uri)}&page_size=100000`));
+  const held = await mapLimit(experiments, (x) => authedGet(`/core/scientific_objects?experiment=${encodeURIComponent(x.uri)}&page_size=100000`).catch(unless403));
   experiments.forEach((x, i) => {
     Object.assign(nodes.get(x.uri)!, { count: held[i].metadata?.pagination?.totalCount ?? held[i].result.length });
     for (const o of held[i].result) {

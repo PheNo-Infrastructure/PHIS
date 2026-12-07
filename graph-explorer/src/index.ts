@@ -93,7 +93,7 @@ export async function handleRequest(req: import("node:http").IncomingMessage, re
     if (pathname === "/api/whoami" && req.method === "GET") {
       const s = currentSession();
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify(s ? { service: false, name: s.name, email: s.email, expires: s.expires } : { service: true }));
+      res.end(JSON.stringify(s ? { service: false, account: s.account, name: s.name, email: s.email, expires: s.expires } : { service: true }));
       return;
     }
     // Any change may alter the graph: its cached picture is dropped before and after the change.
