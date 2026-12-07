@@ -320,14 +320,17 @@ test("e2e: graph selection: in the selection view a click toggles a node, Select
     const e = await xy(page, "experiment-0");
     await page.mouse.click(e.x, e.y); await settled(page);
     assert.deepEqual(await selected(page), ["experiment-0", "organization-0"], "a click on a connected node adds it");
+    await page.waitForTimeout(350); // Sigma drops a click under 300 ms after the last one, as part of a double click
     const e2 = await xy(page, "experiment-0"); await page.mouse.click(e2.x, e2.y); await settled(page);
     assert.deepEqual(await selected(page), ["organization-0"], "and removes it again");
     const all = await hitCentre(page, "add", "experiment");
     assert.ok(all, "the connected experiments have a Select all");
+    await page.waitForTimeout(350); // Sigma drops a click under 300 ms after the last one, as part of a double click
     await page.mouse.click(all.x, all.y); await settled(page);
     assert.equal((await selected(page)).length, 1 + all.n, "Select all takes the whole section");
     const clear = await hitCentre(page, "remove", "experiment");
     assert.ok(clear, "the selected experiments have a Clear");
+    await page.waitForTimeout(350); // Sigma drops a click under 300 ms after the last one, as part of a double click
     await page.mouse.click(clear.x, clear.y); await settled(page);
     assert.deepEqual(await selected(page), ["organization-0"], "Clear takes the whole section out");
     const empty = await emptyNear(page, 700, 500); await page.mouse.click(empty.x, empty.y); await settled(page);
@@ -720,5 +723,27 @@ test("e2e: graph selection: nothing can be dragged out of the selection view or 
     const g0 = await places(page), o = await xy(page, "organization-1");
     await page.mouse.move(o.x, o.y); await page.mouse.down(); await page.mouse.move(o.x + 120, o.y + 80, { steps: 8 }); await page.mouse.up(); await settled(page);
     assert.equal(sameAs(g0, await places(page)), true, "the same in a grid");
+  });
+});
+
+// Owner, 2026-12-07: a rearrangement must be there at once, not glide there.
+test("e2e: graph: a rearrangement snaps, nodes and camera are in place a few frames after the click", async () => {
+  await withGraph(async (page) => {
+    const frames = () => page.evaluate(() => new Promise<void>((r) => { let n = 6; const f = () => (--n ? requestAnimationFrame(f) : r()); requestAnimationFrame(f); }));
+    const snaps = async (what: string, act: () => Promise<unknown>) => {
+      const before = await places(page);
+      await act(); await frames();
+      const soon = await places(page), soonCam = await camera(page);
+      await settled(page);
+      assert.equal(sameAs(before, await places(page)), false, `${what}: nodes move`);
+      assert.equal(sameAs(soon, await places(page)), true, `${what}: the nodes are already there`);
+      assert.equal(sameCamera(soonCam, await camera(page)), true, `${what}: the camera is already there`);
+    };
+    const grid = () => page.locator('#legend button[data-t="experiment"]').click({ modifiers: ["Control"] });
+    await snaps("Ctrl+click on a legend type", grid);
+    await snaps("Ctrl+click again", grid);
+    const o = await xy(page, "organization-0");
+    await snaps("a click on a node", () => page.mouse.click(o.x, o.y));
+    await snaps("clearing the selection", () => page.evaluate(() => (window as any).__graph.setSelection([], "replace")));
   });
 });
