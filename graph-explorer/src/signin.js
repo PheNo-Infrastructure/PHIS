@@ -23,6 +23,7 @@
   // False when somebody else is signed in: what is on the page is not theirs, so it starts over.
   const seen = (me) => {
     if (me.service) return true;
+    document.body.classList.add("own-login"); // signed in as oneself: PHIS is at the same address, so link to it
     if (who && me.account !== who) { location.reload(); return false; }
     who = me.account;
     if (me.noRights) noRights();

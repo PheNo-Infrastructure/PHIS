@@ -1,0 +1,9 @@
+menu:
+  - id: dataPortal
+    label: "Data portal"
+    route:
+      path: /data-portal
+      component: opensilex-portal-Open
+      icon: "ik#ik-share-2"
+      title: "Data portal"
+      credentials: []

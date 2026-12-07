@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- PHIS reads this from every module jar and does not start without it. No dependencies on purpose. -->
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>no.pheno</groupId>
+  <artifactId>opensilex-portal</artifactId>
+  <version>1</version>
+</project>

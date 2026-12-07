@@ -300,3 +300,49 @@ test("an account without rights sees one explanation in the page", async () => {
     }
   });
 });
+
+// A PHIS with one experiment, asked by its full URI (as a PHIS page gives it) and known to the portal by its short one.
+const onePhis: Phis = (c) => c.url.includes("/vuejs/user_config") ? anonymous(false)
+  : c.url.includes("/ontology/name_space") ? json(200, { result: { phis: "http://phis.example/id/" } })
+  : c.url.includes("nope") ? json(404, { result: { message: "Unknown experiment" } })
+  : c.url.includes("/core/experiments/") ? json(200, { result: { uri: "phis:experiment/e1", name: "Barley trial" } })
+  : json(200, { result: [] });
+
+test("open from PHIS: a full URI becomes the portal's id and name; an unknown one says why", async () => {
+  await withLogin(onePhis, async (base) => {
+    const ask = (q: string) => nativeFetch(`${base}/api/open?${q}`, { headers: cookie(jwt("a")) });
+    const found = await ask(`type=experiment&uri=${encodeURIComponent("http://phis.example/id/experiment/e1")}`);
+    assert.deepEqual(await found.json(), { id: "phis:experiment/e1", type: "experiment", label: "Barley trial" });
+    assert.equal((await ask("type=experiment&uri=nope")).status, 404);
+    assert.equal((await ask("type=__proto__&uri=x")).status, 400);
+  });
+});
+
+test("PHIS links: the address opens the item, and the item links back to its PHIS page", async () => {
+  await withLogin(onePhis, async (base) => {
+    const browser = await chromium.launch();
+    try {
+      const context = await browser.newContext();
+      await context.addCookies([{ name: "opensilex-token", value: jwt("a"), url: base }]);
+      const page = await context.newPage();
+      await page.goto(`${base}/#browse&type=experiment&open=${encodeURIComponent("http://phis.example/id/experiment/e1")}`);
+      await page.waitForSelector(".node-card >> text=Barley trial");
+      assert.equal(await page.getAttribute("#openInPhis", "href"), "/app/experiment/details/phis%3Aexperiment%2Fe1");
+      assert.equal(await page.getAttribute("#openInPhis", "target"), "_blank");
+      assert.equal(await page.locator("#goToPhis").isVisible(), true);
+      await page.goto(`${base}/#browse&type=experiment&open=nope`);
+      await page.reload();
+      await page.waitForSelector("text=That item could not be opened.");
+
+      // The shared account has no PHIS next to it to link to.
+      process.env.PHIS_AUTH = "service";
+      const shared = await (await browser.newContext()).newPage();
+      await shared.goto(`${base}/#browse`);
+      await shared.waitForSelector("#mainnav");
+      assert.equal(await shared.locator("#goToPhis").isVisible(), false);
+    } finally {
+      delete process.env.PHIS_AUTH;
+      await browser.close();
+    }
+  });
+});
