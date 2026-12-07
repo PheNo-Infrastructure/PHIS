@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { readZip } from "../src/import/files.ts";
 
 // The PHIS module (tools/modules/opensilex-portal) builds the address the portal's page reads.
 const script = new URL("../../tools/modules/opensilex-portal/jar/front/opensilex-portal.umd.min.js", import.meta.url);
@@ -32,4 +33,16 @@ test("PHIS menu entry: every kind it sends is one the portal links back from", a
   const pages = page.slice(page.indexOf("const PHIS_PAGES"), page.indexOf("};", page.indexOf("const PHIS_PAGES")));
   assert.ok(kinds.length > 10);
   for (const k of kinds) assert.ok(pages.includes(` ${k}: "`), k);
+});
+
+// Flux ships the built jar to production, so it must hold what the sources say (rebuild it with build.sh).
+test("PHIS menu entry: the jar for production matches its sources", async () => {
+  const root = new URL("../../", import.meta.url);
+  const jar = readZip(await readFile(new URL("k8s/opensilex/opensilex-portal.jar", root)));
+  const lf = (b: Buffer) => b.toString("utf8").replace(/\r\n/g, "\n");
+  for (const path of ["front/opensilex-portal.umd.min.js", "front/opensilex.front.yml", "opensilex-pom.xml", "META-INF/services/org.opensilex.OpenSilexModule"]) {
+    const built = jar.get(path) ?? jar.get(path.split("/").pop()!);
+    assert.ok(built, `${path} is in the jar`);
+    assert.equal(lf(built), lf(await readFile(new URL(`tools/modules/opensilex-portal/jar/${path}`, root))), path);
+  }
 });
