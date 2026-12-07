@@ -328,7 +328,7 @@ test("PHIS links: the address opens the item, and the item links back to its PHI
       await page.goto(`${base}/#browse&type=experiment&open=${encodeURIComponent("http://phis.example/id/experiment/e1")}`);
       await page.waitForSelector(".node-card >> text=Barley trial");
       assert.equal(await page.getAttribute("#openInPhis", "href"), "/app/experiment/details/phis%3Aexperiment%2Fe1");
-      assert.equal(await page.getAttribute("#openInPhis", "target"), "_blank");
+      assert.equal(await page.getAttribute("#openInPhis", "target"), "phis");
       assert.equal(await page.locator("#goToPhis").isVisible(), true);
       await page.goto(`${base}/#browse&type=experiment&open=nope`);
       await page.reload();
@@ -342,6 +342,33 @@ test("PHIS links: the address opens the item, and the item links back to its PHI
       assert.equal(await shared.locator("#goToPhis").isVisible(), false);
     } finally {
       delete process.env.PHIS_AUTH;
+      await browser.close();
+    }
+  });
+});
+
+test("PHIS links reuse one PHIS tab, and never take over a tab that has become the portal", async () => {
+  await withLogin(onePhis, async (base) => {
+    const browser = await chromium.launch();
+    try {
+      const context = await browser.newContext();
+      await context.addCookies([{ name: "opensilex-token", value: jwt("a"), url: base }]);
+      const page = await context.newPage();
+      await page.goto(`${base}/#overview`);
+      const [phis] = await Promise.all([context.waitForEvent("page"), page.click("#goToPhis")]);
+      await phis.waitForURL("**/app/");
+      await phis.evaluate(() => history.replaceState(null, "", "/app/somewhere-else"));
+      await page.click("#goToPhis");
+      await phis.waitForURL("**/app/");
+      assert.equal(context.pages().length, 2, "the second click loads into the same tab");
+
+      // The PHIS menu button turns that tab into a portal: the next click must leave it alone.
+      await phis.evaluate(() => location.assign("/#import"));
+      await phis.waitForSelector("#goToPhis", { state: "visible" });
+      const [another] = await Promise.all([context.waitForEvent("page"), page.click("#goToPhis")]);
+      await another.waitForURL("**/app/");
+      assert.match(phis.url(), /#import/);
+    } finally {
       await browser.close();
     }
   });
