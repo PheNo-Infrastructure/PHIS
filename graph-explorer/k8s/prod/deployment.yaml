@@ -19,7 +19,7 @@ spec:
             - containerPort: 4000
           env:
             - name: PHIS_HOST
-              value: https://phis.pheno.no # the public address: the phis namespace lets no other namespace in
+              value: https://phis.pheno.no # the public address: the phis network rules would only let the ingress in, if enforced
             - name: BASE_PATH
               value: /portal
           resources:
