@@ -14,7 +14,7 @@ spec:
     spec:
       containers:
         - name: graph-explorer
-          image: phisacr.azurecr.io/graph-explorer:login # becomes latest once the branch is merged
+          image: phisacr.azurecr.io/graph-explorer:latest # the pipeline then sets the commit tag
           imagePullPolicy: Always
           ports:
             - containerPort: 4000
