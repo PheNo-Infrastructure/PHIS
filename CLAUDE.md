@@ -60,7 +60,7 @@ The new web portal: one page (`public/index.html`) plus a small Node/TypeScript 
 (`PhisWebPortal@f740511`). It replaced the Streamlit portal, which was removed from the
 cluster on 2026-10-01.
 
-- Setup: copy `.env.example` to `.env` and fill in `PHIS_PASS`. Never commit `.env`.
+- Setup: copy `.env.example` to `.env` and fill in `PHIS_PASS` (it needs `PHIS_AUTH=service`). Never commit `.env`.
 - Run: `cd graph-explorer && npm install && npm run dev`, then open http://localhost:4000.
   Restart after any backend change. Stopping the npm task can leave `node` holding
   :4000 — free the port explicitly (see the dev-loop memory).
@@ -77,6 +77,10 @@ cluster on 2026-10-01.
   `graph-explorer/k8s/`, not Flux; build and secret steps are in its `kustomization.yaml`).
   `PHIS_HOST` in `deployment.yaml` picks the OpenSILEX (now `phis-test`). Basic auth is only
   an interim gate: the server still acts as one account. Real login is still to be discussed.
+- **Login (2026-12-07):** by default the server acts as whoever's PHIS cookie (`opensilex-token`) came with the request;
+  `PHIS_AUTH=service` (local `.env`, CI, the open deployment) uses one shared account instead. The login deployment is
+  `graph-explorer/k8s/login/` at https://pheno-phis-test.westeurope.cloudapp.azure.com/portal. Anything cached between
+  requests that holds PHIS data must be keyed with `accountKey()` (`src/session.ts`).
 - `BASE_PATH` (`/portal` in the cluster, unset locally) is stripped before routing; the page
   uses relative `api/...` URLs. Keep new fetches relative.
 
