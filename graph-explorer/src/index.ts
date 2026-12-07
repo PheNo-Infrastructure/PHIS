@@ -20,6 +20,9 @@ import { handleExperimentDistribution } from "./routes/experiment-distribution.t
 import { handleProfileRights } from "./routes/profile-rights.ts";
 import { handleGraph, dropGraphCache } from "./routes/graph.ts";
 
+import { API_HOST, OpenSilexError } from "./opensilex.ts";
+import { serviceMode, cookieToken, checkToken, runAs, currentSession } from "./session.ts";
+
 export { _resetAuthCacheForTests } from "./opensilex.ts";
 export const WRITE_HEADER = "x-graph-explorer"; // node lowercases header names
 
@@ -86,18 +89,46 @@ export async function handleRequest(req: import("node:http").IncomingMessage, re
     return;
   }
 
-  // Any change may alter the graph: its cached picture is dropped before and after the change.
-  if (pathname.startsWith("/api/") && req.method !== "GET" && req.method !== "HEAD") { dropGraphCache(); res.on("finish", dropGraphCache); }
-
-  try {
+  const route = async () => {
+    if (pathname === "/api/whoami" && req.method === "GET") {
+      const s = currentSession();
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(s ? { service: false, noRights: !s.rights, account: s.account, name: s.name, email: s.email, expires: s.expires } : { service: true }));
+      return;
+    }
+    // Any change may alter the graph: its cached picture is dropped before and after the change.
+    if (pathname.startsWith("/api/") && req.method !== "GET" && req.method !== "HEAD") { dropGraphCache(); res.on("finish", dropGraphCache); }
     for (const handler of routeHandlers) {
       if (await handler(req, res, { pathname, searchParams })) return;
     }
     res.writeHead(404);
     res.end();
+  };
+
+  try {
+    if (!pathname.startsWith("/api/") || serviceMode()) return await route();
+    // The login gate: PHIS accepts the cookie's token before any route runs, so also before anything cached is served.
+    // X-Sign-In tells the page nothing was done yet, so it can safely ask again after signing in.
+    const token = cookieToken(req.headers.cookie);
+    const session = token ? await checkToken(token, API_HOST) : null;
+    if (!session) {
+      res.writeHead(401, { "Content-Type": "application/json", "X-Sign-In": "1" });
+      res.end(JSON.stringify({ error: "Sign in to PHIS to use the portal." }));
+      return;
+    }
+    // PHIS's server lets any signed-in account read; its pages hide everything from one whose profile gives no rights.
+    // The portal does the same, here, before anything is read.
+    if (!session.rights && pathname !== "/api/whoami") {
+      res.writeHead(403, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "Your PHIS account has no rights yet." }));
+      return;
+    }
+    await runAs(session, route);
   } catch (err) {
-    res.writeHead(502, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ error: String(err) }));
+    // PHIS's own "no" (signed out meanwhile, or lacking the right) keeps its status; anything else is a 502.
+    const refused = !serviceMode() && err instanceof OpenSilexError && (err.status === 401 || err.status === 403); // a refused shared account stays a 502
+    res.writeHead(refused ? err.status : 502, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: refused ? err.message : String(err) }));
   }
 }
 

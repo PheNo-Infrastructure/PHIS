@@ -22,6 +22,9 @@ spec:
             - secretRef:
                 name: graph-explorer-env
           env:
+            # This deployment acts as the one account in the secret; k8s/login/ is the one where people sign in.
+            - name: PHIS_AUTH
+              value: service
             - name: PHIS_HOST
               value: http://opensilex.phis-test.svc.cluster.local
             - name: BASE_PATH

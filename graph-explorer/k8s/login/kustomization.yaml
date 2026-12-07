@@ -1,0 +1,12 @@
+# The portal next to the test PHIS, https://pheno-phis-test.westeurope.cloudapp.azure.com/portal.
+# Everyone signs in with their own PHIS account: no shared account and no secret here.
+# Applied by hand (not Flux):  kubectl apply -k graph-explorer/k8s/login
+# kustomize does not read files from the parent folder, hence the copy of service.yaml.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: graph-explorer-login
+resources:
+  - namespace.yaml
+  - deployment.yaml
+  - service.yaml
+  - ingress.yaml
