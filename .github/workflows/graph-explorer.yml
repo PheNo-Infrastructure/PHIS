@@ -6,10 +6,10 @@ name: Graph Explorer (portal)
 # the hand-applied k8s files run nothing.
 on:
   pull_request:
-    paths: ['graph-explorer/**', '.github/workflows/graph-explorer.yml', '!graph-explorer/docs/**', '!graph-explorer/k8s/**']
+    paths: ['graph-explorer/**', '.github/workflows/graph-explorer.yml', 'tools/modules/**', 'k8s/opensilex/opensilex-portal.jar', '!graph-explorer/docs/**', '!graph-explorer/k8s/**']
   push:
     branches: [main]
-    paths: ['graph-explorer/**', '.github/workflows/graph-explorer.yml', '!graph-explorer/docs/**', '!graph-explorer/k8s/**']
+    paths: ['graph-explorer/**', '.github/workflows/graph-explorer.yml', 'tools/modules/**', 'k8s/opensilex/opensilex-portal.jar', '!graph-explorer/docs/**', '!graph-explorer/k8s/**']
   workflow_dispatch:
     inputs:
       skip_tests:

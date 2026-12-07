@@ -41,3 +41,29 @@ configMapGenerator:
   - name: graphdb-nginx-config
     files:
       - nginx.conf=graphdb/nginx.conf
+  # The "Data portal" menu entry (tools/modules/opensilex-portal). Rebuild the jar with its build.sh after a change.
+  - name: opensilex-portal-module
+    files:
+      - opensilex-portal.jar=opensilex/opensilex-portal.jar
+
+# Production only: added here, not in opensilex/deployment.yaml, which scripts/test-env.ps1 copies.
+patches:
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: opensilex
+        namespace: phis
+      spec:
+        template:
+          spec:
+            containers:
+              - name: opensilex
+                volumeMounts:
+                  - name: portal-module
+                    mountPath: /home/opensilex/bin/modules/opensilex-portal.jar
+                    subPath: opensilex-portal.jar
+            volumes:
+              - name: portal-module
+                configMap:
+                  name: opensilex-portal-module
