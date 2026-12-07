@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import type { RouteHandler } from "./http.ts";
 import { handleStatic } from "./routes/static.ts";
 import { handleList } from "./routes/list.ts";
+import { handleOpen } from "./routes/open.ts";
 import { handleCreate } from "./routes/create.ts";
 import { handleNodeDetail, handleNodeBoxes, handleNodeMutation } from "./routes/node.ts";
 import { handleLink } from "./routes/link.ts";
@@ -32,6 +33,7 @@ export const WRITE_HEADER = "x-graph-explorer"; // node lowercases header names
 const routeHandlers: RouteHandler[] = [
   handleStatic,
   handleList,
+  handleOpen,
   handleSearch,
   handleMeasurements,
   handleExperimentOverview,

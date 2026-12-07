@@ -1,0 +1,18 @@
+# The "Data portal" menu entry on the long-lived test PHIS (tools/modules/opensilex-portal). Applied by hand:
+#   sh tools/modules/opensilex-portal/build.sh opensilex-portal.jar
+#   kubectl create configmap opensilex-portal-module -n phis-test --from-file=opensilex-portal.jar
+#   kubectl patch deploy opensilex -n phis-test --patch-file k8s/test/portal-module/patch.yaml
+# To take it away again: kubectl rollout undo deploy/opensilex -n phis-test  (or remove the volume and mount).
+spec:
+  template:
+    spec:
+      containers:
+        - name: opensilex
+          volumeMounts:
+            - name: portal-module
+              mountPath: /home/opensilex/bin/modules/opensilex-portal.jar
+              subPath: opensilex-portal.jar
+      volumes:
+        - name: portal-module
+          configMap:
+            name: opensilex-portal-module

@@ -1,3 +1,5 @@
+# RETIRED address (2026-12-07): this was the open portal at phis.pheno.no/portal, with one shared account. The prod portal
+# (prod/) has that address now, so there is no ingress here any more. login/ is the test portal.
 # The explorer is its own app: PHIS_HOST (deployment.yaml) picks which OpenSILEX it talks to.
 # Applied by hand (not Flux):
 #   kubectl apply -k graph-explorer/k8s
@@ -12,4 +14,3 @@ resources:
   - namespace.yaml
   - deployment.yaml
   - service.yaml
-  - ingress.yaml
