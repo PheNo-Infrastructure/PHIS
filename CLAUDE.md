@@ -73,18 +73,14 @@ cluster on 2026-10-01.
 - **Live runs hit production PHIS** (`PHIS_HOST` in `.env`). Use a throwaway node for each
   experiment, and never PUT a node that has an `address` (OpenSILEX 1.5.4.7 duplicates the
   location, and the whole list starts returning 500).
-- Deployed at https://phis.pheno.no/portal (namespace `graph-explorer`, applied by hand from
-  `graph-explorer/k8s/`, not Flux; build and secret steps are in its `kustomization.yaml`).
-  `PHIS_HOST` in `deployment.yaml` picks the OpenSILEX (now `phis-test`). Basic auth is only
-  an interim gate: the server still acts as one account. Real login is still to be discussed.
-- **Three portal places (2026-12-07):** prod https://phis.pheno.no/portal (`k8s/prod/`, image pinned to a commit, moved by hand,
-  never by the pipeline); test https://pheno-phis-test.westeurope.cloudapp.azure.com/portal (`k8s/login/`, pipeline); the old
-  open deployment (`k8s/`) has no address any more. The PHIS menu entry is `tools/modules/opensilex-portal`; after changing it,
-  rebuild `../k8s/opensilex/opensilex-portal.jar` (a test enforces it).
-- **Login (2026-12-07):** by default the server acts as whoever's PHIS cookie (`opensilex-token`) came with the request;
-  `PHIS_AUTH=service` (local `.env`, CI, the open deployment) uses one shared account instead. The login deployment is
-  `graph-explorer/k8s/login/` at https://pheno-phis-test.westeurope.cloudapp.azure.com/portal. Anything cached between
-  requests that holds PHIS data must be keyed with `accountKey()` (`src/session.ts`).
+- **Two deployments (2026-12-07), both applied by hand, not Flux:** prod https://phis.pheno.no/portal
+  (`graph-explorer/k8s/prod/`, image pinned to a commit; move it only when the user asks, and commit the tag) and test
+  https://pheno-phis-test.westeurope.cloudapp.azure.com/portal (`graph-explorer/k8s/login/`, the pipeline updates it on a
+  push to `main`). The PHIS menu entry is `tools/modules/opensilex-portal`; after changing it, rebuild
+  `k8s/opensilex/opensilex-portal.jar` (a test enforces it).
+- **Login:** by default the server acts as whoever's PHIS cookie (`opensilex-token`) came with the request;
+  `PHIS_AUTH=service` (local `.env`, CI) uses one shared account instead. Anything cached between requests that holds
+  PHIS data must be keyed with `accountKey()` (`src/session.ts`).
 - `BASE_PATH` (`/portal` in the cluster, unset locally) is stripped before routing; the page
   uses relative `api/...` URLs. Keep new fetches relative.
 
