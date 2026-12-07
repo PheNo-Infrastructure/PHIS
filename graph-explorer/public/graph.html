@@ -830,6 +830,10 @@ async function openInPortal(n) {
   // The legend: a plain click hides or shows a type; Ctrl+click adds it to (or removes it from) the grid; Shift+click selects the range from the last Ctrl-clicked type; "All" selects every shown type.
   let kindCount = {}, kindAnchor = null;
   const leaveSelection = () => { if (sel.size) setSelection([], "replace"); }; // a grid and a selection do not live together: opening a grid from the legend clears the selection, here and in the portal
+  // A grid is a temporary look: a type that was off and only came on to be in it goes off again with it. A type with a selected node stays.
+  const gridOn = new Set();
+  const showForGrid = k => { if (hiddenKinds.delete(k)) gridOn.add(k); };
+  const gridOff = (keep = []) => { const used = new Set([...sel].filter(id => g.hasNode(id)).map(id => filterKind(g.getNodeAttributes(id)))); for (const k of gridOn) if (!keep.includes(k) && !used.has(k)) { hiddenKinds.add(k); gridOn.delete(k); } };
   function legendClick(t, ev) {
     const cur = catView?.kinds ?? [], shown = FILTERS.filter(k => !hiddenKinds.has(k) && kindCount[k]);
     const grids = true; // Ctrl, Shift and All build grids from the legend (clustered graphs too: a grid takes every node of its types, whatever its cluster)
@@ -838,14 +842,14 @@ async function openInPortal(n) {
       if (ev.ctrlKey || ev.metaKey) return grids && setKinds(cur.length === shown.length ? [] : shown);
       return hiddenKinds.size ? setHidden([], FILTERS) : undefined;
     }
-    if (grids && (ev.ctrlKey || ev.metaKey)) { hiddenKinds.delete(t); kindAnchor = t; return setKinds(cur.includes(t) ? cur.filter(k => k !== t) : [...cur, t]); }
+    if (grids && (ev.ctrlKey || ev.metaKey)) { showForGrid(t); kindAnchor = t; return setKinds(cur.includes(t) ? cur.filter(k => k !== t) : [...cur, t]); }
     if (grids && ev.shiftKey) { const a = FILTERS.indexOf(kindAnchor ?? cur[0] ?? t), b = FILTERS.indexOf(t), [x, y] = a < b ? [a, b] : [b, a]; return setKinds(FILTERS.slice(x, y + 1).filter(k => !hiddenKinds.has(k) && kindCount[k])); }
     hiddenKinds.has(t) ? setHidden([], [t]) : setHidden([t]);
   }
   function legendGroup(name, ev) { // a group's toggle: any type of it shown -> hide them all, none shown -> show them all; Ctrl+click does to the group's types what Ctrl+click does to one type
     const kinds = GROUPS.find(x => x.name === name).kinds, present = kinds.filter(k => kindCount[k]), ctrl = ev.ctrlKey || ev.metaKey;
     if (ctrl && present.length) {
-      present.forEach(k => hiddenKinds.delete(k)); kindAnchor = present[0];
+      present.forEach(!catView && sel.size ? k => hiddenKinds.delete(k) : showForGrid); kindAnchor = present[0];
       if (!catView && sel.size) { const all = present.every(k => soloKinds.has(k)); present.forEach(k => all ? soloKinds.delete(k) : soloKinds.add(k)); computeFocus(); refresh(); stats(); renderChips(); renderPanel(); return connected(); }
       { const cur = catView?.kinds ?? []; return setKinds(present.every(k => cur.includes(k)) ? cur.filter(k => !kinds.includes(k)) : [...cur, ...present.filter(k => !cur.includes(k))]); }
     }
@@ -864,7 +868,7 @@ async function openInPortal(n) {
   function setHidden(hide, show = [], opts = {}) {
     if (catView) return exitCat(false, () => setHidden(hide, show, opts)); // a plain click, a group or a right-click takes the legend out of grid mode first (Ctrl+click is what builds a grid)
     const { from = null, silent = false } = opts, ts = [...hide, ...show];
-    hide.forEach(t => hiddenKinds.add(t)); show.forEach(t => hiddenKinds.delete(t)); soloFrom = from;
+    hide.forEach(t => hiddenKinds.add(t)); show.forEach(t => hiddenKinds.delete(t)); ts.forEach(t => gridOn.delete(t)); soloFrom = from; // chosen by hand: no longer the grid's
     if (!silent) { history.pushState({ lg: ++legendN }, "", location.href); legendHist.set(legendN, legendSnap()); }
     restyle();
     for (const t of ts) {
@@ -872,7 +876,7 @@ async function openInPortal(n) {
       if (hiddenKinds.has(t) && mine.length) { stashOwn = true; setSelection([...sel].filter(id => !mine.includes(id)), "replace"); stashOwn = false; stash.set(t, mine); } // a hidden type is not selected, but it is remembered
       else if (!hiddenKinds.has(t) && stash.has(t)) { const back = stash.get(t).filter(id => g.hasNode(id)); stash.delete(t); stashOwn = true; setSelection(back, "add"); stashOwn = false; } // shown again: back in the selection
     }
-    if (sel.size) { computeFocus(); refresh(); stats(); renderChips(); renderPanel(); return connected(); } // a selection that is left keeps its connected view
+    if (sel.size) { if (unlaid()) reflow(); computeFocus(); refresh(); stats(); renderChips(); renderPanel(); return connected(); } // a selection that is left keeps its connected view
     reflow(); refreshView(); burst(); // hiding or showing a type: clusters and layout are made again on what is shown, then ForceAtlas runs briefly
   }
   history.replaceState({ lg: 0 }, "", location.href); legendHist.set(0, legendSnap());
@@ -1115,10 +1119,10 @@ async function openInPortal(n) {
   const regrid = kinds => { const prev = catView; catView = null; enterCat(null, kinds, prev?.saved, prev?.sizes0); };
   function setKinds(kinds, tries = 20) { // the types shown as grid sections, in the legend's order; none = back to the graph
     kinds = FILTERS.filter(k => kinds.includes(k));
-    if (!kinds.length) return catView && exitCat(false);
+    if (!kinds.length) return catView && exitCat(false, () => sel.size || burst()); // left from the legend: ForceAtlas settles the graph, as after any legend change
     if (catView && catView.kinds.join() === kinds.join()) return;
     if (!pxu1 && tries) return setTimeout(() => setKinds(kinds, tries - 1), 150); // the first frame has not been measured yet
-    regrid(kinds); // replacing one grid by another goes straight there, no trip back to the graph
+    gridOff(kinds); regrid(kinds); renderChips(); // replacing one grid by another goes straight there, no trip back to the graph
   }
   const showCategory = kind => setKinds(kind ? [kind] : []);
   // A resource opened in Browse (a search result, say) is brought into view: its type is shown again if it was hidden, and the camera goes to it when it is not already on screen
@@ -1624,9 +1628,9 @@ async function openInPortal(n) {
   }
   function exitCat(toCluster, done) {
     if (!catView) return;
-    const { saved, key, typeKind, sizes0 } = catView; if (typeKind) toCluster = false; catView = null; for (const [id, v] of sizes0) if (g.hasNode(id)) g.setNodeAttribute(id, "size", v); if (byVisible) restyle(saved); crumbs.hidden = true; labelSlot.clear();
-    snapTo([...saved].map(([id, p]) => ({ id, x: p.x, y: p.y })), () => { refresh(); stats(); if (sel.size && lit) { sigma.refresh(); connected(); } else if (toCluster) zoomToCluster(key); else { fitView(); sigma.refresh(); } done?.(); }); // the render makes Sigma use the refitted camera at once; whatever 'done' measures (fitLit) must see it // the way back refits the whole graph
-    refresh(); stats();
+    const { saved, key, typeKind, sizes0 } = catView; if (typeKind) toCluster = false; catView = null; for (const [id, v] of sizes0) if (g.hasNode(id)) g.setNodeAttribute(id, "size", v); if (!backToGrid) gridOff(); if (byVisible) restyle(saved); crumbs.hidden = true; labelSlot.clear();
+    snapTo([...saved].map(([id, p]) => ({ id, x: p.x, y: p.y })), () => { refresh(); stats(); if (unlaid()) { reflow(); refreshView(); } if (sel.size && lit) { sigma.refresh(); connected(); } else if (toCluster) zoomToCluster(key); else { fitView(); sigma.refresh(); } done?.(); }); // a type kept on because a node of it was picked has never been laid out: it is now // the render makes Sigma use the refitted camera at once; whatever 'done' measures (fitLit) must see it // the way back refits the whole graph
+    refresh(); stats(); renderChips();
   }
   function showCrumbs() {
     if (!catView && focusSec) { crumbs.hidden = false; const html = `<button data-c="sel">Selection</button> &rsaquo; ${focusSec.from ? e(focusSec.from) + " &rsaquo; " : ""}<b>${e(focusSec.name)}, ${focusSec.n}</b>`; if (crumbs.dataset.h !== html) { crumbs.dataset.h = html; crumbs.innerHTML = html; crumbs.querySelector("button").onclick = leaveSection; } return; }
@@ -1782,8 +1786,10 @@ async function openInPortal(n) {
   });
   window.addEventListener("mouseup", () => { pan = null; });
 
+  let laid = new Set(); // the nodes the current layout covers: the others have no real place yet
+  const unlaid = () => g.nodes().some(id => inLayout(id) && !laid.has(id));
   function relayout() { // the first layout of the current mode: clusters laid out and placed, or the plain graph as it is
-    findClusters(); const twoLevel = layoutTwoLevel(); if (!twoLevel && clusters.length) relax(300, null, true); setK(); if (twoLevel) K = .28 / (() => { let t = 0, n = 0; g.forEachNode((id, a) => { t += a.size; n++; }); return t / n; })(); placeLoose(); collide(60); fitView(); measurePx(); // no two nodes overlap; their size in graph units is fixed from here on
+    findClusters(); const twoLevel = layoutTwoLevel(); if (!twoLevel && clusters.length) relax(300, null, true); setK(); if (twoLevel) K = .28 / (() => { let t = 0, n = 0; g.forEachNode((id, a) => { t += a.size; n++; }); return t / n; })(); placeLoose(); collide(60); fitView(); measurePx(); laid = new Set(g.nodes().filter(inLayout)); // no two nodes overlap; their size in graph units is fixed from here on
   }
   // The graph is laid out from scratch on what the legend shows: clusters found among the shown nodes, then ForceAtlas (or the two-level layout) on them. Done at open and after every type toggle.
   let clusterForced = false; // the Clusters box was set by hand: it stays as set

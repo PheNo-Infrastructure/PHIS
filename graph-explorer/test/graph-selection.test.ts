@@ -740,8 +740,14 @@ test("e2e: graph: a rearrangement snaps, nodes and camera are in place a few fra
       assert.equal(sameCamera(soonCam, await camera(page)), true, `${what}: the camera is already there`);
     };
     const grid = () => page.locator('#legend button[data-t="experiment"]').click({ modifiers: ["Control"] });
+    const home = await places(page);
     await snaps("Ctrl+click on a legend type", grid);
-    await snaps("Ctrl+click again", grid);
+    // leaving a grid also starts a short ForceAtlas run, so: back at their places at once, give or take its first steps
+    await grid(); await frames();
+    const back = await places(page), xs = Object.values(home).map((p) => p[0]), wide = Math.max(...xs) - Math.min(...xs);
+    const far = Object.keys(home).filter((id) => Math.hypot(back[id][0] - home[id][0], back[id][1] - home[id][1]) > wide * .1);
+    assert.equal(far.length, 0, `Ctrl+click again: ${far.length} nodes are still on their way`);
+    await page.waitForFunction(() => !(window as any).__graph.physics().liveOn); await settled(page);
     const o = await xy(page, "organization-0");
     await snaps("a click on a node", () => page.mouse.click(o.x, o.y));
     await snaps("clearing the selection", () => page.evaluate(() => (window as any).__graph.setSelection([], "replace")));
@@ -771,8 +777,8 @@ test("e2e: graph: the pane says it is loading, and says so when the graph cannot
   }
 });
 
-// Owner, 2026-12-07: Measurement grid on and off, then Reset layout: every node shrank to a dot (the layout changed size, the node scale did not).
-test("e2e: graph: Reset layout keeps the nodes visible after types were added from the legend", async () => {
+// A type shown while a node is selected was never laid out: its nodes sat on one spot, and Reset layout then shrank every node to a dot.
+test("e2e: graph: a type shown while something is selected is laid out, and Reset layout keeps the nodes visible", async () => {
   await withGraph(async (page) => {
     const nodes: { id: string; type: string; label: string }[] = [], edges: { source: string; target: string }[] = [];
     const add = (type: string, n: number) => Array.from({ length: n }, (_, i) => { const id = `${type}-${i}`; nodes.push({ id, type, label: id }); return id; });
@@ -782,12 +788,58 @@ test("e2e: graph: Reset layout keeps the nodes visible after types were added fr
     await page.route("**/api/graph", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ nodes, edges }) }));
     await page.reload(); await page.waitForFunction(() => (window as any).__graph?.g.order > 0); await settled(page);
     const median = () => page.evaluate(() => { const G = (window as any).__graph, s = G.g.nodes().filter((n: string) => G.isVisible(n)).map((n: string) => G.sigma.scaleSize(G.sigma.getNodeDisplayData(n).size)).sort((a: number, b: number) => a - b); return s[s.length >> 1] as number; });
-    const measurement = () => page.locator('#legend button[data-g="Measurement"]').click({ modifiers: ["Control"] });
-    await measurement(); await settled(page);
-    await measurement(); await settled(page);
+    await page.evaluate(() => (window as any).__graph.setSelection(["organization-0"], "replace")); await settled(page);
+    await page.locator('#legend button[data-g="Measurement"]').click(); await settled(page);
+    await page.evaluate(() => (window as any).__graph.setSelection([], "replace")); await settled(page);
+    const spots = await page.evaluate(() => { const G = (window as any).__graph, v = G.g.nodes().filter((n: string) => G.isVisible(n)); return { shown: v.length, apart: new Set(v.map((n: string) => G.g.getNodeAttribute(n, "x").toFixed(0) + "," + G.g.getNodeAttribute(n, "y").toFixed(0))).size }; });
+    assert.ok(spots.apart > spots.shown * .9, `${spots.shown} shown on ${spots.apart} spots: the new types were not laid out`);
+    await page.waitForFunction(() => !(window as any).__graph.physics().liveOn); await settled(page);
     const before = await median();
     await page.locator("#reset").click(); await settled(page);
     const after = await median();
     assert.ok(after > before / 2 && after < before * 2, `median node on screen: ${before.toFixed(1)} px before Reset, ${after.toFixed(1)} px after`);
+  });
+});
+
+// Owner, 2026-12-07: a grid is a temporary look. What it switched on in the legend goes off again with it.
+test("e2e: graph legend: types a grid switched on go off again when it is left; a node picked there keeps its type, laid out", async () => {
+  await withGraph(async (page) => {
+    const nodes: { id: string; type: string; label: string }[] = [], edges: { source: string; target: string }[] = [];
+    const add = (type: string, n: number) => Array.from({ length: n }, (_, i) => { const id = `${type}-${i}`; nodes.push({ id, type, label: id }); return id; });
+    const org = add("organization", 9), fac = add("facility", 28), v = add("variable", 78), ch = add("characteristic", 80), ent = add("entity", 5), unit = add("unit", 11);
+    fac.forEach((f, i) => edges.push({ source: f, target: org[i % 9] }));
+    v.forEach((x, i) => [ent[i % 5], ch[i], unit[i % 11]].forEach((target) => edges.push({ source: x, target })));
+    await page.route("**/api/graph", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ nodes, edges }) }));
+    await page.reload(); await page.waitForFunction(() => (window as any).__graph?.g.order > 0); await settled(page);
+    const group = page.locator('#legend button[data-g="Measurement"]'), chip = (t: string) => page.locator(`#legend button[data-t="${t}"]`);
+    const grid = (l: ReturnType<typeof chip>) => l.click({ modifiers: ["Control"] });
+    const hidden = () => page.evaluate(() => [...(window as any).__graph.hiddenKinds].sort() as string[]);
+    const start = await hidden(), shownAtStart = await shown(page);
+
+    await grid(group); await settled(page);
+    await grid(group);
+    await page.waitForFunction(() => (window as any).__graph.physics().liveOn, undefined, { timeout: 3000 }); // ForceAtlas settles it
+    await page.waitForFunction(() => !(window as any).__graph.physics().liveOn); await settled(page);
+    assert.deepEqual(await hidden(), start, "Ctrl+click twice: the legend is as before");
+    assert.deepEqual(await shown(page), shownAtStart);
+    assert.equal(await group.getAttribute("aria-pressed"), "false", "and its button says so");
+
+    await grid(chip("variable")); await settled(page);
+    await grid(chip("unit")); await settled(page);
+    await grid(chip("unit")); await settled(page);
+    assert.equal((await hidden()).includes("unit"), true, "taken out of a grid that stays open: off again");
+    assert.equal((await hidden()).includes("variable"), false);
+    await page.locator('#crumbs button[data-c="all"]').click(); await settled(page);
+    assert.deepEqual(await hidden(), start, "the breadcrumb leaves it the same way");
+
+    await grid(group); await settled(page);
+    await page.evaluate(() => (window as any).__graph.setSelection(["variable-0"], "replace")); await settled(page);
+    assert.equal((await hidden()).includes("variable"), false, "the type of a node picked in the grid stays on");
+    assert.equal((await hidden()).includes("unit"), true, "the others go off");
+    const stacked = await page.evaluate(() => {
+      const G = (window as any).__graph, at = G.g.nodes().filter((n: string) => G.isVisible(n)).map((n: string) => G.g.getNodeAttributes(n));
+      return at.filter((a: any) => a.kind === "variable").length - new Set(at.filter((a: any) => a.kind === "variable").map((a: any) => a.x.toFixed(0) + "," + a.y.toFixed(0))).size;
+    });
+    assert.ok(stacked < 10, `${stacked} variables share a spot`);
   });
 });
