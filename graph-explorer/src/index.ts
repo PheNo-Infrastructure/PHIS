@@ -93,7 +93,7 @@ export async function handleRequest(req: import("node:http").IncomingMessage, re
     if (pathname === "/api/whoami" && req.method === "GET") {
       const s = currentSession();
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify(s ? { service: false, account: s.account, name: s.name, email: s.email, expires: s.expires } : { service: true }));
+      res.end(JSON.stringify(s ? { service: false, noRights: !s.rights, account: s.account, name: s.name, email: s.email, expires: s.expires } : { service: true }));
       return;
     }
     // Any change may alter the graph: its cached picture is dropped before and after the change.
@@ -114,6 +114,13 @@ export async function handleRequest(req: import("node:http").IncomingMessage, re
     if (!session) {
       res.writeHead(401, { "Content-Type": "application/json", "X-Sign-In": "1" });
       res.end(JSON.stringify({ error: "Sign in to PHIS to use the portal." }));
+      return;
+    }
+    // PHIS's server lets any signed-in account read; its pages hide everything from one whose profile gives no rights.
+    // The portal does the same, here, before anything is read.
+    if (!session.rights && pathname !== "/api/whoami") {
+      res.writeHead(403, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "Your PHIS account has no rights yet." }));
       return;
     }
     await runAs(session, route);

@@ -7,33 +7,53 @@
   let who; // the account this page was filled for
   let waiting; // one dialog, shared by every refused call
 
+  // Nothing to show an account without rights. A new sign-in carries new rights, so the page starts over once one appears.
+  let blocked;
+  const noRights = () => {
+    if (blocked) return;
+    blocked = show("Your PHIS account has no rights yet. Ask a PHIS administrator to give it a profile, then log out and in again in PHIS.", "Open PHIS");
+    const ask = async () => {
+      const res = await nativeFetch("api/whoami", { cache: "no-store" }).catch(() => null);
+      if (res?.ok && !(await res.json()).noRights) return location.reload();
+      setTimeout(ask, 3000);
+    };
+    setTimeout(ask, 3000);
+  };
+
   // False when somebody else is signed in: what is on the page is not theirs, so it starts over.
   const seen = (me) => {
     if (me.service) return true;
     if (who && me.account !== who) { location.reload(); return false; }
     who = me.account;
+    if (me.noRights) noRights();
     const label = document.getElementById("who");
     if (label) label.textContent = me.name;
     return true;
   };
 
-  const signIn = () => waiting ??= new Promise((resolve) => {
+  // A dialog that stays until the script itself takes it away (a second Escape closes a modal despite "cancel").
+  const show = (text, linkText) => {
     const dialog = document.createElement("dialog");
     dialog.id = "signin";
     dialog.style.cssText = "max-width:340px;padding:20px 24px;border:1px solid #bbb;border-radius:8px;font:inherit;line-height:1.5";
-    dialog.innerHTML = '<p>Sign in to PHIS to continue. Your work on this page is kept.</p><p><a href="/app/" target="_blank" rel="noopener">Sign in to PHIS</a></p>';
+    dialog.innerHTML = '<p></p><p><a href="/app/" target="_blank" rel="noopener"></a></p>';
+    dialog.querySelector("p").textContent = text;
+    dialog.querySelector("a").textContent = linkText;
     dialog.addEventListener("cancel", (e) => e.preventDefault());
-    const keepOpen = () => { if (dialog.isConnected) dialog.showModal(); }; // a second Escape closes it despite "cancel"
+    const keepOpen = () => { if (dialog.isConnected) dialog.showModal(); };
     dialog.addEventListener("close", keepOpen);
     document.body.append(dialog);
     dialog.showModal();
+    return () => { dialog.removeEventListener("close", keepOpen); dialog.close(); dialog.remove(); };
+  };
+
+  const signIn = () => waiting ??= new Promise((resolve) => {
+    const close = show("Sign in to PHIS to continue. Your work on this page is kept.", "Sign in to PHIS");
     const ask = async () => {
       const res = await nativeFetch("api/whoami", { cache: "no-store" }).catch(() => null);
       if (!res?.ok) return void setTimeout(ask, 3000);
       if (!seen(await res.json())) return;
-      dialog.removeEventListener("close", keepOpen);
-      dialog.close();
-      dialog.remove();
+      close();
       waiting = undefined;
       resolve();
     };

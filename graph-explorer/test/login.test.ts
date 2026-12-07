@@ -6,8 +6,8 @@ import { handleRequest, _resetAuthCacheForTests } from "../src/index.ts";
 
 // Login mode (no PHIS_AUTH=service): the server acts as whoever's PHIS cookie came with the request. PHIS is stubbed.
 const nativeFetch = globalThis.fetch;
-export const jwt = (sub: string, secondsLeft = 2700) =>
-  ["x", Buffer.from(JSON.stringify({ sub, email: `${sub}@example.org`, name: `Person ${sub}`, exp: Math.floor(Date.now() / 1000) + secondsLeft })).toString("base64url"), "y"].join(".");
+export const jwt = (sub: string, secondsLeft = 2700, claims: object = { credentials_list: ["experiment-access"] }) =>
+  ["x", Buffer.from(JSON.stringify({ sub, email: `${sub}@example.org`, name: `Person ${sub}`, exp: Math.floor(Date.now() / 1000) + secondsLeft, ...claims })).toString("base64url"), "y"].join(".");
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 const anonymous = (v: boolean) => json(200, { result: { userIsAnonymous: v } });
 const cookie = (token: string) => ({ cookie: `other=1; opensilex-token=${token}` });
@@ -154,7 +154,11 @@ test("sign-in dialog: shown once for many refused calls, survives Escape, closes
       await page.waitForFunction(() => document.getElementById("who")!.textContent === "Person a");
       await page.waitForLoadState("networkidle");
       const refused = asked.filter((r) => r.status === 401 && r.path !== "/api/whoami");
-      for (const r of refused) assert.ok(asked.some((x) => x.path === r.path && x.status !== 401), `retried: ${r.path}`);
+      // The embedded graph waits on its own timer, so its retry may come a few seconds after the page's.
+      for (const r of refused) {
+        for (let i = 0; i < 100 && !asked.some((x) => x.path === r.path && x.status !== 401); i++) await new Promise((done) => setTimeout(done, 100));
+        assert.ok(asked.some((x) => x.path === r.path && x.status !== 401), `retried: ${r.path}`);
+      }
 
       // Signed out again: the next call brings the dialog back over the same view.
       const before = page.url();
@@ -261,5 +265,38 @@ test("login: whoami tells accounts apart even when neither has an email", async 
   await withLogin(accepting, async (base) => {
     const me = await (await nativeFetch(`${base}/api/whoami`, { headers: cookie(jwt("phis:account-1")) })).json();
     assert.equal(me.account, "phis:account-1");
+  });
+});
+
+test("login: an account whose profile gives no rights gets nothing, and is told why", async () => {
+  await withLogin(accepting, async (base, calls) => {
+    for (const claims of [{}, { credentials_list: [] }, { is_admin: false, credentials_list: [] }]) {
+      const headers = cookie(jwt("nobody", 2700, claims));
+      const res = await nativeFetch(`${base}/api/organizations`, { headers });
+      assert.equal(res.status, 403);
+      assert.equal(res.headers.get("x-sign-in"), null);
+      assert.match((await res.json()).error, /no rights/);
+      assert.equal((await (await nativeFetch(`${base}/api/whoami`, { headers })).json()).noRights, true);
+    }
+    assert.ok(calls.every((c) => c.url.includes("/vuejs/user_config")), "no data was read");
+    // An administrator's token lists no rights at all: PHIS gives them every one.
+    assert.equal((await nativeFetch(`${base}/api/organizations`, { headers: cookie(jwt("boss", 2700, { is_admin: true })) })).status, 200);
+  });
+});
+
+test("an account without rights sees one explanation in the page", async () => {
+  await withLogin(accepting, async (base) => {
+    const browser = await chromium.launch();
+    try {
+      const context = await browser.newContext();
+      await context.addCookies([{ name: "opensilex-token", value: jwt("nobody", 2700, {}), url: base }]);
+      const page = await context.newPage();
+      await page.goto(`${base}/#browse`);
+      await page.waitForSelector("#signin[open]");
+      assert.match((await page.textContent("#signin"))!, /no rights yet/);
+      assert.equal(await page.locator("#signin").count(), 1);
+    } finally {
+      await browser.close();
+    }
   });
 });

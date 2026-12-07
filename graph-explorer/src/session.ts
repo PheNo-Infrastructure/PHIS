@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 
 export const serviceMode = () => process.env.PHIS_AUTH === "service";
 
-export type Session = { token: string; account: string; email: string; name: string; expires: number };
+export type Session = { token: string; account: string; email: string; name: string; expires: number; rights: boolean };
 
 const context = new AsyncLocalStorage<Session>();
 export const runAs = <T>(s: Session, fn: () => T): T => context.run(s, fn);
@@ -34,7 +34,7 @@ export async function checkToken(token: string, apiHost: string): Promise<Sessio
   try {
     const c = JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString("utf8"));
     if (!c.sub || !(c.exp > Date.now() / 1000)) return null;
-    session = { token, account: String(c.sub), email: String(c.email ?? ""), name: String(c.name ?? c.email ?? ""), expires: Number(c.exp) };
+    session = { token, account: String(c.sub), email: String(c.email ?? ""), name: String(c.name ?? c.email ?? ""), expires: Number(c.exp), rights: c.is_admin === true || (Array.isArray(c.credentials_list) && c.credentials_list.length > 0) };
   } catch {
     return null;
   }

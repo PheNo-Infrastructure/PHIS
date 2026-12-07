@@ -48,6 +48,10 @@ checks the cookie's token with PHIS, before any route runs, and so before any ca
 served. No token or a rejected one gives 401. A 403 after the gate means "you lack the right" and is
 passed through as 403 with PHIS's message, not turned into 502.
 
+**Rights.** PHIS's server asks only for a login to read; its pages are what hide things from an account whose profile
+gives no rights. The portal refuses such an account everything (403) and says why. Finer, per-area hiding for partly
+entitled accounts is later work.
+
 **Token.** `opensilex.ts` takes it from per-request context (`AsyncLocalStorage`), so routes do not
 change. In login mode there is no re-authentication and no retry. The token is never logged or stored.
 
