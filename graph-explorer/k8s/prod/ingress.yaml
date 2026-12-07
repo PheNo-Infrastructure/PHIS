@@ -1,0 +1,22 @@
+# No tls section: the certificate for phis.pheno.no comes from the OpenSILEX ingress.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: graph-explorer
+  annotations:
+    # Imports stream progress for minutes and upload instrument ZIPs (the import route refuses over 50 MB).
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-body-size: "60m"
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: phis.pheno.no
+      http:
+        paths:
+          - path: /portal
+            pathType: Prefix
+            backend:
+              service:
+                name: graph-explorer
+                port:
+                  number: 80

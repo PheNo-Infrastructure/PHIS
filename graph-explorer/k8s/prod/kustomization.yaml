@@ -1,0 +1,12 @@
+# The portal next to production PHIS, https://phis.pheno.no/portal. Everyone signs in with their own PHIS account:
+# no shared account and no secret here. Applied by hand:  kubectl apply -k graph-explorer/k8s/prod
+# The pipeline never touches it. A release is moved here on purpose, by changing the tag in deployment.yaml to a commit
+# that has run on the test portal.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: graph-explorer-prod
+resources:
+  - namespace.yaml
+  - deployment.yaml
+  - service.yaml
+  - ingress.yaml
