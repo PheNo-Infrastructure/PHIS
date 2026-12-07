@@ -1,5 +1,6 @@
-import { authedGet, authedGetOne, authedPostText, compactUri, type RawItem } from "../opensilex.ts";
+import { authedGet, authedGetOne, authedPostText, compactUri, OpenSilexError, type RawItem } from "../opensilex.ts";
 import type { RouteHandler } from "../http.ts";
+import { accountKey, currentSession } from "../session.ts";
 
 // The structure layer as nodes + edges, built from the link fields the list endpoints already return. The rule is "what GraphDB holds is in the graph, what MongoDB holds (measured values) is not".
 // People and groups come from the security endpoints; where an instance lacks one (optional), the graph is simply built without it.
@@ -55,15 +56,15 @@ function csvRows(text: string): string[][] {
 }
 
 // The picture is read-only and the device lookup below costs one request per facility, so a recent answer is reused.
-let cached: { at: number; body: string } | null = null;
+const cached = new Map<string, { at: number; body: string }>(); // per account, like everything kept here
 const CACHE_MS = 30_000;
 // Which device sits in which facility costs one request per facility and changes rarely, so it is kept longer than the rest and is not dropped by writes (it expires on its own).
-let deviceLinks: { at: number; pairs: [string, string][] } | null = null;
+const deviceLinks = new Map<string, { at: number; pairs: [string, string][] }>();
 const DEVICE_MS = 120_000;
 
 // Called by the server after any change request: the next read rebuilds. A rebuild that started before the change is not kept.
 let generation = 0;
-export function dropGraphCache() { generation++; cached = null; }
+export function dropGraphCache() { generation++; cached.clear(); }
 
 // At most LIMIT requests to PHIS at a time, however many facilities or experiments there are.
 const LIMIT = 6;
@@ -77,10 +78,16 @@ async function mapLimit<T, R>(items: T[], fn: (x: T) => Promise<R>): Promise<R[]
 }
 
 // Concurrent readers share one rebuild.
-let inflight: { gen: number; p: Promise<string> } | null = null; // a rebuild that began before a change is not joined by a read that came after it
+const inflight = new Map<string, { gen: number; p: Promise<string> }>(); // a rebuild that began before a change is not joined by a read that came after it
+
+// A signed-in person may lack the right to one kind of thing: the graph is then drawn without it.
+const unless403 = (e: unknown) => {
+  if (currentSession() && e instanceof OpenSilexError && e.status === 403) return { result: [], metadata: {} } as unknown as Awaited<ReturnType<typeof authedGet>>;
+  throw e;
+};
 
 async function build(): Promise<string> {
-  const pages = await Promise.all(SOURCES.map((s) => authedGet(s.url).catch((e) => { if (s.optional) return { result: [], metadata: {} } as unknown as Awaited<ReturnType<typeof authedGet>>; throw e; })));
+  const pages = await Promise.all(SOURCES.map((s) => authedGet(s.url).catch((e) => { if (s.optional) return { result: [], metadata: {} } as unknown as Awaited<ReturnType<typeof authedGet>>; return unless403(e); })));
   // Germplasm: the varieties and accessions are nodes (a species is the species node), under the same ids the portal lists them by.
   const germAt = SOURCES.findIndex((s) => s.type === "germplasm");
   pages[germAt].result = await Promise.all(pages[germAt].result.filter((g) => !String(g.rdf_type ?? "").endsWith("Species")).map(async (g) => ({ ...g, uri: await compactUri(String(g.uri)) })));
@@ -129,11 +136,14 @@ async function build(): Promise<string> {
   }
   // A device's facility is not on the device in the lists; PHIS answers it per facility (a device sits where its last move put it).
   const facilities = pages[SOURCES.findIndex((s) => s.type === "facility")].result;
-  if (!deviceLinks || Date.now() - deviceLinks.at > DEVICE_MS) {
-    const located = await mapLimit(facilities, (f) => authedGet(`/core/devices?facility=${encodeURIComponent(f.uri)}&page_size=500`));
-    deviceLinks = { at: Date.now(), pairs: located.flatMap((r, i) => r.result.map((d: RawItem) => [facilities[i].uri, d.uri] as [string, string])) };
+  const me = accountKey("");
+  let links = deviceLinks.get(me);
+  if (!links || Date.now() - links.at > DEVICE_MS) {
+    const located = await mapLimit(facilities, (f) => authedGet(`/core/devices?facility=${encodeURIComponent(f.uri)}&page_size=500`).catch(unless403));
+    links = { at: Date.now(), pairs: located.flatMap((r, i) => r.result.map((d: RawItem) => [facilities[i].uri, d.uri] as [string, string])) };
+    deviceLinks.set(me, links);
   }
-  for (const [f, d] of deviceLinks.pairs) if (nodes.has(d) && nodes.has(f)) edges.push({ source: f, target: d });
+  for (const [f, d] of links.pairs) if (nodes.has(d) && nodes.has(f)) edges.push({ source: f, target: d });
   // A device's own relations (the variables it measures, its lens) are not in the list, so each device is read (a handful).
   // ponytail: one read per device; needs a server-side filter past a few hundred devices.
   const deviceList = at("device");
@@ -164,7 +174,7 @@ async function build(): Promise<string> {
   });
   // The scientific objects: every one is a node, joined to each experiment it is in (one request per experiment). An experiment also shows how many it holds.
   const experiments = pages[SOURCES.findIndex((s) => s.type === "experiment")].result;
-  const held = await mapLimit(experiments, (x) => authedGet(`/core/scientific_objects?experiment=${encodeURIComponent(x.uri)}&page_size=100000`));
+  const held = await mapLimit(experiments, (x) => authedGet(`/core/scientific_objects?experiment=${encodeURIComponent(x.uri)}&page_size=100000`).catch(unless403));
   experiments.forEach((x, i) => {
     Object.assign(nodes.get(x.uri)!, { count: held[i].metadata?.pagination?.totalCount ?? held[i].result.length });
     for (const o of held[i].result) {
@@ -200,16 +210,20 @@ async function build(): Promise<string> {
 export const handleGraph: RouteHandler = async (req, res, { pathname }) => {
   if (pathname !== "/api/graph" || req.method !== "GET") return false;
   let body: string;
-  if (cached && Date.now() - cached.at < CACHE_MS) body = cached.body;
+  const me = accountKey("");
+  const hit = cached.get(me);
+  if (hit && Date.now() - hit.at < CACHE_MS) body = hit.body;
   else {
     const started = generation;
-    if (!inflight || inflight.gen !== generation) {
+    let run = inflight.get(me);
+    if (!run || run.gen !== generation) {
       const p = build();
-      inflight = { gen: started, p };
-      p.finally(() => { if (inflight?.p === p) inflight = null; }).catch(() => {});
+      run = { gen: started, p };
+      inflight.set(me, run);
+      p.finally(() => { if (inflight.get(me)?.p === p) inflight.delete(me); }).catch(() => {});
     }
-    body = await inflight.p;
-    if (started === generation) cached = { at: Date.now(), body };
+    body = await run.p;
+    if (started === generation) cached.set(me, { at: Date.now(), body });
   }
   res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
   res.end(body);

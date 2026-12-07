@@ -1,0 +1,22 @@
+# No tls section: the host's certificate comes from the OpenSILEX ingress (k8s/test/https/ingress.yaml).
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: graph-explorer
+  annotations:
+    # Imports stream progress for minutes and upload instrument ZIPs (the import route refuses over 50 MB).
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-body-size: "60m"
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: pheno-phis-test.westeurope.cloudapp.azure.com
+      http:
+        paths:
+          - path: /portal
+            pathType: Prefix
+            backend:
+              service:
+                name: graph-explorer
+                port:
+                  number: 80
