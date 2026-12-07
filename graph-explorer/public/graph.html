@@ -650,6 +650,9 @@ async function openInPortal(n) {
     loose.forEach((id, i) => { const r = R * Math.sqrt((i + .5) / loose.length), th = i * 2.399963; g.mergeNodeAttributes(id, { x: cx + Math.cos(th) * r, y: cy + Math.sin(th) * r }); }); // a sunflower: even spacing
   }
   // With clusters, ForceAtlas moves each cluster as one block (its inside is laid out already) and loose nodes alone; the blocks then keep their gaps. It is cheap, and it does not undo the layout.
+  // A live run cools down: the share of a full step that is still allowed. Without it a tight group is pulled together and pushed apart for ever and shakes.
+  // Dragging runs at full strength (1), so the graph follows the hand.
+  const WARM = .35, COOL = .96; let heat = WARM;
   function relaxClusters(iterations, pinned) {
     const loose = looseIds(), L = new Set(loose);
     const units = clusters.map(c => c.members.filter(id => g.hasNode(id) && inLayout(id) && !L.has(id))).filter(l => l.length);
@@ -663,7 +666,7 @@ async function openInPortal(n) {
     g.forEachEdge((e, a, s2, t2) => { const u = uOf.get(s2), v = uOf.get(t2); if (u === undefined || v === undefined || u === v) return; if (sup.hasEdge(u, v)) sup.updateEdgeAttribute(sup.edge(u, v), "weight", w => w + 1); else sup.addEdge(u, v, { weight: 1 }); });
     sup.forEachEdge((e, a) => sup.setEdgeAttribute(e, "weight", Math.sqrt(a.weight)));
     FA2.assign(sup, { iterations, settings: { ...FA2.inferSettings(sup), gravity: 1, scalingRatio: 6, slowDown: iterations <= 5 ? Math.min(6, 1 + linked / 100) : 6, barnesHutOptimize: sup.order > 500 } });
-    sup.forEachNode((k, a) => { const dx = a.x - start[+k][0], dy = a.y - start[+k][1]; for (const id of units[+k]) { const q = g.getNodeAttributes(id); if (!q.fixed) g.mergeNodeAttributes(id, { x: q.x + dx, y: q.y + dy }); } });
+    sup.forEachNode((k, a) => { const h = iterations <= 5 ? heat : 1, dx = (a.x - start[+k][0]) * h, dy = (a.y - start[+k][1]) * h; for (const id of units[+k]) { const q = g.getNodeAttributes(id); if (!q.fixed) g.mergeNodeAttributes(id, { x: q.x + dx, y: q.y + dy }); } });
     spreadClusters(3); placeLoose(); collide(2);
   }
   let lastMove = Infinity; // the biggest move of the last live step (graph units): a short run ends when it falls under a small share of a node's size
@@ -682,7 +685,7 @@ async function openInPortal(n) {
     // once the two-level layout has set the scale (small, dense), the live step must not use the global strong repulsion: it would blow the clusters apart
     // A live step (a few iterations per frame) restarts ForceAtlas at full speed every frame, and a dense clump is kicked hard: a node may move only about a node radius per step.
     // slowDown divides every move (Gephi's tolerance/speed): a live step runs it lower than the full solve, and the cap above keeps that safe.
-    const step = iterations <= 5, cap = step && K ? K * 1 * iterations : Infinity, from = new Map(); if (cap < Infinity) sub.forEachNode((id, a) => from.set(id, [a.x, a.y]));
+    const step = iterations <= 5, cap = step && K ? K * iterations * heat : Infinity, from = new Map(); if (cap < Infinity) sub.forEachNode((id, a) => from.set(id, [a.x, a.y]));
     FA2.assign(sub, { iterations, settings: K && clusters.length ? { ...settingsFor(sub), gravity: 2, scalingRatio: .6 } : step ? { ...settingsFor(sub), slowDown: Math.min(6, 1 + sub.order / 100) } : settingsFor(sub) }); // a plain graph was laid out with settingsFor: the live step must not change the physics under it
     let moved = 0;
     sub.forEachNode((id, a) => {
@@ -798,10 +801,10 @@ async function openInPortal(n) {
   const live = document.getElementById("live");
   const stopLive = () => { liveOn = false; cancelAnimationFrame(raf); };
   const startLive = () => {
-    stopLive(); liveOn = true; cost = 0; let calm = 0;
+    stopLive(); liveOn = true; cost = 0; heat = WARM; let calm = 0;
     const tick = () => {
       if (!liveOn) return;
-      const t = performance.now(); relax(4);
+      const t = performance.now(); heat = drag ? 1 : heat * COOL; relax(4);
       if (!live.checked && !dragRun && lastMove < (K || 1) * .03) { if (++calm >= 8) return endBurst(); } else calm = 0; // a short run stops as soon as nothing moves
       cost = cost * .9 + (performance.now() - t) * .1;
       if (cost > 30) { live.checked = false; stopLive(); document.getElementById("stats").textContent += " ForceAtlas switched off: too many nodes for it."; return; }
@@ -813,7 +816,7 @@ async function openInPortal(n) {
   // a short ForceAtlas run: used when a group opens, so its members spread out instead of crowding the hub, whether or not ForceAtlas is switched on
   let burstTimer = 0;
   function burst() {
-    if (!liveOn) startLive();
+    if (!liveOn) startLive(); else heat = WARM;
     clearTimeout(burstTimer);
     burstTimer = setTimeout(endBurst, 4000); // at most this long (it usually ends sooner, when nothing moves any more)
   }

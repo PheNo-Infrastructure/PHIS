@@ -843,3 +843,30 @@ test("e2e: graph legend: types a grid switched on go off again when it is left; 
     assert.ok(stacked < 10, `${stacked} variables share a spot`);
   });
 });
+
+// Owner, 2026-12-07: the ForceAtlas run after a legend click shook and never came to rest.
+test("e2e: graph: the ForceAtlas run after a legend change cools down instead of shaking", async () => {
+  await withGraph(async (page) => {
+    const nodes: { id: string; type: string; label: string }[] = [], edges: { source: string; target: string }[] = [];
+    const add = (type: string, n: number) => Array.from({ length: n }, (_, i) => { const id = `${type}-${i}`; nodes.push({ id, type, label: id }); return id; });
+    const org = add("organization", 9), site = add("site", 3), fac = add("facility", 28), dev = add("device", 10), per = add("person", 7), exp = add("experiment", 8); // two hubs on the same 28 facilities: the shape that shook
+    const link = (source: string, target: string) => edges.push({ source, target });
+    fac.forEach((f) => { link(f, org[0]); link(f, site[0]); }); org.slice(1).forEach((o, i) => link(o, per[i % 7]));
+    dev.forEach((d, i) => { link(d, fac[i % 3]); link(d, per[i % 3]); }); exp.forEach((e, i) => { link(e, org[i]); link(e, per[i % 7]); });
+    await page.route("**/api/graph", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ nodes, edges }) }));
+    await page.reload(); await page.waitForFunction(() => (window as any).__graph?.g.order > 0); await settled(page);
+    await page.locator('#legend button[data-t="experiment"]').click();
+    // the biggest step of any node on screen, frame by frame, from the 70th frame of the run until it ends
+    const late = await page.evaluate(() => new Promise<number>((resolve) => {
+      const G = (window as any).__graph, ids = G.g.nodes().filter((n: string) => G.isVisible(n)), at = () => ids.map((n: string) => G.sigma.graphToViewport(G.g.getNodeAttributes(n)));
+      let last = at(), frame = 0, worst = 0;
+      const tick = () => {
+        const now = at();
+        if (++frame > 70) now.forEach((p: any, i: number) => { worst = Math.max(worst, Math.hypot(p.x - last[i].x, p.y - last[i].y)); });
+        last = now; G.physics().liveOn && frame < 110 ? requestAnimationFrame(tick) : resolve(worst);
+      };
+      requestAnimationFrame(tick);
+    }));
+    assert.ok(late < 1, `still moving ${late.toFixed(1)} px per frame late in the run`);
+  });
+});
