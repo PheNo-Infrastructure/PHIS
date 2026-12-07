@@ -1,6 +1,6 @@
 # Portal login with the PHIS session
 
-Status: draft, awaiting approval (2026-12-07).
+Status: approved 2026-12-07. Plan: ../plans/2026-12-07-portal-login.md
 
 ## Why
 
@@ -60,7 +60,8 @@ PHIS in a new tab; the panel closes by itself once the cookie is accepted. The n
 signed in. If a different account appears, the page reloads.
 
 **Imports.** An import uses the token it started with. It is refused with "sign in again first" when
-less than 15 minutes remain, so it does not stop halfway (15 is a first guess).
+less than 15 minutes remain, so it does not stop halfway (15 is a first guess). The message says to log
+out and in again in PHIS, since only that gives a new cookie.
 
 **Script injection.** Review every `innerHTML` in `index.html` and `graph.html` for unescaped PHIS
 text, and send a content security policy that stops the page connecting anywhere but its own address.
