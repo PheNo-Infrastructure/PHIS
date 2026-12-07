@@ -1,0 +1,113 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { handleRequest, _resetAuthCacheForTests } from "../src/index.ts";
+
+// Login mode (no PHIS_AUTH=service): the server acts as whoever's PHIS cookie came with the request. PHIS is stubbed.
+const nativeFetch = globalThis.fetch;
+export const jwt = (sub: string, secondsLeft = 2700) =>
+  ["x", Buffer.from(JSON.stringify({ sub, email: `${sub}@example.org`, name: `Person ${sub}`, exp: Math.floor(Date.now() / 1000) + secondsLeft })).toString("base64url"), "y"].join(".");
+const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+const anonymous = (v: boolean) => json(200, { result: { userIsAnonymous: v } });
+const cookie = (token: string) => ({ cookie: `other=1; opensilex-token=${token}` });
+
+type Call = { url: string; auth: string; method: string };
+type Phis = (c: Call) => Response | Promise<Response>;
+const accepting: Phis = (c) => c.url.includes("/vuejs/user_config") ? anonymous(false) : json(200, { result: [] });
+
+async function withLogin(phis: Phis, fn: (base: string, calls: Call[]) => Promise<void>) {
+  const mode = process.env.PHIS_AUTH;
+  delete process.env.PHIS_AUTH;
+  const calls: Call[] = [];
+  globalThis.fetch = (async (url: string, init: RequestInit = {}) => {
+    const c = { url: String(url), auth: String((init.headers as Record<string, string>)?.Authorization ?? ""), method: init.method ?? "GET" };
+    calls.push(c);
+    return phis(c);
+  }) as typeof fetch;
+  const server = createServer(handleRequest);
+  await new Promise<void>((r) => server.listen(0, r));
+  try {
+    await fn(`http://localhost:${(server.address() as { port: number }).port}`, calls);
+  } finally {
+    await new Promise((r) => server.close(r));
+    globalThis.fetch = nativeFetch;
+    if (mode === undefined) delete process.env.PHIS_AUTH; else process.env.PHIS_AUTH = mode;
+    _resetAuthCacheForTests();
+  }
+}
+
+test("login: no cookie or a rejected token gets 401 and reaches no data", async () => {
+  await withLogin((c) => anonymous(c.url.includes("/vuejs/user_config")), async (base, calls) => {
+    for (const headers of [{}, { cookie: "opensilex-token-x=abc" }, cookie(jwt("forged")), cookie("not-a-jwt")]) {
+      const res = await nativeFetch(`${base}/api/organizations`, { headers: headers as Record<string, string> });
+      assert.equal(res.status, 401);
+      assert.equal(res.headers.get("x-sign-in"), "1");
+      assert.equal((await res.json()).error, "Sign in to PHIS to use the portal.");
+    }
+    assert.ok(calls.every((c) => c.url.includes("/vuejs/user_config")), "only the check reached PHIS");
+  });
+});
+
+test("login: a logged-out user (PHIS 403 on the check) gets 401", async () => {
+  await withLogin(() => json(403, { result: { message: "User not found" } }), async (base) => {
+    const res = await nativeFetch(`${base}/api/organizations`, { headers: cookie(jwt("gone")) });
+    assert.equal(res.status, 401);
+    assert.equal(res.headers.get("x-sign-in"), "1");
+  });
+});
+
+test("login: PHIS down during the check is a 502, not a sign-in request", async () => {
+  await withLogin(() => json(500, {}), async (base) => {
+    const res = await nativeFetch(`${base}/api/organizations`, { headers: cookie(jwt("down")) });
+    assert.equal(res.status, 502);
+    assert.equal(res.headers.get("x-sign-in"), null);
+  });
+});
+
+test("login: each request calls PHIS with its own token, also when two overlap, and never authenticates", async () => {
+  const [a, b] = [jwt("a"), jwt("b")];
+  let release!: () => void;
+  const bothIn = new Promise<void>((r) => (release = r));
+  let waiting = 0;
+  await withLogin(async (c) => {
+    if (c.url.includes("/vuejs/user_config")) return anonymous(false);
+    if (++waiting === 2) release();
+    await bothIn;
+    return json(200, { result: [] });
+  }, async (base, calls) => {
+    const res = await Promise.all([a, b].map((t) => nativeFetch(`${base}/api/organizations`, { headers: cookie(t) })));
+    assert.deepEqual(res.map((r) => r.status), [200, 200]);
+    assert.deepEqual(calls.filter((c) => c.url.includes("/core/organisations")).map((c) => c.auth).sort(), [`Bearer ${a}`, `Bearer ${b}`].sort());
+    assert.ok(!calls.some((c) => c.url.includes("/security/authenticate")));
+  });
+});
+
+test("login: PHIS 403 on a route stays 403 with PHIS's message, asked once, with no sign-in request", async () => {
+  await withLogin((c) => c.url.includes("/vuejs/user_config") ? anonymous(false) : json(403, { result: { message: "You can't see organizations" } }), async (base, calls) => {
+    const res = await nativeFetch(`${base}/api/organizations`, { headers: cookie(jwt("limited")) });
+    assert.equal(res.status, 403);
+    assert.equal(res.headers.get("x-sign-in"), null);
+    assert.match((await res.json()).error, /You can't see organizations/);
+    assert.equal(calls.filter((c) => c.url.includes("/core/organisations")).length, 1);
+  });
+});
+
+test("login: the page and /api/instance need no cookie; /api/whoami names the signed-in person", async () => {
+  await withLogin(accepting, async (base) => {
+    assert.equal((await nativeFetch(`${base}/`)).status, 200);
+    assert.equal((await nativeFetch(`${base}/api/instance`)).status, 200);
+    assert.equal((await nativeFetch(`${base}/api/whoami`)).status, 401);
+    const me = await (await nativeFetch(`${base}/api/whoami`, { headers: cookie(jwt("a")) })).json();
+    assert.equal(me.service, false);
+    assert.equal(me.name, "Person a");
+    assert.equal(me.email, "a@example.org");
+  });
+});
+
+test("login: a change still needs the write header", async () => {
+  await withLogin(accepting, async (base, calls) => {
+    const res = await nativeFetch(`${base}/api/create`, { method: "POST", headers: cookie(jwt("a")), body: "{}" });
+    assert.equal(res.status, 403);
+    assert.deepEqual(calls, []);
+  });
+});
