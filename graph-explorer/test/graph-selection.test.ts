@@ -747,3 +747,26 @@ test("e2e: graph: a rearrangement snaps, nodes and camera are in place a few fra
     await snaps("clearing the selection", () => page.evaluate(() => (window as any).__graph.setSelection([], "replace")));
   });
 });
+
+// Owner, 2026-12-07: the graph in Browse looked broken on first load. Building it takes seconds and the pane said nothing.
+test("e2e: graph: the pane says it is loading, and says so when the graph cannot be loaded", async () => {
+  const server = createServer(handleRequest);
+  await new Promise<void>((resolve) => server.listen(0, resolve));
+  const address = server.address(), port = typeof address === "object" && address ? address.port : 0;
+  const page = await (await (sharedBrowser ??= chromium.launch())).newPage();
+  try {
+    let answer!: (status: number) => void;
+    const held = new Promise<number>((resolve) => { answer = resolve; });
+    await page.route("**/api/graph", async (r) => { const status = await held; await r.fulfill({ status, contentType: "application/json", body: '{"error":"PHIS did not answer"}' }); });
+    await page.goto(`http://localhost:${port}/graph?embed=1`);
+    const note = page.locator("#wait");
+    assert.equal(await note.isVisible(), true, "while PHIS is being read");
+    assert.match(await note.innerText(), /Loading the graph/);
+    answer(502);
+    await page.waitForFunction(() => /could not be loaded/.test(document.getElementById("wait")?.textContent ?? ""));
+    assert.equal(await note.isVisible(), true);
+  } finally {
+    await page.close();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});

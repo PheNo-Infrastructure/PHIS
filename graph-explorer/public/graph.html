@@ -50,10 +50,11 @@
   .verdict.later { background:rgba(208,138,46,.14); border:1px solid #d08a2e; }
   button[disabled] { opacity:.45; cursor:not-allowed; }
   .row { display:flex; gap:6px; margin:8px 0; flex-wrap:wrap; }
+  #wait { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; text-align:center; padding:20px; pointer-events:none; }
 </style>
 </head>
 <body>
-<div id="graph"><canvas id="terr"></canvas><canvas id="halo"></canvas><canvas id="links"></canvas><div id="crumbs" hidden></div><div id="keys"></div><div id="marquee"></div><div id="bar"><label class="chk" title="Group the graph into clusters. Set by the size and structure of the graph; switch it either way"><input type="checkbox" id="compact"> Clusters</label><label class="chk"><input type="checkbox" id="live"> ForceAtlas</label><button id="reset">Reset layout</button><button id="fit">Fit</button><button id="selview" hidden title="Arrange the selection, what it links to and everything else as grids">Selection view</button><button id="focusbtn" hidden title="Gather what is selected and what it links to, and zoom on it">Focus selection</button></div></div>
+<div id="graph"><canvas id="terr"></canvas><canvas id="halo"></canvas><canvas id="links"></canvas><div id="wait" class="muted" role="status">Loading the graph from PHIS...</div><div id="crumbs" hidden></div><div id="keys"></div><div id="marquee"></div><div id="bar"><label class="chk" title="Group the graph into clusters. Set by the size and structure of the graph; switch it either way"><input type="checkbox" id="compact"> Clusters</label><label class="chk"><input type="checkbox" id="live"> ForceAtlas</label><button id="reset">Reset layout</button><button id="fit">Fit</button><button id="selview" hidden title="Arrange the selection, what it links to and everything else as grids">Selection view</button><button id="focusbtn" hidden title="Gather what is selected and what it links to, and zoom on it">Focus selection</button></div></div>
 <aside id="side"><h1>Graph</h1><div id="stats" class="muted">Loading...</div><div id="legend"></div><div id="sel"></div></aside>
 <script src="vendor/graphology.umd.min.js"></script>
 <script src="vendor/graphology-library.min.js"></script>
@@ -122,7 +123,9 @@ async function openInPortal(n) {
   document.getElementById("sel").innerHTML = HINT;
   const params = new URLSearchParams(location.search);
   const { ADJACENT } = await import("./adjacency.js"); // the portal's own rules for which types link
-  const data = await (await fetch("api/graph")).json();
+  const waitNote = document.getElementById("wait");
+  const data = await fetch("api/graph").then(r => r.ok ? r.json() : Promise.reject(new Error(`api/graph ${r.status}`))).catch(e => { waitNote.textContent = "The graph could not be loaded. Reload the page to try again."; throw e; });
+  waitNote.remove();
   const inst = await (await fetch("api/instance")).json().catch(() => ({ test: false }));
   const { Graph } = graphology, FA2 = graphologyLibrary.layoutForceAtlas2;
   const g = new Graph({ type:"undirected" });
