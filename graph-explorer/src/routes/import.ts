@@ -1,4 +1,5 @@
 import { respondOpenSilexErrors } from "../opensilex.ts";
+import { currentSession } from "../session.ts";
 import type { RouteHandler } from "../http.ts";
 import { readZip } from "../import/files.ts";
 import { buildPlan } from "../import/plan.ts";
@@ -33,6 +34,12 @@ export const handleImport: RouteHandler = async (req, res, { pathname, searchPar
     res.writeHead(status, { "Content-Type": "application/json" });
     res.end(JSON.stringify(body));
   };
+  // The whole run uses the token it started with, so one about to expire would stop it halfway.
+  const session = currentSession();
+  if (route === "run" && session && session.expires - Date.now() / 1000 < 15 * 60) {
+    reply(409, { error: "Your PHIS sign-in ends in less than 15 minutes. Log out and in again in PHIS, then import." });
+    return true;
+  }
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {

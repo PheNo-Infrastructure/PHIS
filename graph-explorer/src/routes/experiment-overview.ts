@@ -3,6 +3,7 @@
 import { authedGetOne, authedPost, respondOpenSilexErrors } from "../opensilex.ts";
 import { buildColumns } from "./measurements.ts";
 import type { RouteHandler } from "../http.ts";
+import { accountKey } from "../session.ts";
 
 const enc = encodeURIComponent;
 type Row = { variable: string; date: string; value: unknown; target?: string };
@@ -15,8 +16,8 @@ export async function experimentOverview(experiment: string, variable: string) {
   const unit = await (async () => {
     const u = info?.unit;
     if (!u) return "";
-    if (!unitSymbols.has(u.uri)) unitSymbols.set(u.uri, authedGetOne(`/core/units/${enc(u.uri)}`).then((r) => String(r.result.symbol ?? "")).catch(() => ""));
-    return (await unitSymbols.get(u.uri)!) || (u.name === "Unitless" ? "" : u.name ?? "");
+    if (!unitSymbols.has(accountKey(u.uri))) unitSymbols.set(accountKey(u.uri), authedGetOne(`/core/units/${enc(u.uri)}`).then((r) => String(r.result.symbol ?? "")).catch(() => ""));
+    return (await unitSymbols.get(accountKey(u.uri))!) || (u.name === "Unitless" ? "" : u.name ?? "");
   })();
   const head = { id: variable, name: String(info?.name ?? variable), unit };
   if (!rows.length) return { variable: head, columns: [], plants: [] };

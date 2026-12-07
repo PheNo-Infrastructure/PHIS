@@ -2,6 +2,7 @@
 // (a day, or a day and time when one day has several), one row per variable with its unit. Read-only.
 import { authedGetOne, authedPost, compactUri, respondOpenSilexErrors } from "../opensilex.ts";
 import type { RouteHandler } from "../http.ts";
+import { accountKey } from "../session.ts";
 
 const enc = encodeURIComponent;
 type Row = { variable: string; date: string; value: unknown; target?: string };
@@ -39,7 +40,7 @@ export async function measurementsOf(object: string, experiment: string) {
   // has it (probed 2026-10-05). Units are few and rarely change: each is read once per server run.
   const unitText = async (u?: { uri: string; name?: string }) => {
     if (!u) return "";
-    const key = await compactUri(u.uri);
+    const key = accountKey(await compactUri(u.uri));
     if (!unitSymbols.has(key)) unitSymbols.set(key, authedGetOne(`/core/units/${enc(u.uri)}`).then((r) => String(r.result.symbol ?? "")).catch(() => ""));
     return (await unitSymbols.get(key)!) || (u.name === "Unitless" ? "" : u.name ?? "");
   };

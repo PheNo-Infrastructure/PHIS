@@ -1,4 +1,5 @@
 import { OpenSilexError, authedGet, authedGetOne, authedPost, authedPut, putScientificObject, authedDelete, compactUri, escapeRegex } from "./opensilex.ts";
+import { accountKey } from "./session.ts";
 import { experimentStructure } from "./experiment-structure.ts";
 import { experimentsOfFactor, factorsOf, madeIn } from "./experiment-factors.ts";
 
@@ -659,6 +660,7 @@ const noteText = (d: unknown, max = 80) => { const t = String(d ?? "").replace(/
 const memo = new Map<string, { at: number; p: Promise<unknown> }>();
 // One answer shared by the several groups of a page (they are loaded together), dropped after a few seconds.
 function shortLived<T>(key: string, make: () => Promise<T>): Promise<T> {
+  key = accountKey(key);
   const hit = memo.get(key);
   if (hit && Date.now() - hit.at < 3000) return hit.p as Promise<T>;
   const p = make();
@@ -1728,11 +1730,12 @@ async function setPersonInCharge(deviceId: string, personId: string | null) {
 const sharedCache = new Map<string, { at: number; scan: ReturnType<typeof scanShared> }>();
 export const _resetSharedCacheForTests = () => sharedCache.clear();
 function sharedWith(groupId: string) {
-  const hit = sharedCache.get(groupId);
+  const key = accountKey(groupId);
+  const hit = sharedCache.get(key);
   if (hit && Date.now() - hit.at < 4000) return hit.scan;
   const scan = scanShared(groupId);
-  sharedCache.set(groupId, { at: Date.now(), scan });
-  scan.catch(() => sharedCache.delete(groupId));
+  sharedCache.set(key, { at: Date.now(), scan });
+  scan.catch(() => sharedCache.delete(key));
   return scan;
 }
 async function scanShared(groupId: string) {

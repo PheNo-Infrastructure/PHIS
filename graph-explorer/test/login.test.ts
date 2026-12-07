@@ -111,3 +111,24 @@ test("login: a change still needs the write header", async () => {
     assert.deepEqual(calls, []);
   });
 });
+
+test("login: two accounts never share a cached graph", async () => {
+  const [a, b] = [jwt("a"), jwt("b")];
+  await withLogin((c) => c.url.includes("/vuejs/user_config") ? anonymous(false)
+    : c.url.includes("/core/organisations") ? json(200, { result: c.auth === `Bearer ${a}` ? [{ uri: "phis:org-a", name: "Org of A" }] : [] })
+    : json(200, { result: [] }), async (base) => {
+    const graphAs = async (t: string) => (await nativeFetch(`${base}/api/graph`, { headers: cookie(t) })).text();
+    assert.match(await graphAs(a), /Org of A/);
+    assert.doesNotMatch(await graphAs(b), /Org of A/);
+    assert.match(await graphAs(a), /Org of A/);
+  });
+});
+
+test("login: an import with under 15 minutes left is refused before anything is written", async () => {
+  await withLogin(accepting, async (base, calls) => {
+    const res = await nativeFetch(`${base}/api/import/run`, { method: "POST", headers: { ...cookie(jwt("a", 600)), "X-Graph-Explorer": "1" }, body: "PK" });
+    assert.equal(res.status, 409);
+    assert.equal((await res.json()).error, "Your PHIS sign-in ends in less than 15 minutes. Log out and in again in PHIS, then import.");
+    assert.ok(calls.every((c) => c.url.includes("/vuejs/user_config")));
+  });
+});
