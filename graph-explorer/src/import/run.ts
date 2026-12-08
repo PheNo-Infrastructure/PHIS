@@ -34,7 +34,19 @@ export type Progress = { step: string; done: number; total: number };
 // provenance: one of plan.provenance.options, or newProvenance: a name for a new one; neither = the matched one, else a new
 // one named plan.provenance.defaultName. sensorDevices: sensor -> device uri, needed when the values have 2+ sensors.
 export type Choices = { species?: string; newSpecies?: string; devices?: string[]; person?: string; share?: string; note?: boolean; edits?: Edits; provenance?: string; newProvenance?: string; sensorDevices?: Record<string, string> };
-const ROWS_PER_FILE = 10000; // PHIS's CSV import limit
+// PHIS writes one file as one transaction. phis-test's database (256 MB cache) cancelled one at about 3000 values, and PHIS's
+// own retry then crashes, so the files stay well under that.
+const VALUES_PER_FILE = 2000;
+export function inFiles<T extends unknown[]>(rows: T[]): T[][] {
+  const files: T[][] = [];
+  let size = VALUES_PER_FILE;
+  for (const row of rows) {
+    if (size + row.length > VALUES_PER_FILE) { files.push([]); size = 0; }
+    files[files.length - 1].push(row);
+    size += row.length;
+  }
+  return files;
+}
 const MOTIVATION_DESCRIBING = "http://www.w3.org/ns/oa#describing";
 export async function runImport(files: Files, choices: Choices, progress: (p: Progress) => void = () => {}) {
   // The devices picked in the dialog are also the ones whose facility places the objects (the page sends them as an edit once they change).
@@ -83,14 +95,15 @@ export async function runImport(files: Files, choices: Choices, progress: (p: Pr
   if (blockers.length) throw new OpenSilexError(409, blockers.join(" "));
   const provenanceName = newProvenance || (choices.provenance || plan.provenance.matched ? undefined : plan.provenance.defaultName);
   const makesProvenance = !!(values.length && provenanceName);
-  // One row per object, time and sensor (all its variables); one CSV file, and so one batch in PHIS, per ROWS_PER_FILE rows.
+  // One row per object, time and sensor (all its variables); one CSV file, and so one batch in PHIS, per VALUES_PER_FILE values.
   const rowsOf = new Map<string, typeof values>();
   for (const v of values) {
     const key = JSON.stringify([v.object, v.date, v.metadata?.sensor ?? ""]);
     (rowsOf.get(key) ?? rowsOf.set(key, []).get(key)!).push(v);
   }
   const rowGroups = [...rowsOf.values()];
-  const fileCount = Math.ceil(rowGroups.length / ROWS_PER_FILE);
+  const valueFiles = inFiles(rowGroups);
+  const fileCount = valueFiles.length;
 
   const done = { vocabulary: 0, parts: 0, variables: 0, groups: 0, species: 0, experiment: experiment?.id ?? "", germplasm: 0, codes: 0, factors: 0, levels: 0, objects: 0, reused: 0, filled: 0, placed: 0, provenance: "", values: 0, note: undefined as boolean | undefined };
   const notThere = trial.objects.filter((o) => !experiment?.objects.has(o.name));
@@ -264,8 +277,7 @@ export async function runImport(files: Files, choices: Choices, progress: (p: Pr
       const ofSensor = new Map(await Promise.all([...sensorDevice].map(async ([s, d]) => [s, await expandUri(d)] as const)));
       const sensorOwn = new Set(ofSensor.values()); // on a sensor's row, no sensor's device counts as picked (the review preselects one)
       const variableFull = new Map(await Promise.all([...variableUri].map(async ([n, u]) => [n, await expandUri(u)] as const)));
-      for (let i = 0; i < rowGroups.length; i += ROWS_PER_FILE) {
-        const part = rowGroups.slice(i, i + ROWS_PER_FILE);
+      for (const part of valueFiles) {
         const rows: Row[] = await Promise.all(part.map(async (group) => {
           const own = ofSensor.get(group[0].metadata?.sensor ?? "");
           return {
@@ -275,7 +287,7 @@ export async function runImport(files: Files, choices: Choices, progress: (p: Pr
             values: new Map(group.map((v) => [variableFull.get(v.variable)!, v.value])),
           };
         }));
-        await importDataCsv(dataCsvFiles(rows, ROWS_PER_FILE)[0], done.provenance, done.experiment);
+        await importDataCsv(dataCsvFiles(rows)[0], done.provenance, done.experiment);
         done.values += part.reduce((n, g) => n + g.length, 0);
         tick(`Writing measurements: ${done.values} of ${values.length}`);
       }

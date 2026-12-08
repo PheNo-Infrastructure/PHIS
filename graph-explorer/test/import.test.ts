@@ -5,6 +5,7 @@ import { deflateRawSync } from "node:zlib";
 import { handleRequest, _resetAuthCacheForTests } from "../src/index.ts";
 import { parseCsv, readZip } from "../src/import/files.ts";
 import { dataCsvFiles, importDataCsv, withOffset } from "../src/import/data-csv.ts";
+import { inFiles } from "../src/import/run.ts";
 import { expandUri } from "../src/opensilex.ts";
 
 const nativeFetch = globalThis.fetch;
@@ -1195,4 +1196,14 @@ test("expandUri is compactUri backwards, and leaves a full URI alone", async () 
     globalThis.fetch = nativeFetch;
     _resetAuthCacheForTests();
   }
+});
+
+test("measured values go in small files: PHIS writes one file as one transaction, and a small database cancels a large one", () => {
+  const row = (n: number) => Array.from({ length: n }, () => 0);
+  const rows = Array.from({ length: 100 }, () => row(63));
+  const files = inFiles(rows);
+  assert.deepEqual(files.map((f) => f.length), [31, 31, 31, 7]);
+  assert.deepEqual(files.flat(), rows);
+  assert.deepEqual(inFiles([row(5000), row(1)]).map((f) => f.length), [1, 1], "one row is never split");
+  assert.deepEqual(inFiles([]), []);
 });
