@@ -36,6 +36,28 @@ export function viewingCopy(p) {
 }
 
 // Seen from above (z is up), the highest point winning each pixel; long side `size` pixels.
+// Zooming by k about the cursor: where the picture's middle must move so that what is under the cursor stays there.
+// One axis, in the screen's -1..1.
+export const zoomAbout = (pan, cursor, k) => cursor - (cursor - pan) * k;
+
+// Where the viewer draws a point, in the screen's -1..1: the same sums as its vertex shader. Third value: how near it is.
+export function onScreen([x, y, z], { yaw, pitch, zoom, radius, aspect, panx, pany }) {
+  const a = Math.cos(yaw), b = Math.sin(yaw), e = Math.cos(pitch), f = Math.sin(pitch), qx = a * x - b * y, qy = b * x + a * y;
+  const near = (-e * qy + f * z) / radius, w = 2.6 - near;
+  return [((qx / radius) * 2 * zoom) / aspect / w + panx, (((f * qy + e * z) / radius) * 2 * zoom) / w + pany, near];
+}
+
+// The point the cursor holds in a viewing copy: of those within `reach` pixels, the nearest to the eye. null when none is.
+export function pickPoint(bytes, camera, [cx, cy], width, height, reach = 8) {
+  const v = new DataView(bytes.buffer, bytes.byteOffset);
+  let best = null, nearest = -Infinity;
+  for (let i = 0; i < bytes.length; i += 16) {
+    const point = [v.getFloat32(i, true), v.getFloat32(i + 4, true), v.getFloat32(i + 8, true)], [x, y, near] = onScreen(point, camera);
+    if (near > nearest && Math.hypot(((x - cx) * width) / 2, ((y - cy) * height) / 2) <= reach) { best = point; nearest = near; }
+  }
+  return best;
+}
+
 export function topView(p, size = 1200) {
   const { lo, hi } = scanBounds(p.xyz);
   const dx = hi[0] - lo[0], dy = hi[1] - lo[1], s = (size - 2) / (Math.max(dx, dy) || 1);

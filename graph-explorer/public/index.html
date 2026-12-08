@@ -254,17 +254,28 @@ body:not([data-view="browse"]) #graphPane { display: none; }
 .scan-thumbs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
 .scan-thumbs figure { margin: 0; font-size: 12px; text-align: center; }
 .scan-thumbs img { display: block; max-width: 180px; max-height: 180px; margin: 0 auto 2px; }
-.scan-canvas { width: 100%; height: clamp(200px, 32vh, 420px); background: #141414; border-radius: 6px; cursor: grab; touch-action: none; }
+.scan-canvas { width: 100%; height: clamp(200px, 32vh, 420px); border: 1px solid var(--border); border-radius: 6px; cursor: grab; touch-action: none; }
+.scan-tools { position: absolute; z-index: 1; top: 8px; right: 8px; display: flex; align-items: center; gap: 6px; }
+.scan-bg { width: 24px; height: 24px; padding: 0; border: 1px solid #888; border-radius: 50%; cursor: pointer; background: var(--surface); }
+.scan-bg[data-bg="black"] { background: #141414; }
+.scan-bg[data-bg="white"] { background: #fff; }
+.scan-bg[aria-pressed="true"] { outline: 2px solid var(--accent); outline-offset: 1px; }
 .scan-when { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
 .scan-days { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
 .scan-day[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
-.scan-stage { position: relative; }
+/* The colour is on the box behind the canvas: Edge does not repaint a 3D canvas's own background after full screen. */
+.scan-stage { position: relative; background: var(--surface); border-radius: 6px; }
+[data-background="black"] .scan-stage { background: #141414; }
+[data-background="white"] .scan-stage { background: #fff; }
+.hx-unused, .import-unchanged { margin: 10px 0; }
+.hx-unused > summary, .import-unchanged > summary { cursor: pointer; color: var(--ink-faint); font-size: 13px; }
 .scan-stage canvas { display: block; }
-.scan-full { position: absolute; z-index: 1; top: 8px; right: 8px; display: flex; padding: 6px; cursor: pointer; color: #fff; background: rgba(0, 0, 0, .55); border: 1px solid rgba(255, 255, 255, .35); border-radius: 6px; }
-#scanBox:fullscreen { background: #141414; padding: 0; }
+.scan-held { position: absolute; width: 10px; height: 10px; margin: -7px 0 0 -7px; border: 2px solid #ffb000; border-radius: 50%; pointer-events: none; }
+.scan-full { display: flex; padding: 6px; cursor: pointer; color: #fff; background: rgba(0, 0, 0, .55); border: 1px solid rgba(255, 255, 255, .35); border-radius: 6px; }
+#scanBox:fullscreen { background: var(--surface); padding: 0; }
 #scanBox:fullscreen .scan-stage { position: fixed; inset: 0; }
-#scanBox:fullscreen .scan-canvas { height: 100%; border-radius: 0; }
-#scanBox:fullscreen .scan-days { position: fixed; z-index: 1; top: 10px; left: 10px; right: 60px; margin: 0; }
+#scanBox:fullscreen .scan-canvas { height: 100%; border: 0; border-radius: 0; }
+#scanBox:fullscreen .scan-days { position: fixed; z-index: 1; top: 10px; left: 10px; right: 160px; margin: 0; }
 #scanBox:fullscreen .scan-when { position: fixed; z-index: 1; bottom: 10px; left: 10px; margin: 0; padding: 6px 10px; background: var(--surface); border-radius: 6px; }
 #scanBox:fullscreen > .rel-label, #scanBox:fullscreen > .page-note, #scanBox:fullscreen .scan-download, #scanBox:fullscreen .scan-remove { display: none; }
 .del-files { display: block; margin-top: 8px; }
@@ -2242,6 +2253,8 @@ function navigateTo(newPath) {
 }
 
 function showPath(newPath) {
+  const left = path[path.length - 1];
+  if (left?.type === "experiment") { fromExperiment = left.id; boxPicked.clear(); } // what is opened from here is looked at in this experiment
   clearSearch();
   path = newPath;
   detailPath = []; // a real navigation ends any local detail opened from the tree
@@ -2674,7 +2687,7 @@ function relGroupHtml(rel, { unlinkable = () => false, unlinking = false, withMe
     // Several (an object in several experiments): a list of one row each, and the picked one's box under it. The list keeps a fixed height
     // and gains a find box and a count when it is long; each box is read when picked, so the page stays light however many there are.
     const key = rel.items[0].id + "#" + rel.items.length + "#" + rel.items.at(-1).id;
-    const sel = rel.items.find(x => x.id === boxPicked.get(key)) ?? rel.items[0];
+    const sel = rel.items.find(x => x.id === boxPicked.get(key)) ?? rel.items.find(x => x.id === fromExperiment) ?? rel.items[0];
     if (!sel.groups && !boxFailed.has(sel.id) && owner) loadBox(owner, sel);
     const long = rel.items.length > BOX_ROWS, q = (boxQuery.get(key) ?? "").trim().toLowerCase();
     const sumOf = it => [...(typeof it.name === "string" ? [it.name] : []), ...(it.groups || []).filter(g => g.items.length).map(g => g.items.map(x => x.label).join(", "))].join(" · ");
@@ -2709,6 +2722,7 @@ const plantsView = {}, varFilter = {};
 // An object's "In experiments" list: which experiment is picked and what is typed in the find box (per list), the boxes that could not be read, and the reads in flight.
 const BOX_ROWS = 6; // rows the list shows before it scrolls (and gains a find box)
 const boxPicked = new Map(), boxQuery = new Map(), boxFailed = new Set(), boxLoading = new Set();
+let fromExperiment = null; // the experiment last left: preselected among an object's experiments
 async function loadBox(owner, it) {
   const k = owner.id + "|" + it.id;
   if (boxLoading.has(k)) return;
@@ -2755,15 +2769,18 @@ function plantsBodyHtml(id, st) {
   const f = st.factors.find(x => x.id === view.by);
   if (f) {
     h += `<div class="hx-fac" data-fac="${e(f.id)}">${hxHtml("factor", { id: f.id, label: f.label }, { fac: f.id }, "hx-head")}${e(f.label)} <small>${f.levels.length} level${f.levels.length === 1 ? "" : "s"}</small></span><div class="hx-levels">`;
+    const idle = f.levels.some(l => l.plants.length) ? f.levels.filter(l => !l.plants.length) : []; // all empty = still being set up
+    let unused = "";
     f.levels.forEach(l => {
       const shown = l.plants.filter(hit);
       if (q && !shown.length) return;
       any = any || shown.length > 0;
-      h += `<div class="hx-level" data-level="${e(l.id)}">${hxHtml("level", l, { fac: f.id, factor: f.id }, "hx-head")}${e(l.label.replace(/^[^:]*:\s*/, "Level "))} <small>${q ? `${shown.length} of ${l.plants.length}` : l.plants.length} plants</small></span>${hxPlants(shown, l.id, f.id)}</div>`;
+      const card = `<div class="hx-level" data-level="${e(l.id)}">${hxHtml("level", l, { fac: f.id, factor: f.id }, "hx-head")}${e(l.label.replace(/^[^:]*:\s*/, "Level "))} <small>${q ? `${shown.length} of ${l.plants.length}` : l.plants.length} plants</small></span>${hxPlants(shown, l.id, f.id)}</div>`;
+      if (idle.includes(l)) unused += card; else h += card;
     });
     const unset = f.unset.filter(hit);
     if (unset.length) { any = true; h += `<div class="hx-level"><div class="hx-head" style="cursor:default">(unset) <small>${unset.length} without a level here</small></div>${hxPlants(unset, `${f.id}#unset`, f.id)}</div>`; }
-    h += `</div></div>`;
+    h += `</div>${unused ? `<details class="hx-unused"${view.unused ? " open" : ""}><summary>${idle.length} level${idle.length === 1 ? "" : "s"} of this factor no plant here uses</summary><div class="hx-levels">${unused}</div></details>` : ""}</div>`;
   } else {
     const byId = new Map([...st.factors.flatMap(x => x.levels.flatMap(l => l.plants)), ...st.factors.flatMap(x => x.unset)].map(p => [p.id, p]));
     const all = [...byId.values()].sort((a, b) => natural(a.label, b.label)).filter(hit);
@@ -2774,6 +2791,8 @@ function plantsBodyHtml(id, st) {
   return h + (any ? "" : `<div class="hx-note">No plant matches "${e(view.q)}".</div>`);
 }
 
+// Kept open across the redraws that picking something causes.
+document.addEventListener("toggle", ev => { if (ev.target.matches?.(".hx-unused")) { const node = shownNode(); if (plantsView[node?.id]) plantsView[node.id].unused = ev.target.open; } }, true);
 function plantsTabHtml(id, st) {
   plantsView[id] ??= { by: st.factors[0]?.id ?? "none", q: "" };
   const view = plantsView[id];
@@ -5722,7 +5741,8 @@ function wireImportPage(opts) {
     const kept = Object.fromEntries(ids.map((id) => [id, document.getElementById(id)?.value]));
     const note = document.getElementById("importNote")?.checked;
     importPickedDevices = document.getElementById("importDevice") ? [...document.querySelectorAll("#importDevice [data-id]")].map((c) => c.dataset.id) : null;
-    if (opts.inSetup) paintSetupPlan(out, plan, opts.into); else out.innerHTML = importPlanHtml(plan);
+    const unfolded = out.querySelector(".import-unchanged")?.open;
+    if (opts.inSetup) paintSetupPlan(out, plan, opts.into); else { out.innerHTML = importPlanHtml(plan); foldUnchanged(out, plan, unfolded); }
     if (importScans) { document.getElementById("importFooter")?.before(importScans.section); importScans.planned(plan, !!document.getElementById("importRunBtn")); } // seen before confirming
     for (const id of Object.keys(kept)) { const el = document.getElementById(id); if (el && kept[id] !== undefined && [...(el.options ?? [{ value: kept[id] }])].some((o) => o.value === kept[id])) el.value = kept[id]; }
     if (note !== undefined && document.getElementById("importNote")) document.getElementById("importNote").checked = note;
@@ -5974,6 +5994,28 @@ function wireImportEditing(plan, apply) {
 }
 
 const rawWord = (p, n) => (p.rawFiles.photos ? (n === 1 ? "photo" : "photos") : n === 1 ? "raw file" : "raw files");
+function foldUnchanged(out, p, open) {
+  if (!p.experiment.exists) return;
+  const changes = {
+    // still a question: a device per sensor, or new values with no device or provenance picked for them
+    choices: (p.sensors?.length ?? 0) > 1 || (!!p.measurements?.count && (!startDevices(p.options).length || (p.provenance && !p.provenance.matched))),
+    germplasm: p.germplasm.missing.length || p.germplasm.codes.length,
+    factors: p.factors.some(f => !f.exists || f.newLevels?.length || (f.reuse && !f.reuse.linked)),
+    objects: p.objects.count || p.objects.fills?.count || p.objects.reuse?.count || p.places?.count,
+    variables: p.variables.missing.length || (p.variableGroups ?? []).some(g => !g.exists || g.newMembers),
+    measurements: p.measurements?.count,
+    raw: p.rawFiles?.count,
+  };
+  const same = [...out.querySelectorAll(".import-section[data-section]")].filter(s => s.dataset.section in changes && !changes[s.dataset.section] && !s.querySelector(".import-warning"));
+  if (!same.length) return;
+  const names = same.map(s => s.dataset.section === "choices" ? "the choices (filled in)" : s.querySelector(".h-title")?.firstChild.textContent.trim().toLowerCase());
+  const box = document.createElement("details");
+  box.className = "import-unchanged";
+  box.open = !!open;
+  box.innerHTML = `<summary>Nothing to change in ${escapeHtml(andList(names))}</summary>`;
+  out.querySelector("#importFooter").before(box);
+  box.append(...same);
+}
 function importPlanHtml(p) {
   const list = (names, max = 8) => escapeHtml(names.slice(0, max).join(", ") + (names.length > max ? `, … (${names.length} in all)` : ""));
   const g = p.germplasm;
@@ -6029,7 +6071,7 @@ function importPlanHtml(p) {
     <div data-section="objects" class="import-section${p.objects.count ? " is-new" : ""}">
       <h3><span class="h-title">${escapeHtml(typeName("scientific_object", 2)[0].toUpperCase() + typeName("scientific_object", 2).slice(1))}<small>what you measure: plants, plots, pots, samples</small></span></h3>
       <p>New: ${p.objects.count}${p.objects.kinds.length ? ` (${escapeHtml(andList(p.objects.kinds.map(k => `${k.count} ${k.type}${k.count === 1 ? "" : "s"}`)))})` : ""}${sample ? ` <span class="import-names">(e.g. ${escapeHtml(sample.name)}: ${[sample.germplasm, ...Object.entries(sample.factors).map(([k, v]) => `${k} ${v}`), sample.place ? `at ${sample.place}` : sample.parent && `in ${sample.parent}`].filter(Boolean).map(escapeHtml).join(", ")})</span>` : ""}</p>
-      <div id="importPlaces">${placesHtml(p, importPickedDevices ?? (p.options?.matchedDevice ? [p.options.matchedDevice] : []))}</div>
+      <div id="importPlaces">${placesHtml(p, startDevices(p.options))}</div>
       ${reuseHtml(p)}
       ${p.objects.existing ? `<p>Already in PHIS: ${p.objects.existing}${p.objects.fills.count ? `; fills in what ${p.objects.fills.count} of them lack: ${escapeHtml(andList(fillsText(p.objects.fills.what)))}` : ", nothing to fill in"}.</p>` : ""}
       ${p.objects.conflicts?.count ? `<div class="import-warning">PHIS and the file disagree in ${p.objects.conflicts.count} ${p.objects.conflicts.count === 1 ? "place" : "places"}; PHIS is kept (e.g. ${escapeHtml(p.objects.conflicts.examples.join("; "))}).</div>` : ""}
@@ -6062,7 +6104,8 @@ function importPlanHtml(p) {
 
 // Who made the data and who can see it — all optional. The device is only PRE-selected when its name holds the instrument's
 // own name (and says so); a new experiment stays public unless another choice is made.
-let importPickedDevices = null; // device uris kept across a re-render of the plan; null = start from the matched one
+let importPickedDevices = null; // device uris kept across a re-render of the plan; null = start from the preselected ones
+const startDevices = (o) => importPickedDevices ?? o?.usedDevices ?? (o?.matchedDevice ? [o.matchedDevice] : []);
 const deviceChipHtml = (id, devices) => `<span class="import-chip" data-id="${escapeHtml(id)}">${escapeHtml(devices.find(d => d.id === id)?.label ?? id)}<button type="button" aria-label="Remove">×</button></span>`;
 function importChoicesHtml(p) {
   const o = p.options;
@@ -6072,9 +6115,9 @@ function importChoicesHtml(p) {
     <h3><span class="h-title">Made by${p.experiment.exists ? "" : " and visible to"}<small>so the data can be traced${p.experiment.exists ? "" : " and shared"}</small></span></h3>
     <div class="import-form">
       <span class="import-field-name">Measured with</span>
-      <div class="import-devices" id="importDevice">${(importPickedDevices ?? (o.matchedDevice ? [o.matchedDevice] : [])).map(id => deviceChipHtml(id, o.devices)).join("")}<input id="importDeviceAdd" list="importDeviceList" placeholder="Type to find a device…" autocomplete="off"><datalist id="importDeviceList">${o.devices.map(d => `<option value="${escapeHtml(d.label)}">`).join("")}</datalist></div>
+      <div class="import-devices" id="importDevice">${startDevices(o).map(id => deviceChipHtml(id, o.devices)).join("")}<input id="importDeviceAdd" list="importDeviceList" placeholder="Type to find a device…" autocomplete="off"><datalist id="importDeviceList">${o.devices.map(d => `<option value="${escapeHtml(d.label)}">`).join("")}</datalist></div>
       <p class="import-note">Add every device that made the data, e.g. the scanner and its software. None added = no device.</p>
-      ${o.matchedDevice ? `<p class="import-note">pre-selected because its name holds "${escapeHtml(o.matchedBecause)}", the instrument named in the file</p>` : ""}
+      ${o.usedDevices ? `<p class="import-note">pre-selected: this experiment's values were stored with it</p>` : o.matchedDevice ? `<p class="import-note">pre-selected because its name holds "${escapeHtml(o.matchedBecause)}", the instrument named in the file</p>` : ""}
       ${p.experiment.exists ? "" : `<label for="importShare">Who can see the new experiment</label>
       <select id="importShare"><option value="public">Everyone in PHIS (public)</option><option value="private">Only this app's account (private)</option>${o.groups.map(g => `<option value="${escapeHtml(g.id)}">Only the group ${escapeHtml(g.label)}</option>`).join("")}</select>`}
       ${provenanceHtml(p)}

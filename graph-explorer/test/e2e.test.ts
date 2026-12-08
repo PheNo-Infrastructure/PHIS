@@ -2210,6 +2210,8 @@ test("e2e: the review of an import into an existing experiment names what it fil
     await page.locator(".import-section").first().waitFor();
     const text = (await page.locator("#importPlan").innerText()).replace(/\s+/g, " ");
     assert.match(text, /fills in what 2 of them lack: block \(2\), germplasm \(1\) and factor levels \(2\)/);
+    assert.match(await page.locator(".import-unchanged > summary").innerText(), /^Nothing to change in germplasm and factors/);
+    assert.deepEqual([await page.locator('.import-section[data-section="germplasm"]').isVisible(), await page.locator('.import-section[data-section="objects"]').isVisible()], [false, true]);
   });
 });
 
@@ -2324,7 +2326,7 @@ test("e2e: the import review preselects the general provenance, can name a new o
       await page.goto(base + "/#import");
       await idle(page);
       await page.locator("#importFile").setInputFiles({ name: "x.csv", mimeType: "text/csv", buffer: Buffer.from("unit\n") });
-      await page.locator('[data-section="choices"]').waitFor();
+      await page.locator('[data-section="choices"]').waitFor({ state: "attached" }); // folded away when nothing is left to ask
       await idle(page);
     };
     const provenance = page.locator("#importProvenance"), name = page.locator("#importNewProvenance"), run = page.locator("#importRunBtn");
@@ -5522,6 +5524,10 @@ test("e2e: raw 3D scans: the upload shows which plant gets which picture and sen
     await page.mouse.move(canvas.x + 120, canvas.y + 90, { steps: 5 });
     assert.equal(await page.evaluate(() => document.body.style.userSelect), "", "dragging the view turns it; the page's rectangle select stays out");
     await page.mouse.up();
+    assert.equal(await page.locator("#scanBox").getAttribute("data-background"), "page", "the page's own background unless chosen");
+    await page.locator('#scanBox .scan-bg[data-bg="black"]').click();
+    assert.equal(await page.locator("#scanBox").getAttribute("data-background"), "black");
+    assert.deepEqual(await page.locator("#scanBox").evaluate((b) => [".scan-stage", ".scan-canvas"].map((s) => getComputedStyle(b.querySelector(s)!).backgroundColor)), ["rgb(20, 20, 20)", "rgba(0, 0, 0, 0)"], "behind the canvas, not on it");
     await page.locator("#scanBox .scan-full").click();
     await page.waitForFunction(() => document.fullscreenElement?.id === "scanBox");
     await page.waitForFunction(() => { const r = document.querySelector("#scanBox canvas")!.getBoundingClientRect(); return r.width === innerWidth && r.height === innerHeight; });
@@ -5533,6 +5539,10 @@ test("e2e: raw 3D scans: the upload shows which plant gets which picture and sen
     await page.locator(".box-row", { hasText: "Trial B" }).click();
     await idle(page);
     assert.equal(await page.locator("#scanBox").count(), 0, "scans show only under the experiment they were uploaded to");
+    // from Trial A's page to the object: Trial A is picked, whatever was picked there before
+    await page.evaluate(() => { (0, eval)('path = [path[0], { id: "exp-a", type: "experiment", label: "Trial A" }]'); (0, eval)('openRelatedNode({ id: "so-1", type: "scientific_object", label: "B3-C1" })'); });
+    await idle(page);
+    assert.match(await page.locator('.box-row[aria-selected="true"]').innerText(), /Trial A/);
   });
 });
 
@@ -5574,5 +5584,22 @@ test("e2e: one drop of the instrument's ZIP: the review shows its 3D scans, the 
     await page.locator("#importFooter", { hasText: "3D scans: Done. 1 scan uploaded." }).waitFor();
     assert.equal(await page.locator("#importOpenBtn").count(), 1, "one summary for the whole import");
     assert.deepEqual(sent, ["original so-b", "view so-1", "top so-1", "view so-2", "top so-2"].map((s) => "exp-new " + s));
+  });
+});
+
+test("e2e: levels of a shared factor that no plant here uses fold into one line; a factor with no plants yet shows all its levels", async () => {
+  await withServerAndBrowser(async (base, page) => {
+    await page.goto(base);
+    await idle(page);
+    const render = (used: boolean) => page.evaluate((used) => {
+      (0, eval)('plantsView["x"] = { by: "f", q: "" }');
+      const st = { factors: [{ id: "f", label: "Treatment", unset: [], levels: [
+        { id: "a", label: "Treatment: 15C", plants: used ? [{ id: "p", label: "P1" }] : [] }, { id: "b", label: "Treatment: water", plants: [] }, { id: "c", label: "Treatment: cyano", plants: [] }] }], other: [] };
+      const at = document.createElement("div");
+      at.innerHTML = (window as any).plantsBodyHtml("x", st);
+      return { open: at.querySelectorAll(".hx-fac > .hx-levels > .hx-level").length, folded: at.querySelectorAll(".hx-unused .hx-level").length, line: at.querySelector(".hx-unused summary")?.textContent ?? "" };
+    }, used);
+    assert.deepEqual(await render(true), { open: 1, folded: 2, line: "2 levels of this factor no plant here uses" });
+    assert.deepEqual(await render(false), { open: 3, folded: 0, line: "" });
   });
 });

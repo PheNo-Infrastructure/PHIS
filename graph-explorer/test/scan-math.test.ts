@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ply, tarGz, zip } from "./fixtures/scan-fixtures.ts";
-import { splitByUnit, viewingCopy, topView } from "../src/raw/pointcloud.js";
+import { splitByUnit, viewingCopy, topView, zoomAbout, onScreen, pickPoint } from "../src/raw/pointcloud.js";
 import { untar, splitZip } from "../src/raw/archive.js";
 import "../src/import/instruments/hortcontrol.raw.js";
 import { readZip } from "../src/import/files.ts";
@@ -10,6 +10,23 @@ const two = [{ x: 0, y: 10, z: 0, unit: 7 }, { x: 0, y: 0, z: 0, unit: 6, rgb: [
 
 const planteye = (globalThis as any).RAW_READERS.find((r: any) => r.instrument === "hortcontrol");
 const { parse: parsePly, info: scanName, suggestTarget, partsOf: plantsOf } = planteye;
+
+test("zooming keeps what is under the cursor where it is", () => {
+  // a point drawn at x = k0 * base + pan, with the cursor on it, stays there at any other zoom
+  const base = 0.4, pan = -0.2, cursor = 1 * base + pan;
+  for (const k of [0.5, 1.15, 20]) assert.ok(Math.abs(k * base + zoomAbout(pan, cursor, k) - cursor) < 1e-9);
+});
+
+test("grabbing takes the point under the cursor, the nearest one where several lie there, and none in empty space", () => {
+  const cloud = new Uint8Array(3 * 16), v = new DataView(cloud.buffer);
+  // looking straight down (pitch 90 degrees): the first two lie on top of each other, the second higher
+  [[0, 0, 0], [0, 0, 5], [8, 0, 0]].forEach((p, i) => p.forEach((c, j) => v.setFloat32(i * 16 + j * 4, c, true)));
+  const camera = { yaw: 0, pitch: Math.PI / 2, zoom: 1, radius: 10, aspect: 1, panx: 0, pany: 0 };
+  assert.deepEqual(pickPoint(cloud, camera, [0, 0], 600, 600), [0, 0, 5]);
+  const [x, y] = onScreen([8, 0, 0], camera);
+  assert.deepEqual(pickPoint(cloud, camera, [x, y], 600, 600), [8, 0, 0]);
+  assert.equal(pickPoint(cloud, camera, [-0.9, 0.9], 600, 600), null);
+});
 
 test("parsePly reads points and brightens colours; splitByUnit orders by unit", () => {
   const p = parsePly(ply(two));

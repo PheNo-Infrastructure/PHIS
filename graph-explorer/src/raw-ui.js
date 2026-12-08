@@ -229,18 +229,19 @@ function scansForExperiment(file, experiments) {
 }
 
 // ---------------- viewer ----------------
+const SCAN_BACKGROUNDS = [["page", "Page"], ["black", "Black"], ["white", "White"]];
 function scanViewer(canvas) {
   const gl = canvas.getContext("webgl");
   if (!gl) return null;
   const shader = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; };
   const prog = gl.createProgram();
-  gl.attachShader(prog, shader(gl.VERTEX_SHADER, `attribute vec3 pos; attribute vec4 col; uniform float yaw, pitch, dist, radius, aspect, ndvi, size; varying vec3 v;
+  gl.attachShader(prog, shader(gl.VERTEX_SHADER, `attribute vec3 pos; attribute vec4 col; uniform float yaw, pitch, zoom, radius, aspect, ndvi, size, panx, pany; varying vec3 v;
     void main() {
       float a = cos(yaw), b = sin(yaw), e = cos(pitch), f = sin(pitch);
       vec3 q = vec3(a * pos.x - b * pos.y, b * pos.x + a * pos.y, pos.z);
       vec3 r = vec3(q.x, f * q.y + e * q.z, -e * q.y + f * q.z) / radius;
-      float w = dist - r.z;
-      gl_Position = vec4(r.x * 2.0 / aspect, r.y * 2.0, (w - dist) * w * 0.4, w);
+      float w = 2.6 - r.z; // the camera never moves: zoom magnifies the picture, so no point ends up behind it
+      gl_Position = vec4(r.x * 2.0 / aspect * zoom + panx * w, r.y * 2.0 * zoom + pany * w, -r.z * w * 0.4, w);
       gl_PointSize = size;
       float n = col.a;
       v = ndvi > 0.5 ? mix(vec3(.55, .25, .15), mix(vec3(.9, .85, .2), vec3(.1, .8, .2), clamp(n * 2.0 - 1.0, 0.0, 1.0)), clamp(n * 2.0, 0.0, 1.0)) : col.rgb;
@@ -255,8 +256,8 @@ function scanViewer(canvas) {
     gl.vertexAttribPointer(at, n, type, norm, 16, offset);
   }
   gl.enable(gl.DEPTH_TEST);
-  gl.clearColor(0.08, 0.08, 0.08, 1);
-  let points = 0, radius = 1, yaw = 0, pitch = 0.6, dist = 2.6, ndvi = 0, queued = false;
+  gl.clearColor(0, 0, 0, 0); // the background is the CSS of the box behind
+  let data = null, held = null, points = 0, radius = 1, yaw = 0, pitch = 0.6, zoom = 1, panx = 0, pany = 0, ndvi = 0, queued = false;
   const set = (name, value) => gl.uniform1f(gl.getUniformLocation(prog, name), value);
   const draw = () => {
     if (queued) return;
@@ -266,20 +267,55 @@ function scanViewer(canvas) {
       canvas.width = canvas.clientWidth * devicePixelRatio; canvas.height = canvas.clientHeight * devicePixelRatio;
       gl.viewport(0, 0, canvas.width, canvas.height);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-      for (const [k, v] of Object.entries({ yaw, pitch, dist, radius, ndvi, aspect: canvas.width / canvas.height || 1, size: 1.5 * devicePixelRatio })) set(k, v);
+      // Dots grow with the picture, so a surface is as solid at any zoom.
+      for (const [k, v] of Object.entries({ yaw, pitch, zoom, radius, ndvi, panx, pany, aspect: canvas.width / canvas.height || 1, size: Math.max(1.5 * devicePixelRatio, (zoom * canvas.height) / 900) })) set(k, v);
       gl.drawArrays(gl.POINTS, 0, points);
     });
   };
   new ResizeObserver(() => draw()).observe(canvas); // full screen, or a resized window
-  canvas.addEventListener("pointerdown", (e) => canvas.setPointerCapture(e.pointerId));
+  const camera = () => ({ yaw, pitch, zoom, radius, panx, pany, aspect: canvas.clientWidth / canvas.clientHeight || 1 });
+  const cursor = (e) => [(e.offsetX / canvas.clientWidth) * 2 - 1, 1 - (e.offsetY / canvas.clientHeight) * 2];
+  const mark = canvas.parentElement.querySelector(".scan-held"); // rings the point being held
+  const letGo = () => { held = null; mark.hidden = true; };
+  let from = [0, 0]; // where the pointer last was: a right-drag moves the picture by exactly as much
+  canvas.addEventListener("contextmenu", (e) => e.preventDefault()); // the right button moves the picture
+  canvas.addEventListener("pointerdown", (e) => {
+    canvas.setPointerCapture(e.pointerId);
+    from = [e.clientX, e.clientY];
+    held = e.button === 0 && data && pickPoint(data, camera(), cursor(e), canvas.clientWidth, canvas.clientHeight);
+    if (!held) return;
+    const [x, y] = onScreen(held, camera());
+    mark.style.left = `${(x + 1) * 50}%`; mark.style.top = `${(1 - y) * 50}%`; mark.hidden = false;
+  });
+  canvas.addEventListener("pointerup", letGo);
+  canvas.addEventListener("pointercancel", letGo);
   canvas.addEventListener("pointermove", (e) => {
     if (!e.buttons) return;
+    const [dx, dy] = [e.clientX - from[0], e.clientY - from[1]];
+    from = [e.clientX, e.clientY];
+    if (e.buttons & 2) { panx += (dx * 2) / canvas.clientWidth; pany -= (dy * 2) / canvas.clientHeight; draw(); return; }
+    const before = held && onScreen(held, camera());
     yaw += e.movementX * 0.008; pitch = Math.max(0, Math.min(Math.PI / 2, pitch + e.movementY * 0.008));
+    if (held) { // turn around the held point: move the picture back by as much as the turn moved it
+      const after = onScreen(held, camera());
+      panx += before[0] - after[0]; pany += before[1] - after[1];
+    }
     draw();
   });
-  canvas.addEventListener("wheel", (e) => { e.preventDefault(); dist = Math.max(0.3, Math.min(8, dist * (e.deltaY > 0 ? 1.1 : 0.9))); draw(); }, { passive: false });
+  canvas.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    mark.hidden = true;
+    const was = zoom;
+    zoom = Math.max(0.3, Math.min(40, zoom * (e.deltaY > 0 ? 1 / 1.15 : 1.15)));
+    const [x, y] = cursor(e);
+    panx = zoomAbout(panx, x, zoom / was);
+    pany = zoomAbout(pany, y, zoom / was);
+    draw();
+  }, { passive: false });
+  canvas.addEventListener("dblclick", () => { yaw = 0; pitch = 0.6; zoom = 1; panx = pany = 0; draw(); }); // back to the whole plant
   return {
     show(bytes) {
+      data = bytes;
       gl.bufferData(gl.ARRAY_BUFFER, bytes, gl.STATIC_DRAW);
       points = bytes.length / 16;
       const f = new DataView(bytes.buffer, bytes.byteOffset);
@@ -312,9 +348,9 @@ async function loadScans(item) {
     <p class="page-note scan-label"></p>
     <div class="scan-when"><a class="btn small scan-download" download>Download the original</a> <button type="button" class="btn small scan-remove">Remove this scan…</button>
       ${viewable ? `<label><input type="checkbox" class="scan-ndvi"> Colour by NDVI</label>` : ""}</div>
-    ${viewable ? `<div class="scan-stage"><canvas class="scan-canvas" aria-label="3D view of the scan: drag to rotate, scroll to zoom"></canvas>
-      <button type="button" class="scan-full" aria-label="Full screen" title="Full screen"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg></button></div>
-    <p class="page-note">Drag to rotate, scroll to zoom.</p>` : `<p class="page-note">The 3D views are on its plants.</p>`}`;
+    ${viewable ? `<div class="scan-stage"><canvas class="scan-canvas" aria-label="3D view of the scan: drag to rotate, right-drag to move, scroll to zoom, double-click to reset"></canvas><span class="scan-held" hidden></span>
+      <div class="scan-tools">${SCAN_BACKGROUNDS.map(([id, name]) => `<button type="button" class="scan-bg" data-bg="${id}" title="${name} background" aria-label="${name} background"></button>`).join("")}<button type="button" class="scan-full" aria-label="Full screen" title="Full screen"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg></button></div></div>
+    <p class="page-note">Drag to rotate (grab a point to turn around it), right-drag to move, scroll to zoom, double-click to reset.</p>` : `<p class="page-note">The 3D views are on its plants.</p>`}`;
   const q = (s) => at.querySelector(s);
   const viewer = viewable ? scanViewer(q(".scan-canvas")) : null;
   let shown = 0, current = scans.length - 1;
@@ -339,6 +375,12 @@ async function loadScans(item) {
     if (b) { current = Number(b.dataset.scan); show(); }
   });
   q(".scan-ndvi")?.addEventListener("change", (e) => viewer?.colourByNdvi(e.target.checked));
+  const background = (bg) => {
+    at.dataset.background = bg;
+    at.querySelectorAll(".scan-bg").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.bg === bg)));
+  };
+  background(localStorage.getItem("scanBackground") ?? "page");
+  at.querySelectorAll(".scan-bg").forEach((b) => b.addEventListener("click", () => { localStorage.setItem("scanBackground", b.dataset.bg); background(b.dataset.bg); }));
   q(".scan-full")?.addEventListener("click", () => (document.fullscreenElement ? document.exitFullscreen() : at.requestFullscreen()));
   at.onfullscreenchange = () => {
     const full = q(".scan-full"), name = document.fullscreenElement === at ? "Exit full screen" : "Full screen";
