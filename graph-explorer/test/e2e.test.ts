@@ -57,6 +57,7 @@ async function withServerAndBrowser(fn: (base: string, page: import("playwright"
   const page = await context.newPage();
   if (process.env.E2E_TIMEOUT_MS) page.setDefaultTimeout(Number(process.env.E2E_TIMEOUT_MS)); // a short wait when classifying failures
   await page.addInitScript(() => { try { localStorage.setItem("showTree", "1"); } catch {} }); // the selection tree pane is hidden by default
+  await page.addInitScript(() => { try { if (!localStorage.getItem("selOpen")) localStorage.setItem("selOpen", "1"); } catch {} }); // the selection window, as someone who keeps it open
   await page.addInitScript(COUNT_PENDING);
   // The embedded graph would otherwise read the real /api/graph (live PHIS, cached in the server process): once an earlier test had filled that cache, its legend showed up in the Selection pane and moved every button below it.
   // An empty graph by default; a test that needs a graph registers its own route afterwards (the last route wins).
@@ -1044,7 +1045,7 @@ test("e2e: relation chips of a resource's page: Shift+click picks the range, a b
     // a box over chips 1-2 replaces; Ctrl adds; Alt removes
     const boxOver = async (a: number, b: number, mods: string[] = []) => {
       const ra = (await chip(a).boundingBox())!, rb = (await chip(b).boundingBox())!;
-      const x0 = Math.min(ra.x, rb.x) - 6, x1 = Math.max(ra.x + ra.width, rb.x + rb.width) + 6, y0 = Math.min(ra.y, rb.y) - 5, y1 = Math.max(ra.y + ra.height, rb.y + rb.height) + 5;
+      const x0 = Math.min(ra.x, rb.x) - 3, x1 = Math.max(ra.x + ra.width, rb.x + rb.width) + 3, y0 = Math.min(ra.y, rb.y) - 5, y1 = Math.max(ra.y + ra.height, rb.y + rb.height) + 5;
       for (const m of mods) await page.keyboard.down(m);
       await page.mouse.move(x1, y1); await page.mouse.down(); await page.mouse.move(x0, y0, { steps: 6 }); await page.mouse.up();
       for (const m of mods) await page.keyboard.up(m);
@@ -4400,7 +4401,7 @@ test("e2e: overview shows the import card and the trials; the arrow opens one in
     await page.locator("#pageBody .row", { hasText: "Barley 2024" }).click();
     await page.waitForFunction(() => document.body.dataset.view === "browse");
     assert.match(await page.locator(".crumbs").textContent() ?? "", /Barley 2024/);
-    assert.equal(await page.locator("#selectionPane").isVisible(), true);
+    assert.equal(await page.locator("#selectionPane").isVisible(), false, "no window while nothing is selected");
   });
 });
 
@@ -5601,5 +5602,40 @@ test("e2e: levels of a shared factor that no plant here uses fold into one line;
     }, used);
     assert.deepEqual(await render(true), { open: 1, folded: 2, line: "2 levels of this factor no plant here uses" });
     assert.deepEqual(await render(false), { open: 3, folded: 0, line: "" });
+  });
+});
+
+test("e2e: Browse: an opened item with nothing under it gives the list's column to its detail; a category and a search keep it", async () => {
+  await withServerAndBrowser(async (base, page) => {
+    await page.setViewportSize({ width: 1280, height: 600 });
+    await page.goto(base + "/#browse");
+    await idle(page);
+    const widths = () => page.evaluate(() => ["#explorerPane", "#detailPane"].map((s) => Math.round(document.querySelector(s)!.getBoundingClientRect().width)));
+    const [list, detail] = await widths();
+    assert.ok(list > 0 && detail > 0, "the list shows at the top of the menu");
+    await page.evaluate(() => (0, eval)('openRelatedNode({ id: "nothing-under-it", type: "scientific_object", label: "B3-C1" })'));
+    await idle(page);
+    const [gone, wide] = await widths();
+    assert.deepEqual([gone, wide > detail + list - 5], [0, true]);
+    await typeSearch(page, "zzz");
+    assert.ok((await widths())[0] > 0, "search results need the list");
+  });
+});
+
+test("e2e: Browse: the selection has a button that appears with a selection, a window that opens from it, and \"+ New\" sits above a category's list", async () => {
+  await withServerAndBrowser(async (base, page) => {
+    await page.addInitScript(() => localStorage.setItem("selOpen", "0"));
+    await page.goto(base + "/#browse");
+    await idle(page);
+    const shown = () => Promise.all(["#selButton", "#selectionPane"].map((s) => page.locator(s).isVisible()));
+    assert.deepEqual(await shown(), [false, false]);
+    await page.evaluate(() => (0, eval)('selection.set("so-1", { id: "so-1", type: "scientific_object", label: "B3-C1" }); renderSelectionList(); renderActionbar()'));
+    assert.deepEqual(await shown(), [true, false], "closed until asked for");
+    assert.equal(await page.locator("#selButton").innerText(), "1 selected");
+    await page.locator("#selButton").click();
+    assert.deepEqual(await shown(), [true, true]);
+    await page.evaluate(() => (0, eval)('selection.clear(); renderSelectionList(); path = [path[0], { id: "cat-experiments", type: "category", label: "Experiments" }]; refreshLeftPane(); renderActionbar()'));
+    assert.deepEqual(await shown(), [false, false]);
+    assert.equal(await page.locator("#explorerPane > #actionbar #newStandaloneBtn").isVisible(), true);
   });
 });

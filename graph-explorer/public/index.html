@@ -62,11 +62,12 @@ button { font-family: inherit; }
 .app {
   max-width: 1760px;
   margin: 0 auto;
-  padding: 28px 24px 64px;
+  padding: 10px 24px 64px;
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 10px;
 }
+* { scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
 
 .masthead {
   display: flex;
@@ -180,17 +181,30 @@ body[data-view="browse"] #pagePane { display: none; }
 .graph-info .verdict.later { border-color: #d08a2e; background: rgba(208,138,46,.14); }
 .graph-info ul { padding-left: 16px; margin: 6px 0; } .graph-info li a { color: var(--accent); cursor: pointer; }
 #graphPane iframe { display: block; width: 100%; height: min(640px, calc(100vh - 80px)); border: 0; }
-/* Browse: the graph sits under the list and detail, and the Selection pane runs down beside both and follows the screen, so linking never needs a scroll back up.
+.graph-body { display: flex; }
+.graph-body iframe { flex: 1; min-width: 0; }
+.graph-body .graph-info { flex: none; width: 300px; max-height: min(640px, calc(100vh - 80px)); overflow: auto; border-top: 0; border-left: 1px solid var(--border); }
+.graph-body .graph-info[hidden] { display: none; }
+@media (max-width: 760px) { .graph-body { flex-direction: column; } .graph-body .graph-info { width: auto; border-left: 0; } }
+#selButton[hidden] { display: none; }
+@media (max-width: 760px) { #selButton { display: none; } }
+body:not([data-view="browse"]) #selButton { display: none; }
+#selButton { position: fixed; right: 20px; bottom: 18px; z-index: 16; padding: 9px 16px; border-radius: 99px; border: 1px solid var(--accent); background: var(--accent); color: var(--accent-ink); font: inherit; font-weight: 600; cursor: pointer; box-shadow: 0 4px 14px rgba(0,0,0,.2); }
+/* Browse: the graph sits under the list and detail. The selection is a window over the page, opened by the button at the
+   bottom right that appears when there is a selection (or a question), so nothing on the page moves.
    The detail scrolls inside its pane instead of pushing the graph away. */
 @media (min-width: 761px) {
   body[data-view="browse"] #explorerPane { grid-column: 1; grid-row: 1; }
-  body[data-view="browse"] #detailPane { grid-column: 2; grid-row: 1; }
-  body[data-view="browse"] #explorerPane, body[data-view="browse"] #detailPane { height: min(62vh, 620px); display: flex; flex-direction: column; } /* a fixed height: what is opened scrolls inside, so the graph below never moves */
+  body[data-view="browse"] #detailPane { grid-column: 2 / 4; grid-row: 1; }
+  body[data-view="browse"] #explorerPane, body[data-view="browse"] #detailPane { height: clamp(340px, calc(100vh - 140px), 900px); display: flex; flex-direction: column; } /* a fixed height: what is opened scrolls inside, so the graph below never moves */
   body[data-view="browse"] #detailPane .detail-body, body[data-view="browse"] #explorerPane .rowlist { flex: 1 1 auto; min-height: 0; max-height: none; overflow: auto; }
-  body[data-view="browse"] #graphPane { grid-column: 1 / 3; grid-row: 2; }
-  body[data-view="browse"] #selectionPane { grid-column: 3; grid-row: 1 / span 2; position: sticky; top: 12px; align-self: start; max-height: calc(100vh - 24px); display: flex; flex-direction: column; }
+  body[data-view="browse"] #graphPane { grid-column: 1 / 4; grid-row: 2; }
+  body[data-view="browse"] #selectionPane { display: none; position: fixed; right: 20px; bottom: 66px; z-index: 15; width: 360px; max-height: min(70vh, 640px); flex-direction: column; box-shadow: 0 8px 30px rgba(0,0,0,.22); }
+  body[data-view="browse"].sel-open #selectionPane { display: flex; }
   body[data-view="browse"] #selectionPane .sel-list { flex: 0 1 auto; min-height: 0; }
-  body[data-view="browse"] #selectionPane .graph-info { flex: 1 1 auto; min-height: 0; overflow: auto; }
+  /* an opened item with nothing under it gives the list's column to its detail */
+  body[data-view="browse"] #explorerPane.bare { display: none; }
+  body[data-view="browse"] #explorerPane.bare + #detailPane { grid-column: 1 / 4; }
 }
 body:not([data-view="browse"]) #graphPane { display: none; }
 
@@ -254,7 +268,7 @@ body:not([data-view="browse"]) #graphPane { display: none; }
 .scan-thumbs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
 .scan-thumbs figure { margin: 0; font-size: 12px; text-align: center; }
 .scan-thumbs img { display: block; max-width: 180px; max-height: 180px; margin: 0 auto 2px; }
-.scan-canvas { width: 100%; height: clamp(200px, 32vh, 420px); border: 1px solid var(--border); border-radius: 6px; cursor: grab; touch-action: none; }
+.scan-canvas { width: 100%; height: clamp(240px, 50vh, 520px); border: 1px solid var(--border); border-radius: 6px; cursor: grab; touch-action: none; }
 .scan-tools { position: absolute; z-index: 1; top: 8px; right: 8px; display: flex; align-items: center; gap: 6px; }
 .scan-bg { width: 24px; height: 24px; padding: 0; border: 1px solid #888; border-radius: 50%; cursor: pointer; background: var(--surface); }
 .scan-bg[data-bg="black"] { background: #141414; }
@@ -285,14 +299,17 @@ body:not([data-view="browse"]) #graphPane { display: none; }
 /* ---------- top bar: search + breadcrumb ---------- */
 .topbar {
   display: flex;
-  flex-direction: column;
-  gap: 10px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 18px;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 12px 14px;
+  padding: 6px 14px;
 }
+.topbar .crumbs { border-top: 0; padding-top: 0; }
 .searchrow {
+  flex: 1 1 260px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1140,6 +1157,9 @@ label[data-tip]:hover::after { content: attr(data-tip); position: absolute; left
 #selectionPane .selection-summary { flex-basis: 100%; }
 /* …and open downward, so the list and the question they answer stay readable above them. */
 #selectionPane .newmenu-list { z-index: 30; bottom: auto; top: calc(100% + 6px); }
+#explorerPane:has(> .actionbar) { overflow: visible; }
+#explorerPane > .actionbar .selection-summary { display: none; }
+#explorerPane > .actionbar .newmenu-list { z-index: 30; right: auto; left: 0; bottom: auto; top: calc(100% + 6px); }
 /* …unless the window has no room below (flipIfCramped), so no item sits off-screen. */
 #selectionPane .newmenu.up .newmenu-list { top: auto; bottom: calc(100% + 6px); }
 #treePane .rowlist { max-height: 360px; overflow: auto; }
@@ -1154,11 +1174,11 @@ label[data-tip]:hover::after { content: attr(data-tip); position: absolute; left
   </div>
 
   <div class="topbar">
+    <div class="crumbs" id="crumbs"></div>
     <div class="searchrow">
       <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><circle cx="7" cy="7" r="5.2" stroke="currentColor" stroke-width="1.4"/><path d="M11 11L14.2 14.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
       <input type="text" id="searchInput" placeholder="Search experiments, scientific objects, germplasm&hellip;" aria-label="Search">
     </div>
-    <div class="crumbs" id="crumbs"></div>
   </div>
 
   <div class="workspace">
@@ -1179,6 +1199,7 @@ label[data-tip]:hover::after { content: attr(data-tip); position: absolute; left
     </section>
 
     <!-- What's gathered, and what can be done with it (selection-first design, 2026-09-29). -->
+    <button type="button" id="selButton" aria-controls="selectionPane" aria-expanded="false" hidden></button>
     <section class="pane" id="selectionPane" aria-label="Selection">
       <div class="pane-head">
         <h2>Selection</h2>
@@ -1186,14 +1207,13 @@ label[data-tip]:hover::after { content: attr(data-tip); position: absolute; left
         <button class="btn ghost small" id="selClear" hidden>Clear</button>
       </div>
       <div class="sel-list" id="selList"></div>
-      <div class="graph-info" id="graphInfo" hidden></div>
       <div class="actionbar" id="actionbar"></div>
     </section>
 
     <!-- The graph of the structure layer, under the list and detail: a quick scroll down. The Selection pane runs down beside it. It loads when it comes into view. -->
     <section class="pane" id="graphPane" aria-label="Graph">
       <div class="pane-head"><h2>Graph</h2><span class="pane-count">click opens, ctrl+click selects, drag a box to select</span></div>
-      <iframe src="graph?embed=1" loading="lazy" title="Graph of the structure layer"></iframe>
+      <div class="graph-body"><iframe src="graph?embed=1" loading="lazy" title="Graph of the structure layer"></iframe><div class="graph-info" id="graphInfo" hidden></div></div>
     </section>
   </div>
 
@@ -1554,6 +1574,8 @@ const EMPTY_HINTS = {
   "cat-documents": "PHIS holds no documents yet, and this app doesn't manage them. Look in PHIS if you expect some.",
 };
 function renderRows() {
+  const at = currentPane();
+  document.getElementById("explorerPane").classList.toggle("bare", !search && at.id !== "root" && at.type !== "category" && !itemsForPane().length);
   if (search) return renderSearchRows();
   const items = itemsForPane();
   const p = currentPane();
@@ -2824,7 +2846,7 @@ function overviewHtml(node) {
       ${objectCount(st) ? `<button class="go-plants go-all" title="Chart every variable across all ${objectCount(st)} objects, no picking needed">Chart all objects ›</button>` : ""}
       ${st.variables.length > shown.length ? `<button class="go-plants go-vars" title="All variables, with a filter">Show all ${st.variables.length} ›</button>` : ""}
       ${distributionsHtml(st)}
-      <details class="how-charts"><summary>How charts work</summary><p>Pick variables (or a distribution) here or on the Variables tab, and plants, levels or whole factors below or on the Plants tab — ctrl-click, shift-click or drag — then press <b>Show chart grid</b> in the bar. Each factor becomes a row with a chart per level; plants picked inside a level overlay in that level's chart; single plants get their own chart. Page through variables at the top of the grid; click a chart for its numbers.</p></details></div>`;
+      <details class="how-charts"><summary>How charts work</summary><p>Pick variables (or a distribution) here or on the Variables tab, and plants, levels or whole factors below or on the Plants tab — ctrl-click, shift-click or drag — then press <b>Show chart grid</b> in the selection window (the button at the bottom right). Each factor becomes a row with a chart per level; plants picked inside a level overlay in that level's chart; single plants get their own chart. Page through variables at the top of the grid; click a chart for its numbers.</p></details></div>`;
   }
   if (st.factors.length) {
     h += `<div class="rel-group"><div class="rel-label">Factors</div>` + st.factors.map(f => `<div class="ov-fac" data-fac="${e(f.id)}">
@@ -4982,8 +5004,28 @@ function wireLinkMenu(buttonId, onOpen) {
   document.addEventListener("click", () => linkMenu.classList.remove("open"), { once: true });
 }
 
+// The selection window opens from its button and stays as it was left; a question that needs an answer opens it.
+let selOpen = localStorage.getItem("selOpen") === "1";
+function syncSelectionWindow() {
+  const question = !!(experimentChoice || carryOverOffer), pane = currentPane();
+  const alone = !selection.size && !question && pane.type === "category" && !!CREATABLE[TYPE_FOR_CATEGORY[pane.id]];
+  const home = document.getElementById(alone ? "explorerPane" : "selectionPane");
+  if (els.actionbar.parentElement !== home) home.insertBefore(els.actionbar, alone ? els.rowlist : null);
+  const button = document.getElementById("selButton"), wanted = selection.size > 0 || question;
+  button.hidden = !wanted;
+  button.textContent = selection.size ? `${selection.size} selected` : "Question";
+  const open = wanted && (selOpen || question);
+  document.body.classList.toggle("sel-open", open);
+  button.setAttribute("aria-expanded", String(open));
+}
+document.getElementById("selButton").addEventListener("click", () => {
+  selOpen = !document.body.classList.contains("sel-open");
+  localStorage.setItem("selOpen", selOpen ? "1" : "0");
+  syncSelectionWindow();
+});
 function renderActionbar() {
   scheduleUrl();
+  syncSelectionWindow();
   const bar = els.actionbar;
   // The popover is rebuilt below, so a mode left over from one closed with × must not leak
   // into linkPickerCandidatesByType's normal "Link existing…" answer.
