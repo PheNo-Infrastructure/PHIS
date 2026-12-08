@@ -1,6 +1,6 @@
 # Raw 3D scans in PHIS and the portal
 
-Status: design, awaiting approval.
+Status: approved 2026-12-08 (the owner delegated the open calls).
 
 ## Why
 
@@ -15,10 +15,10 @@ should live in PHIS and be easy to look at.
 
 ## Non-goals
 
-- A 3D viewer inside PHIS, or any PHIS patch.
-- Measuring, segmenting or processing point clouds.
-- Files of 100 MiB or more (PHIS refuses them; raising that limit is a separate OpenSILEX patch).
-- Creating experiments or blocks from scans.
+- A 3D viewer inside PHIS, or any PHIS patch in this step.
+- Measuring, segmenting or processing point clouds. Splitting by the scanner's own `unit_id` is not segmentation.
+- Files of 100 MiB or more. PHIS refuses them; raising that limit is the next step, a separate OpenSILEX patch.
+- Creating experiments or objects from scans.
 
 ## Anti-goals
 
@@ -50,37 +50,48 @@ should live in PHIS and be easy to look at.
 
 ### What PHIS stores, per scan
 
-Three data files, all with target = the block, date = scan time, the experiment and one general provenance.
+| File | Target | Type | Content |
+|---|---|---|---|
+| original | the object that was scanned | `vocabulary:Datafile` | the PLY, byte for byte; sha256 in `metadata` |
+| viewing copy | each plant, or the scanned object | `vocabulary:Datafile` | 16 bytes a point: x, y, z (float32, centred), r, g, b, NDVI (bytes) |
+| top view | same as the viewing copy | PHIS's image type | PNG from above, highest point per pixel, long side 1200 px |
 
-| File | Type | Content |
-|---|---|---|
-| original | `vocabulary:Datafile` | the PLY, byte for byte; sha256 in `metadata` |
-| viewing copy | `vocabulary:Datafile` | 16 bytes a point: x, y, z (float32, centred), r, g, b, NDVI (bytes) |
-| top view | PHIS's image type | PNG from above, highest point per pixel, long side 1200 px |
+All carry the scan time, the experiment, one general provenance, and `metadata` saying which of the three they are and
+which scan they belong to. Colours in the copy and picture are brightened (gamma 0.5); the original is untouched. No new
+ontology class.
 
-`metadata` says which of the three a file is and which scan it belongs to. Colours in the copy and picture are
-brightened (gamma 0.5), because the camera values are nearly black; the original is untouched. No new ontology class.
+A scan is split by plant only when the `unit_id` values in the file pair one to one with the plants of the scanned
+object (ascending `unit_id` = ascending column; seen to hold in one trial, 49 of 50 scans). Otherwise the copy and
+picture go on the scanned object.
+
+### Keeping the layout replaceable
+
+- One module holds the layout rule (file name -> scanned object, `unit_id` -> plant). Storage and viewer know nothing
+  about blocks and work for any object type.
+- The preview suggests an object per file and the user can change it.
+- Originals are never altered, so copies and pictures can be remade from them.
 
 ### Upload (portal, on the Import page)
 
 1. Pick the experiment and the archive.
-2. The browser unpacks it, checks each file against `sha256.txt` and lists: file, matched block, scan time, status.
-   The leading number matches the block named "Block <n>"; an unmatched file can be assigned by hand.
-3. Confirm. The browser makes the viewing copy and picture and sends one scan at a time, with progress.
+2. The browser unpacks it, checks each file against `sha256.txt` and lists: file, suggested object, plants found, scan
+   time, status. The top views are shown before confirming, so a wrong pairing is visible.
+3. Confirm. The browser sends one scan at a time, with progress.
 
-- A scan already stored (same block and time) is skipped, so running it again finishes an interrupted upload.
+- A file already stored (same target, time and kind) is skipped, so running it again finishes an interrupted upload.
 - A file of 100 MiB or more, or with a wrong checksum, is listed and left out. The rest go through.
 - The work happens in the browser, so the server never holds the whole archive.
 - Raise the request limit on both portal ingresses to cover one 100 MiB file.
 
-### Viewing (portal, the block's page)
+### Viewing (portal, the object's page)
 
-3D view (drag, scroll, colour or NDVI), a date slider, and "Download original". It loads the viewing copy of the
-selected date only. Plain WebGL, no library. From PHIS, the existing "Data portal" button already opens the same block.
+3D view (drag, scroll, colour or NDVI), a date slider, and "Download original" where the object has one. It loads the
+viewing copy of the selected date only. Plain WebGL, no library. From PHIS, the existing "Data portal" button already
+opens the same object.
 
 ### Deleting
 
-- The block page can remove one scan (its three files), after a confirmation.
+- The object page can remove one scan (all its files), after a confirmation.
 - Experiment delete counts scans in its preview. With scans present it refuses, before writing anything, unless a
   separate "also delete the N raw scans" box is ticked.
 - Without this, today's experiment delete would remove the measured values and then stop at the blocks.
@@ -89,8 +100,8 @@ selected date only. Plain WebGL, no library. From PHIS, the existing "Data porta
 
 - On phis-test, the sample archive uploads and a second run uploads nothing.
 - A downloaded original has the same sha256 as the file in the archive.
-- PHIS's "display image" shows the top view of a scan.
-- The block page shows the largest scan and switches date.
+- PHIS's "display image" shows a plant's top view.
+- A plant's page shows its own 3D view and switches date; the block's page offers the original.
 - Experiment delete refuses with scans, and removes everything with the box ticked.
 
 ## Left to the builder
