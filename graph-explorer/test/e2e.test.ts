@@ -5502,6 +5502,7 @@ test("e2e: raw 3D scans: the upload shows which plant gets which picture and sen
 
     const box = (id: string, label: string) => ({ id, type: "experiment", label, name: "B3-C1", groups: [] });
     await page.route("**/api/node-detail*", (r) => r.fulfill(json({ uri: "so-1", actions: [], relations: [{ label: "In experiments", field: "experiment", items: [box("exp-a", "Trial A"), box("exp-b", "Trial B")] }] })));
+    await page.route("**/api/photos?**", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ photos: r.request().url().includes("experiment=exp-a") ? [{ id: "ph1", name: "0_0.jpg", date: "2026-01-02T00:00:00Z", view: "RGB" }] : [] }) }));
     await page.route("**/api/scans?object=*", (r) => r.fulfill(json({ scans: new URL(r.request().url()).searchParams.get("experiment") !== "exp-a" ? []
       : [1, 2].map((d) => ({ scan: "3_" + d, date: "2026-01-0" + d + "T10:00:00Z", experiment: "exp-a", scanned: "so-b", view: "v" + d, original: "o" + d })) })));
     await page.route("**/api/scans/content*", (r) => r.fulfill({ status: 200, contentType: "application/octet-stream", body: Buffer.alloc(new URL(r.request().url()).searchParams.get("id") === "v2" ? 32 : 16) }));
@@ -5511,6 +5512,7 @@ test("e2e: raw 3D scans: the upload shows which plant gets which picture and sen
     assert.equal(await page.locator("#scanBox canvas").count(), 1);
     assert.match((await page.locator(".scan-download").getAttribute("href"))!, /id=o2$/);
     assert.deepEqual(await page.locator("#scanBox .scan-day").allInnerTexts(), ["1 Jan", "2 Jan"], "one button per scan date");
+    await page.locator("[data-photo-exp] figcaption", { hasText: "RGB · 0_0.jpg" }).waitFor();
     await page.locator("#scanBox .scan-day", { hasText: "1 Jan" }).click();
     await page.locator("#scanBox .scan-label", { hasText: "1 points" }).waitFor();
     await page.locator("#scanBox canvas").scrollIntoViewIfNeeded();

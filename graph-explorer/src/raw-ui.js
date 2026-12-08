@@ -1,5 +1,5 @@
-// The two places raw 3D scans show in the page (inlined into it, after scan-math.js): the Import page, and the viewer on a
-// scientific object's page.
+// Where raw files show in the page (inlined into it, after raw/*.js and the instruments' *.raw.js): the Import
+// page (large 3D scans), and a scientific object's page (3D viewer, photos). What differs between scanners is the reader's.
 
 const SCAN_MAX = 104857600; // PHIS refuses a file this big or bigger
 const scanErr = async (res) => (await res.json().catch(() => ({}))).error || `PHIS answered ${res.status}`;
@@ -34,6 +34,7 @@ function newScanSection(note) {
 // First pass over the archives: what is in them, checked, with a picture of the latest scan of each block.
 async function readScanArchives(archives, say) {
   const found = [], sums = new Map(), samples = new Map(), bad = [];
+  let reader = null; // one export, one scanner: the first whose files these are
   for (const open of archives) {
     for await (const f of untar(open())) {
       const base = f.name.split("/").pop();
@@ -44,17 +45,19 @@ async function readScanArchives(archives, say) {
         }
         continue;
       }
-      if (!/\.ply$/i.test(base)) continue;
-      const s = scanName(f.name);
-      if (!s) { bad.push(`${base}: the name isn't <block>_<date>T<time>_full.ply`); continue; }
+      const its = RAW_READERS.find((r) => r.file.test(base));
+      if (!its) continue;
+      reader ??= its;
+      const s = reader.info(f.name);
+      if (!s) { bad.push(`${base}: ${reader.badName}`); continue; }
       if (f.bytes.length >= SCAN_MAX) { bad.push(`${base}: ${Math.round(f.bytes.length / 1e6)} MB, PHIS takes files under 100 MB`); continue; }
       found.push({ ...s, base, sha256: await sha256Hex(f.bytes) });
       say(`Reading the scans… ${found.length}`);
-      // The latest scan of each block is the one shown: its plants are the easiest to recognise.
-      if (!samples.has(s.block) || samples.get(s.block).date < s.date) {
+      // The latest scan of each group is the one shown: its plants are the easiest to recognise.
+      if (!samples.has(s.group) || samples.get(s.group).date < s.date) {
         try {
-          const ply = parsePly(f.bytes);
-          samples.set(s.block, { date: s.date, whole: topPng(ply, 360).toDataURL(), parts: splitByUnit(ply).map((p) => topPng(p, 120).toDataURL()) });
+          const cloud = reader.parse(f.bytes);
+          samples.set(s.group, { date: s.date, whole: topPng(cloud, 360).toDataURL(), parts: splitByUnit(cloud).map((p) => topPng(p, 120).toDataURL()) });
         } catch (err) { found.pop(); bad.push(`${base}: ${err.message}`); }
       }
     }
@@ -64,9 +67,9 @@ async function readScanArchives(archives, say) {
     if (listed && listed !== s.sha256) bad.push(`${s.base}: does not match its checksum in sha256.txt`);
     return !listed || listed === s.sha256;
   });
-  if (!scans.length) throw new Error(bad.length ? `No scan can be uploaded. ${bad[0]}` : "No .ply scans in that archive.");
-  const blocks = [...samples.keys()].filter((b) => scans.some((s) => s.block === b)).sort((a, b) => a - b);
-  return { scans, samples, bad, blocks, checked: scans.filter((s) => sums.has(s.base)).length };
+  if (!scans.length) throw new Error(bad.length ? `No scan can be uploaded. ${bad[0]}` : "No scans of a known instrument in that archive.");
+  const groups = [...samples.keys()].filter((g) => scans.some((s) => s.group === g)).sort((a, b) => a - b);
+  return { reader, scans, samples, bad, groups, checked: scans.filter((s) => sums.has(s.base)).length };
 }
 
 function scanSummaryHtml(read) {
@@ -76,31 +79,31 @@ function scanSummaryHtml(read) {
 }
 const scanFigure = (src, name) => `<figure><img src="${src}" alt=""><figcaption>${escapeHtml(name)}</figcaption></figure>`;
 
-// A block's scans are split by plant only when the file's positions pair one to one with the object's parts.
-function scanPlants(read, block, target, objects) {
-  const plants = target ? plantsOf(target, objects) : [];
-  return plants.length && plants.length === read.samples.get(block).parts.length ? plants : null;
+// A group's scans are split into parts only when the file's positions pair one to one with the object's parts.
+function scanPlants(read, group, target, objects) {
+  const plants = target ? read.reader.partsOf(target, objects) : [];
+  return plants.length && plants.length === read.samples.get(group).parts.length ? plants : null;
 }
 
-// Which object each block's scans are of, with the pictures, and a button. For when nothing can be taken for granted.
+// Which object each group's scans are of, with the pictures, and a button. For when nothing can be taken for granted.
 function pickScanTargets(box, read, objects, go) {
   const options = (sel) => `<option value="">Don't upload</option>${objects.slice().sort((a, b) => a.name.localeCompare(b.name, "en", { numeric: true }))
     .map((o) => `<option value="${escapeHtml(o.id)}"${o.id === sel ? " selected" : ""}>${escapeHtml(o.name)}</option>`).join("")}`;
   box.innerHTML = `${scanSummaryHtml(read)}
-    ${read.blocks.map((b) => `<div class="scan-block">
-      <label>Scans numbered <b>${b}</b> (${read.scans.filter((s) => s.block === b).length}) are of <select data-block="${b}">${options(suggestTarget(b, objects))}</select></label>
+    ${read.groups.map((g) => `<div class="scan-block">
+      <label>Scans numbered <b>${g}</b> (${read.scans.filter((s) => s.group === g).length}) are of <select data-group="${g}">${options(read.reader.suggestTarget(g, objects))}</select></label>
       <div class="scan-thumbs"></div></div>`).join("")}
     <button class="btn primary" id="scanGo">Upload the scans</button>`;
-  const button = box.querySelector("#scanGo"), selects = [...box.querySelectorAll("select[data-block]")];
+  const button = box.querySelector("#scanGo"), selects = [...box.querySelectorAll("select[data-group]")];
   const draw = (sel) => {
-    const block = Number(sel.dataset.block), sample = read.samples.get(block), plants = scanPlants(read, block, sel.value, objects);
+    const group = Number(sel.dataset.group), sample = read.samples.get(group), plants = scanPlants(read, group, sel.value, objects);
     sel.closest(".scan-block").querySelector(".scan-thumbs").innerHTML = !sel.value ? ""
       : plants ? plants.map((p, i) => scanFigure(sample.parts[i], p.name)).join("")
-      : scanFigure(sample.whole, "Not split by plant: kept on this object");
+      : scanFigure(sample.whole, `Not split by ${read.reader.part}: kept on this object`);
     button.disabled = !selects.some((s) => s.value);
   };
   selects.forEach((s) => { draw(s); s.addEventListener("change", () => draw(s)); });
-  button.addEventListener("click", () => go(new Map(selects.map((s) => [Number(s.dataset.block), s.value]))));
+  button.addEventListener("click", () => go(new Map(selects.map((s) => [Number(s.dataset.group), s.value]))));
 }
 
 async function sendScans({ section, experiment, archives, read, targets, objects }) {
@@ -113,13 +116,13 @@ async function sendScans({ section, experiment, archives, read, targets, objects
   section.dataset.busy = "1";
   const warn = (e) => e.preventDefault();
   addEventListener("beforeunload", warn);
-  const wanted = new Map(read.scans.filter((s) => targets.get(s.block)).map((s) => [s.base, s]));
+  const wanted = new Map(read.scans.filter((s) => targets.get(s.group)).map((s) => [s.base, s]));
   let done = 0, stored = 0;
   const count = (n) => `${n} ${n === 1 ? "scan" : "scans"}`;
   const progress = () => { bar.max = wanted.size; bar.value = done; status.textContent = `Uploading 3D scans: ${done} of ${wanted.size} (${Math.round((100 * done) / wanted.size)}%)`; };
   progress();
   const send = async (params, body) => {
-    const answer = await scanJson(`api/scans/file?${new URLSearchParams(params)}`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body });
+    const answer = await scanJson(`api/scans/file?${new URLSearchParams({ instrument: read.reader.instrument, ...params })}`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body });
     if (!answer.skipped) stored++;
   };
   try {
@@ -127,11 +130,11 @@ async function sendScans({ section, experiment, archives, read, targets, objects
       for await (const f of untar(open())) {
         const s = wanted.get(f.name.split("/").pop());
         if (!s) continue;
-        const scanned = targets.get(s.block);
+        const scanned = targets.get(s.group);
         const base = { experiment, scanned, date: s.date, scan: s.scan };
         await send({ ...base, target: scanned, kind: "original", sha256: s.sha256 }, f.bytes);
-        const ply = parsePly(f.bytes), parts = splitByUnit(ply), plants = plantsOf(scanned, objects);
-        const views = plants.length && plants.length === parts.length ? parts.map((p, i) => [plants[i].id, p]) : [[scanned, ply]];
+        const cloud = read.reader.parse(f.bytes), parts = splitByUnit(cloud), plants = read.reader.partsOf(scanned, objects);
+        const views = plants.length && plants.length === parts.length ? parts.map((p, i) => [plants[i].id, p]) : [[scanned, cloud]];
         for (const [target, part] of views) {
           await send({ ...base, target, kind: "view" }, viewingCopy(part));
           await send({ ...base, target, kind: "top" }, await new Promise((r) => topPng(part, 1200).toBlob(r, "image/png")));
@@ -165,17 +168,17 @@ function scansOfImport(archives) {
   const reading = readScanArchives(archives, (text) => { box.textContent = text; });
   reading.then((r) => {
     read = r;
-    box.innerHTML = `${scanSummaryHtml(r)}${r.blocks.map((b) => `<div class="scan-block">Block <b>${b}</b>
-      <div class="scan-thumbs">${r.samples.get(b).parts.map((src, i) => scanFigure(src, `plant ${i + 1}`)).join("")}</div></div>`).join("")}
+    box.innerHTML = `${scanSummaryHtml(r)}${r.groups.map((g) => `<div class="scan-block">${r.reader.group} <b>${g}</b>
+      <div class="scan-thumbs">${r.samples.get(g).parts.map((src, i) => scanFigure(src, `${r.reader.part} ${i + 1}`)).join("")}</div></div>`).join("")}
       <div class="scan-only"></div>`;
     offer();
   }, (err) => { box.innerHTML = `<div class="import-warning">The scans can't be read: ${escapeHtml(err.message)}</div>`; });
 
-  // Blocks the import named after their number upload by themselves; otherwise the user says where they go.
+  // Objects the import named after the scans' number upload by themselves; otherwise the user says where they go.
   const upload = async (experiment) => {
     try {
       const r = await reading, objects = await scanTargets(experiment);
-      const targets = new Map(r.blocks.map((b) => [b, suggestTarget(b, objects)]));
+      const targets = new Map(r.groups.map((g) => [g, r.reader.suggestTarget(g, objects)]));
       const go = (chosen) => sendScans({ section, experiment, archives, read: r, targets: chosen, objects });
       if (![...targets.values()].every(Boolean)) { pickScanTargets(box, r, objects, go); return null; }
       document.getElementById("importFooter")?.replaceChildren(section); // where the import's bar was
@@ -352,4 +355,19 @@ async function loadScans(item) {
     } catch (err) { showToast(`Not removed: ${err.message}`, 8000); }
   });
   show();
+}
+
+// A scientific object's photos, inside the box of the experiment they belong to.
+async function loadPhotos(item) {
+  const at = els.detailBody.querySelector("[data-photo-exp]");
+  if (!at) return;
+  let photos;
+  try { photos = (await scanJson(`api/photos?object=${encodeURIComponent(item.id)}&experiment=${encodeURIComponent(at.dataset.photoExp)}`)).photos; }
+  catch { return; } // the page is whole without them
+  if (!at.isConnected || currentDetailId() !== item.id) return;
+  if (!photos.length) { at.remove(); return; }
+  at.innerHTML = `<div class="rel-label">Photos · ${photos.length}</div><div class="scan-thumbs">${photos.map((p) => {
+    const src = `api/scans/content?id=${encodeURIComponent(p.id)}`, name = p.view ? `${p.view} · ${p.name}` : p.name;
+    return `<figure><a href="${src}" target="_blank" rel="noopener"><img src="${src}" alt="${escapeHtml(name)}" loading="lazy"></a><figcaption>${escapeHtml(name)}</figcaption></figure>`;
+  }).join("")}</div>`;
 }

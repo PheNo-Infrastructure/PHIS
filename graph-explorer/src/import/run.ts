@@ -16,6 +16,7 @@ import { valuesUnder, writeFill } from "./existing.ts";
 import { writeGroup } from "./variable-groups.ts";
 import type { Files } from "./plugins.ts";
 import type { Edits } from "./edits.ts";
+import { rawProvenance, storeRawFile } from "../raw-files.ts";
 
 const enc = encodeURIComponent;
 const OBJECTS_AT_ONCE = 4;
@@ -51,7 +52,7 @@ const MOTIVATION_DESCRIBING = "http://www.w3.org/ns/oa#describing";
 export async function runImport(files: Files, choices: Choices, progress: (p: Progress) => void = () => {}) {
   // The devices picked in the dialog are also the ones whose facility places the objects (the page sends them as an edit once they change).
   const edits = choices.devices && !choices.edits?.devices ? { ...choices.edits, devices: choices.devices } : choices.edits;
-  const { trial, plan, variables, variableGroupPlans, values, experiment, fills, reused, unplaced, source, provenanceNames, provenancesCut } = await prepare(files, edits, choices.sensorDevices);
+  const { trial, plan, variables, variableGroupPlans, values, experiment, fills, reused, unplaced, source, provenanceNames, provenancesCut, plugin, newRaw } = await prepare(files, edits, choices.sensorDevices);
 
   // Everything that would stop the import is checked before the first write.
   const blockers: string[] = [];
@@ -104,7 +105,7 @@ export async function runImport(files: Files, choices: Choices, progress: (p: Pr
   const valueFiles = inFiles(rowGroups);
   const fileCount = valueFiles.length;
 
-  const done = { vocabulary: 0, parts: 0, variables: 0, groups: 0, species: 0, experiment: experiment?.id ?? "", germplasm: 0, codes: 0, factors: 0, levels: 0, objects: 0, reused: 0, filled: 0, placed: 0, provenance: "", values: 0, note: undefined as boolean | undefined };
+  const done = { vocabulary: 0, parts: 0, variables: 0, groups: 0, species: 0, experiment: experiment?.id ?? "", germplasm: 0, codes: 0, factors: 0, levels: 0, objects: 0, reused: 0, filled: 0, placed: 0, provenance: "", values: 0, raw: 0, note: undefined as boolean | undefined };
   const notThere = trial.objects.filter((o) => !experiment?.objects.has(o.name));
   const newObjects = notThere.filter((o) => !reused.has(o.name));
   const joining = notThere.filter((o) => reused.has(o.name)); // already in PHIS, in the same place: they join this experiment under their own uri
@@ -131,7 +132,7 @@ export async function runImport(files: Files, choices: Choices, progress: (p: Pr
   const existingCodes = plan.germplasm.existing.filter((g) => codeOf.has(g.name));
   const total = plan.vocabulary.length + variables.create.length + variables.missing.length + plan.variableGroups.filter((g) => !g.exists || g.newMembers).length + (experiment ? 0 : 1) + (newSpecies && plan.germplasm.missing.length ? 1 : 0) + plan.germplasm.missing.length + existingCodes.length
     + newFactors.length + grownFactors.length + newObjects.length + joining.length + fills.length + placeBatches(placeCount)
-    + (makesProvenance ? 1 : 0) + fileCount;
+    + (makesProvenance ? 1 : 0) + fileCount + newRaw.length;
   let steps = 0;
   const tick = (step: string) => progress({ step, done: ++steps, total });
   try {
@@ -291,6 +292,17 @@ export async function runImport(files: Files, choices: Choices, progress: (p: Pr
         tick(`Writing measurements: ${done.values} of ${values.length}`);
       }
     }
+    // The raw files that came in the upload, each on its object. A repeat stores only what is missing.
+    if (newRaw.length) {
+      const prov = (await rawProvenance(plugin, true))!;
+      for (let i = 0; i < newRaw.length; i += OBJECTS_AT_ONCE) {
+        await Promise.all(newRaw.slice(i, i + OBJECTS_AT_ONCE).map(async (f) => {
+          await storeRawFile({ provenance: prov, experiment: done.experiment, target: objectUri.get(f.object)!, date: f.date, filename: f.filename, metadata: f.metadata, bytes: files.get(f.path)! });
+          done.raw++;
+          tick(`Storing raw files: ${done.raw} of ${newRaw.length}`);
+        }));
+      }
+    }
     // A note of what this import did, on the experiment. It also says who ran it and which sensor measured (neither can go on
     // the values), so it is written whenever either is known and values were written; a repeat that writes none adds it only
     // when asked. The data is already in PHIS, so a failed note is reported, never an import failure.
@@ -299,7 +311,7 @@ export async function runImport(files: Files, choices: Choices, progress: (p: Pr
         const names = [...files.keys()].filter((p) => !p.endsWith("/")).sort();
         const made = [
           done.objects && plural(done.objects, "scientific object"), done.germplasm && `${done.germplasm} new germplasm`, done.factors && plural(done.factors, "factor"),
-          done.variables && plural(done.variables, "variable"), done.values && `${done.values.toLocaleString("en")} measured values`, done.filled && `${done.filled} existing objects filled in`,
+          done.variables && plural(done.variables, "variable"), done.values && `${done.values.toLocaleString("en")} measured values`, done.raw && plural(done.raw, "raw file"), done.filled && `${done.filled} existing objects filled in`,
         ].filter(Boolean);
         const m = plan.measurements;
         const left = m ? [m.skipped.empty && `${m.skipped.empty} empty cells`, m.skipped.notNumbers.count && `${m.skipped.notNumbers.count} non-numbers`, m.skipped.contradictions.count && `${m.skipped.contradictions.count} contradicting values`].filter(Boolean) : [];
@@ -330,6 +342,7 @@ export async function runImport(files: Files, choices: Choices, progress: (p: Pr
       done.filled && `filled in ${done.filled} of ${fills.length} existing ones`,
       done.placed && `recorded where ${done.placed} objects stand`,
       done.values && `written ${done.values} of ${values.length} measured values`,
+      done.raw && `stored ${done.raw} of ${newRaw.length} raw files`,
     ];
     // A provenance it made is kept (shared, not the experiment's); a new name would be refused as taken next time.
     const madeProvenance = makesProvenance && done.provenance ? ` It also created the provenance "${provenanceName}": choose it from the provenance list next time.` : "";
@@ -344,6 +357,6 @@ export async function runImport(files: Files, choices: Choices, progress: (p: Pr
   }
   return {
     experiment: { id: done.experiment, type: "experiment", label: plan.experiment.name },
-    created: { species: done.species, germplasm: done.germplasm, codes: done.codes, factors: done.factors, objects: done.objects, reused: done.reused, filled: done.filled, placed: done.placed, levels: done.levels, vocabulary: done.vocabulary, variables: done.variables, variableGroups: done.groups, values: done.values, ...(done.note !== undefined ? { note: done.note } : {}) },
+    created: { species: done.species, germplasm: done.germplasm, codes: done.codes, factors: done.factors, objects: done.objects, reused: done.reused, filled: done.filled, placed: done.placed, levels: done.levels, vocabulary: done.vocabulary, variables: done.variables, variableGroups: done.groups, values: done.values, ...(done.raw ? { raw: done.raw } : {}), ...(done.note !== undefined ? { note: done.note } : {}) },
   };
 }

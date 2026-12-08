@@ -4,7 +4,7 @@ import { NODE_TYPES, updateNode } from "../node-types.ts";
 import { experimentsOfFactor, factorsOf, madeIn } from "../experiment-factors.ts";
 import { objectsElsewhere } from "./elsewhere.ts";
 import { isPerImportProvenance } from "../import/measurements.ts";
-import { dataFiles } from "./scans.ts";
+import { dataFiles } from "../raw-files.ts";
 
 const enc = encodeURIComponent;
 // The name is typed to confirm, and names carry dashes like "–" that few keyboards have: every kind of dash counts as "-",

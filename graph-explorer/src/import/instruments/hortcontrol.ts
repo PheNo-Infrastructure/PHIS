@@ -37,6 +37,7 @@ function parseUnit(unit: string) {
 const plugin: InstrumentPlugin = {
   key: "hortcontrol",
   label: "PlantEye system (HortControl export)",
+  rawProvenance: "PlantEye_RawScans", // its 3D scans, read by hortcontrol.raw.js
 
   detect: (files) => csvs(files).some((c) => isExport(c.rows)),
 

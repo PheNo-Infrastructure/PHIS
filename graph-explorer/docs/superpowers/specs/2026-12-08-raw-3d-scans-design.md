@@ -119,3 +119,18 @@ opens the same object.
 ## Not covered here
 
 Total data volume and where it should live long-term wait for the data management plan.
+
+## Raw files for any instrument (added 2026-12-08, owner)
+
+TraitFinder and Boxeed share one system; a new instrument adds files under `src/import/instruments/`.
+
+| Piece | Where | Does |
+|---|---|---|
+| Plugin | `instruments/<key>.ts` | names the raw provenance (`rawProvenance`); lists small raw files in `TrialData.rawFiles` |
+| Browser reader (large 3D scans only) | `instruments/<key>.raw.js` | the scanner's file format and which object each file is of |
+| Storage | `src/raw-files.ts` | the only code that lists and stores raw files |
+| New or already there | `src/import/raw.ts` | same object, file name and time = skipped |
+| Shared browser code | `src/raw/archive.js`, `src/raw/pointcloud.js`, `src/raw-ui.js` | archives, point clouds, upload, viewer, photos |
+
+Limits: raw files that come in the upload are held in memory, 100 MB in all (about 5,000 Boxeed photos). The browser path
+draws point clouds only. Boxeed's per-photo measurements are not imported; the values are its per-seed averages.

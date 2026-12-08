@@ -1,3 +1,4 @@
+import { readdirSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
@@ -10,7 +11,13 @@ const MOCKUP_PATH = path.resolve(
 const ADJACENCY_PATH = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../adjacency.js");
 const CREATION_PATH = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../creation.js");
 const CHART_PATH = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../chart-math.js");
-const SCAN_PATHS = ["../scan-math.js", "../scans-ui.js"].map((f) => path.resolve(path.dirname(fileURLToPath(import.meta.url)), f));
+// Raw files read in the browser: the shared part, each instrument's own reader (instruments/*.raw.js, found like the plugins), the page part.
+const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const SCAN_PATHS = [
+  "raw/archive.js", "raw/pointcloud.js",
+  ...readdirSync(path.join(SRC, "import/instruments")).filter((f) => f.endsWith(".raw.js")).sort().map((f) => `import/instruments/${f}`),
+  "raw-ui.js",
+].map((f) => path.join(SRC, f));
 
 // Even if some PHIS text slipped through as script, the page could not send anything to another address.
 // ponytail: inline script stays allowed (both pages are one inline script); banning it means moving the scripts out.

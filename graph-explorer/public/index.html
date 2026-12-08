@@ -2665,7 +2665,7 @@ function relGroupHtml(rel, { unlinkable = () => false, unlinking = false, withMe
       });
       b += `</div>`;
       // The object's 3D scans in this experiment, filled in by loadScans; removed again when it has none here.
-      if (it.type === "experiment" && withMeasurements) b += `<div data-scan-exp="${e(it.id)}"></div>`;
+      if (it.type === "experiment" && withMeasurements) b += `<div data-scan-exp="${e(it.id)}"></div><div data-photo-exp="${e(it.id)}"></div>`;
       // Filled in after render by loadMeasurements; removed again when the object has no values here.
       if (it.type === "experiment" && withMeasurements) b += `<div data-meas-exp="${e(it.id)}"></div>`;
       return b + `</div>`;
@@ -3792,7 +3792,7 @@ function renderNodeDetail(focusNode, { local } = { local: false }) {
   const wireChips = root => root.querySelectorAll(".chip[data-openid]").forEach(chip => chip.addEventListener("click", (e) => onChipClick(chip, e)));
   wireChips(els.detailBody);
   if (type === "scientific_object" && !unlinking) loadMeasurements(focusNode.id, focusNode.label, onChipClick);
-  if (type === "scientific_object" && !unlinking) loadScans(focusNode);
+  if (type === "scientific_object" && !unlinking) { loadScans(focusNode); loadPhotos(focusNode); }
   if (type === "profile" && node && !unlinking) loadRightsEditor(focusNode.id);
   if (type === "provenance" && node && !unlinking) loadProvValues(focusNode);
 }
@@ -5973,6 +5973,7 @@ function wireImportEditing(plan, apply) {
   }));
 }
 
+const rawWord = (p, n) => (p.rawFiles.photos ? (n === 1 ? "photo" : "photos") : n === 1 ? "raw file" : "raw files");
 function importPlanHtml(p) {
   const list = (names, max = 8) => escapeHtml(names.slice(0, max).join(", ") + (names.length > max ? `, … (${names.length} in all)` : ""));
   const g = p.germplasm;
@@ -6050,6 +6051,11 @@ function importPlanHtml(p) {
       ${m.skipped.empty ? `<p>Left out: ${m.skipped.empty.toLocaleString("en")} empty ${m.skipped.empty === 1 ? "cell" : "cells"}.</p>` : ""}
       ${m.skipped.notNumbers.count ? `<div class="import-warning">Left out: ${m.skipped.notNumbers.count} ${m.skipped.notNumbers.count === 1 ? "value that isn't a number" : "values that aren't numbers"} (e.g. ${escapeHtml(m.skipped.notNumbers.examples.join("; "))}).</div>` : ""}
       ${m.skipped.contradictions.count ? `<div class="import-warning">Left out: ${m.skipped.contradictions.count} ${m.skipped.contradictions.count === 1 ? "place where" : "places where"} the file gives two different values for the same plant, variable and time (e.g. ${escapeHtml(m.skipped.contradictions.examples.join("; "))}). Fix the file and import again to include them.</div>` : ""}
+    </div>` : ""}
+    ${p.rawFiles?.count || p.rawFiles?.already ? `<div data-section="raw" class="import-section${p.rawFiles.count ? " is-new" : ""}">
+      <h3><span class="h-title">Raw files<small>what the instrument recorded, kept on each object</small></span></h3>
+      <p>New: ${p.rawFiles.count.toLocaleString("en")} ${rawWord(p, p.rawFiles.count)}</p>
+      ${p.rawFiles.already ? `<p>Already in PHIS, skipped: ${p.rawFiles.already.toLocaleString("en")}.</p>` : ""}
     </div>` : ""}
     <div class="import-footer" id="importFooter">${importFooterHtml(p)}</div>`;
 }
@@ -6169,6 +6175,7 @@ function importFooterHtml(p) {
     ...(p.variables.missing.length ? [`${p.variables.missing.length} ${p.variables.missing.length === 1 ? "variable" : "variables"}`] : []),
     ...((p.variableGroups ?? []).filter(g => !g.exists).length ? [`${(p.variableGroups ?? []).filter(g => !g.exists).length} variable ${(p.variableGroups ?? []).filter(g => !g.exists).length === 1 ? "group" : "groups"}`] : []),
     ...(p.measurements?.count ? [`${p.measurements.count.toLocaleString("en")} measured ${p.measurements.count === 1 ? "value" : "values"}`] : []),
+    ...(p.rawFiles?.count ? [`${p.rawFiles.count.toLocaleString("en")} ${rawWord(p, p.rawFiles.count)}`] : []),
   ];
   const fill = p.objects.fills?.count ? `fill in ${p.objects.fills.count} existing ${typeName("scientific_object", p.objects.fills.count)}` : "";
   const label = p.experiment.exists
@@ -6279,6 +6286,7 @@ function wireImportRun(file, plan, close, onDevices, onStart, onRefused) {
         ...(c.variables ? [`created ${c.variables} ${c.variables === 1 ? "variable" : "variables"}`] : []),
         ...(c.variableGroups ? [`grouped variables into ${c.variableGroups} ${c.variableGroups === 1 ? "group" : "groups"}`] : []),
         ...(c.values ? [`wrote ${c.values.toLocaleString("en")} measured ${c.values === 1 ? "value" : "values"}`] : []),
+        ...(c.raw ? [`stored ${c.raw.toLocaleString("en")} ${rawWord(plan, c.raw)}`] : []),
         ...(c.note === true ? ["recorded an annotation about the import"] : c.note === false ? ["could not save the annotation about the import (the data is in PHIS)"] : []),
       ];
       footer.innerHTML = `<span>${plan.experiment.exists ? "Filled in" : "Created"} <b>${escapeHtml(body.experiment.label)}</b>${c.filled ? ` (${c.filled} existing ${typeName("scientific_object", c.filled)} filled in)` : ""} with ${c.objects} ${typeName("scientific_object", c.objects)}, ${c.factors} ${c.factors === 1 ? "factor" : "factors"} and ${c.germplasm} new germplasm${also.length ? `; it also ${escapeHtml(andList(also))}` : ""}.${scansDone ? ` <b>3D scans:</b> ${escapeHtml(scansDone)}` : ""}</span>${renameRows(plan, importEdits).length ? `<button class="btn" id="importReceiptBtn" title="The old and the new name of everything you renamed in the review, as a CSV">Download the renamed names (CSV)</button>` : ""}<button class="btn" id="importSetupBtn">${importSession?.inSetup ? "Back to the steps" : "Set up this experiment"}</button><button class="btn primary" id="importOpenBtn">Open the experiment</button>`;

@@ -6,7 +6,7 @@ import { inflateRawSync } from "node:zlib";
 // encryption. Enough for instrument sheet exports (a few MB); a multi-GB scan archive
 // (e.g. TraitFinder's .ply files) would need ZIP64.
 // The app is open to anyone who has the link, so a small ZIP must not be able to inflate into gigabytes.
-const MAX_ENTRY_BYTES = 100 * 1024 * 1024, MAX_TOTAL_BYTES = 200 * 1024 * 1024, MAX_ENTRIES = 2000;
+const MAX_ENTRY_BYTES = 100 * 1024 * 1024, MAX_TOTAL_BYTES = 200 * 1024 * 1024, MAX_ENTRIES = 20000;
 export function readZip(buf: Buffer): Map<string, Buffer> {
   const eocd = buf.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
   if (eocd < 0) throw new Error("This isn't a ZIP file.");

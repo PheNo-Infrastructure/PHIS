@@ -11,6 +11,7 @@ import { resolveVariables } from "./variables.ts";
 import { groupSummary, resolveGroups } from "./variable-groups.ts";
 import { checkMeasurements, isPerImportProvenance } from "./measurements.ts";
 import { compareObjects, newValues, readExperiment, valuesIn, type Experiment } from "./existing.ts";
+import { newRawFiles } from "./raw.ts";
 
 const enc = encodeURIComponent;
 
@@ -141,6 +142,8 @@ export async function prepare(files: Files, edits?: Edits, sensorDevices?: Recor
   const levels = new Map<string, Set<string>>();
   for (const o of trial.objects) for (const [f, l] of Object.entries(o.factors)) (levels.get(f) ?? levels.set(f, new Set()).get(f)!).add(l);
 
+  const raw = await newRawFiles(trial, experiment ? { id: String(sameName[0].uri), objects: experiment.objects } : null);
+
   // What the review lets the user decide besides the data: who made it (the device is only pre-selected)
   // and who can see a NEW experiment.
   const placed = newObjects.filter((o) => o.place).length; // each is recorded as a Move to the facility its device stands in (places.ts)
@@ -195,6 +198,7 @@ export async function prepare(files: Files, edits?: Edits, sensorDevices?: Recor
       ...measurements.summary, count: against.fresh.length, timezone: trial.timezone ?? null,
       ...(experiment ? { alreadyInPhis: against.already, differ: { count: against.differ.length, examples: against.differ.slice(0, 3) } } : {}),
     },
+    rawFiles: { count: raw.fresh.length, already: raw.already, photos: raw.fresh.every((f) => f.metadata.kind === "photo") },
     // ponytail: the type's name is the end of its uri (vocabulary:Plant, …#Block) — fine for these two.
     objects: {
       count: newObjects.length,
@@ -222,7 +226,7 @@ export async function prepare(files: Files, edits?: Edits, sensorDevices?: Recor
     warnings,
   };
   Object.assign(plan, { invalidNames: invalidFactorNames(plan.factors) });
-  return { trial, plan, variables, variableGroupPlans, values: against.fresh, experiment, fills: compared.fills, reused: standing.found, unplaced, source: trial.source ?? plugin.label, provenanceNames: provenances.map((p) => p.label), provenancesCut };
+  return { trial, plan, variables, variableGroupPlans, values: against.fresh, experiment, fills: compared.fills, reused: standing.found, unplaced, source: trial.source ?? plugin.label, provenanceNames: provenances.map((p) => p.label), provenancesCut, plugin, newRaw: raw.fresh };
 }
 
 export async function buildPlan(files: Files, edits?: Edits, sensorDevices?: Record<string, string>) {

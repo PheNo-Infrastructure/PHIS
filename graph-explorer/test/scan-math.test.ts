@@ -1,10 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ply, tarGz, zip } from "./fixtures/scan-fixtures.ts";
-import { parsePly, splitByUnit, viewingCopy, topView, untar, scanName, suggestTarget, plantsOf, splitZip } from "../src/scan-math.js";
+import { splitByUnit, viewingCopy, topView } from "../src/raw/pointcloud.js";
+import { untar, splitZip } from "../src/raw/archive.js";
+import "../src/import/instruments/hortcontrol.raw.js";
 import { readZip } from "../src/import/files.ts";
 
 const two = [{ x: 0, y: 10, z: 0, unit: 7 }, { x: 0, y: 0, z: 0, unit: 6, rgb: [64, 0, 255] }, { x: 4, y: 2, z: 2, unit: 6 }];
+
+const planteye = (globalThis as any).RAW_READERS.find((r: any) => r.instrument === "hortcontrol");
+const { parse: parsePly, info: scanName, suggestTarget, partsOf: plantsOf } = planteye;
 
 test("parsePly reads points and brightens colours; splitByUnit orders by unit", () => {
   const p = parsePly(ply(two));
@@ -42,7 +47,7 @@ test("untar yields the files of a gzipped tar", async () => {
 });
 
 test("layout rule: file name, suggested object, plants in order", () => {
-  assert.deepEqual(scanName("a/3_20260108T114638_full.ply"), { scan: "3_20260108T114638", block: 3, date: "2026-01-08T11:46:38Z" });
+  assert.deepEqual(scanName("a/3_20260108T114638_full.ply"), { scan: "3_20260108T114638", group: 3, date: "2026-01-08T11:46:38Z" });
   assert.equal(scanName("a/sha256.txt"), null);
   const objects = [
     { id: "b3", name: "Block 3", parent: null }, { id: "c10", name: "B3-C10", parent: "b3" }, { id: "c2", name: "B3-C2", parent: "b3" },

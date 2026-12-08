@@ -1,7 +1,8 @@
 // A Boxeed 2.0 (Labdeers) seed sort, as its export zip holds it: `average_<sort>-<YYYY-MM-DD-HH-mm-ss>.csv` — one row per
 // seed, the mean of its three photos —
 //   Pick ID, Pick description, Pass ID, Pass description, <trait columns…>
-// (next to the raw one-row-per-photo CSV and the photos, which are not read). The seeds have no ids and the file has no
+// next to a raw one-row-per-photo CSV and photos/<seed>_<n>.jpg, seed 0 being the first row. The photos are kept in PHIS on
+// their seed; the values are the averages. The seeds have no ids and the file has no
 // germplasm or factors: a seed is named after its sample and row, and the time is the one in the file name.
 import { parseCsv } from "../files.ts";
 import type { Files, InstrumentPlugin, TrialData } from "../plugins.ts";
@@ -31,6 +32,7 @@ const isAverage = (path: string) => path.split("/").pop()!.toLowerCase().startsW
 const plugin: InstrumentPlugin = {
   key: "boxeed",
   label: "Boxeed 2.0 (Labdeers seed sort)",
+  rawProvenance: "Boxeed_RawPhotos",
 
   detect: (files) => csvs(files).length > 0,
 
@@ -52,12 +54,28 @@ const plugin: InstrumentPlugin = {
       if (r[c] !== "") measurements.push({ object: names[i], variable: variables[k].name, date, value: r[c] });
     }));
 
+    // Which camera each photo is, from the raw table. Boxeed drops the "FP ratio" cell on ordinary photos, so their name
+    // stands in that column.
+    const camera = new Map(csvs(files).filter((c) => !isAverage(c.path)).flatMap((c) => c.rows).map((r) => [r["Photo name"] || r["FP ratio"], r.Type]));
+    const folder = `${file.path.slice(0, file.path.lastIndexOf("/") + 1)}photos/`;
+    const rawFiles: NonNullable<TrialData["rawFiles"]> = [];
+    let unmatched = 0;
+    for (const path of files.keys()) {
+      if (!path.startsWith(folder) || !/\.jpe?g$/i.test(path)) continue;
+      const photo = path.slice(folder.length);
+      const object = names[Number(/^(\d+)_\d+\./.exec(photo)?.[1] ?? NaN)];
+      const view = camera.get(photo) === "NORMAL" ? "RGB" : camera.get(photo);
+      if (object) rawFiles.push({ path, object, date, ...(view ? { metadata: { view } } : {}) });
+      else unmatched++;
+    }
+    const warnings = unmatched ? [`${unmatched} photos belong to no seed in the table and are left out.`] : [];
+
     return {
       experiment: { name: `${base.slice(0, when.index).replace(/-$/, "")} – Boxeed – ${when[1]}`, startDate: when[1] },
       objects: names.map((name) => ({ name, rdfType: "vocabulary:Seed", factors: {} })),
-      variables, measurements,
+      variables, measurements, rawFiles,
       // ponytail: the file name has no time zone; the sorter is in Norway. Shown in the plan.
-      timezone: "Europe/Oslo", source: "Boxeed", provenance: "Boxeed_Parameters", warnings: [],
+      timezone: "Europe/Oslo", source: "Boxeed", provenance: "Boxeed_Parameters", warnings,
     };
   },
 };

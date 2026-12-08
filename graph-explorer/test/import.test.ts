@@ -1204,3 +1204,53 @@ test("measured values go in small files: PHIS writes one file as one transaction
   assert.deepEqual(inFiles([row(5000), row(1)]).map((f) => f.length), [1, 1], "one row is never split");
   assert.deepEqual(inFiles([]), []);
 });
+
+const BOXEED_COLS = "Pick ID,Pick description,Pass ID,Pass description";
+const BOXEED = () => makeZip({
+  "average_sort-2025-12-05-11-20-45.csv": BOXEED_COLS + ",Pixel count,SSE,LS Ratio,FP ratio\r\n1,src,2,none,10,1,2,0\r\n1,src,2,none,11,1,2,0\r\n",
+  // ordinary photos have no "FP ratio" cell at all, as Boxeed writes it: their name stands in that column
+  "sort-2025-12-05-11-20-45.csv": BOXEED_COLS + ",Type,Pixel count,SSE,LS Ratio,FP ratio,Photo name\r\n1,src,2,none,NORMAL,10,1,2,0_0.jpg\r\n1,src,2,none,RFP,0,0,0,0,0_2.jpg\r\n1,src,2,none,NORMAL,11,1,2,1_0.jpg\r\n",
+  "photos/0_0.jpg": "a", "photos/0_2.jpg": "b", "photos/1_0.jpg": "c", "photos/9_0.jpg": "no seed",
+});
+
+test("Boxeed: each photo is listed for its seed, the n-th file name for the n-th row; one without a seed is left out and said", async () => {
+  const boxeed = (await import("../src/import/instruments/boxeed.ts")).default;
+  const trial = boxeed.parse(readZip(BOXEED()));
+  assert.deepEqual(trial.rawFiles!.map((f) => [f.path, f.object, f.metadata?.view]), [["photos/0_0.jpg", "src-1", "RGB"], ["photos/0_2.jpg", "src-1", "RFP"], ["photos/1_0.jpg", "src-2", "RGB"]]);
+  assert.match(trial.warnings.join(), /^1 photos belong to no seed/);
+});
+
+test("Boxeed: the import stores each photo on its seed under the instrument's raw provenance; one already there is skipped", async () => {
+  await withServer(async (base) => {
+    const writes: any[] = [], stored: any[] = [];
+    mockPhisForRun(writes);
+    const inner = globalThis.fetch;
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      const path = url.replace(/^.*\/rest/, "");
+      if (path === "/core/datafiles" && init?.method === "POST") {
+        const form = init.body as FormData;
+        stored.push({ ...JSON.parse(String(form.get("description"))), filename: (form.get("file") as File).name, content: await (form.get("file") as File).text() });
+        return jsonResponse(201, { result: ["file:" + stored.length] });
+      }
+      if (path === "/core/methods" && init?.method === "POST") return jsonResponse(201, { result: ["m:new"] });
+      return inner(url, init);
+    }) as typeof fetch;
+    const res = await realFetch(base + "/api/import/run", { method: "POST", body: BOXEED() });
+    const result = (await res.text()).trim().split("\n").map((l) => JSON.parse(l)).at(-1);
+    assert.equal(result.result?.created.raw, 3, JSON.stringify(result));
+    const first = stored.find((f) => f.filename === "0_0.jpg");
+    assert.deepEqual([first.rdf_type, first.target, first.content, first.metadata], ["vocabulary:Image", "so:src-1", "a", { kind: "photo", view: "RGB" }]);
+    assert.equal(first.date, "2025-12-05T11:20:45+01:00");
+
+    const { newRawFiles } = await import("../src/import/raw.ts");
+    const trial = (await import("../src/import/instruments/boxeed.ts")).default.parse(readZip(BOXEED()));
+    globalThis.fetch = (async (url: string) => {
+      if (url.includes("/security/authenticate")) return jsonResponse(200, { result: { token: "tok" } });
+      if (url.includes("/ontology/name_space")) return jsonResponse(200, { result: {} });
+      if (url.includes("/core/provenances?")) return jsonResponse(200, { result: [{ uri: "prov:photos", name: "Boxeed_RawPhotos" }] });
+      return jsonResponse(200, { result: [{ uri: "file:1", target: "so:src-1", filename: "0_0.jpg", date: "2025-12-05T11:20:45.000+0100", provenance: { uri: "prov:photos" } }] });
+    }) as typeof fetch;
+    const left = await newRawFiles(trial, { id: "exp:new", objects: new Map([["src-1", "so:src-1"], ["src-2", "so:src-2"]]) });
+    assert.deepEqual([left.fresh.map((f) => f.filename), left.already], [["0_2.jpg", "1_0.jpg"], 1]);
+  });
+});

@@ -25,15 +25,25 @@ export type TrialData = {
   // (YYYY-MM-DDTHH:mm:ss) in `timezone`, `value` the raw text — checking it is the engine's job.
   measurements?: { object: string; variable: string; date: string; value: string; metadata?: Record<string, string> }[];
   timezone?: string; // IANA, e.g. Europe/Oslo
+  // Raw files in the upload: which object each is of, and when (local time in `timezone`, like the measurements).
+  rawFiles?: { path: string; object: string; date: string; metadata?: Record<string, string> }[];
   source?: string; // the instrument, for the provenance: "TraitFinder"
   provenance?: string; // the general provenance its values go under ("PlantEye_Parameters"); default "<source>_Parameters"
   // Things the user must see before anything is written (e.g. the files disagree).
   warnings: string[];
 };
 
+// Raw files (what the instrument recorded, kept in PHIS beside the values) reach PHIS one of two ways:
+//   - small ones come in the upload: parse() lists them in TrialData.rawFiles and the import stores them;
+//   - large ones are read in the browser: instruments/<key>.raw.js pushes a reader onto RAW_READERS with
+//     { instrument: <key>, file: RegExp, info(path) -> { scan, group, date } | null, badName, group, part (words for the page),
+//       parse(bytes) -> point cloud (raw/pointcloud.js), suggestTarget(group, objects), partsOf(target, objects) }.
+//     ponytail: the browser path draws point clouds only; another kind of large file needs its own view and picture.
+// Either way they go under the plugin's rawProvenance, through raw-files.ts.
 export type InstrumentPlugin = {
   key: string;
   label: string;
+  rawProvenance?: string;
   detect(files: Files): boolean;
   parse(files: Files): TrialData;
 };

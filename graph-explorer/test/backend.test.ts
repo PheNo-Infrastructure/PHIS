@@ -4355,7 +4355,7 @@ test("scans: an upload becomes a PHIS data file on its target, a repeat is skipp
     const body = "ply data";
     const sha256 = createHash("sha256").update(body).digest("hex");
     const send = (scan: string, extra = "&kind=original&sha256=" + sha256) =>
-      realFetch(base + "/api/scans/file?experiment=exp-1&target=so-b&scanned=so-b&date=2026-01-02T03:04:05Z&scan=" + scan + extra, { method: "POST", body });
+      realFetch(base + "/api/scans/file?instrument=hortcontrol&experiment=exp-1&target=so-b&scanned=so-b&date=2026-01-02T03:04:05Z&scan=" + scan + extra, { method: "POST", body });
 
     assert.equal((await send("1_20260102T030405", "&kind=original&sha256=0000")).status, 400);
     assert.equal(stored.length, 0, "a changed file is not stored");

@@ -8,8 +8,9 @@ import { parseEdits } from "../import/edits.ts";
 import { factorCatalogue, unitList } from "../import/factors.ts";
 
 // ponytail: the whole upload is held in memory; fine for sheet exports, capped so a stray
-// multi-GB scan archive is refused instead of exhausting the server.
-const MAX_UPLOAD = 50 * 1024 * 1024;
+// multi-GB scan archive is refused instead of exhausting the server. Raw files that come in the upload (a seed sort's photos)
+// count too: about 5,000 of them; more than that has to be read in the browser (plugins.ts).
+const MAX_UPLOAD = 100 * 1024 * 1024;
 
 // Both take the instrument's ZIP (or its CSV, with X-File-Name) as-is as the body, and optionally X-Import-Edits (the review's edits).
 //   POST /api/import/plan[?sensorDevice=<sensor>=<device uri>…] -> what would be created or reused; writes nothing

@@ -1,35 +1,17 @@
-// Raw 3D scans as PHIS data files. Per scan: <scan>.ply (the scanner's file, on the scanned object), and <scan>.view and
-// <scan>.png on each plant (or on the scanned object). All under one general provenance. The page makes the copies.
+// Raw files for the page. 3D scans, per scan: <scan>.ply (the scanner's file, on the scanned object), and <scan>.view and
+// <scan>.png on each plant (or on the scanned object); the page makes the copies. Photos came with an import. Both are stored
+// through raw-files.ts.
 import { createHash } from "node:crypto";
-import { authedBytes, authedDelete, authedGet, authedGetOne, authedPostForm, authedPostText, compactUri, escapeRegex, respondOpenSilexErrors, OpenSilexError } from "../opensilex.ts";
+import { authedBytes, authedDelete, authedGet, authedGetOne, authedPostText, compactUri, respondOpenSilexErrors, OpenSilexError } from "../opensilex.ts";
 import type { RouteHandler } from "../http.ts";
-import { createGeneralProvenance } from "../import/measurements.ts";
+import { instrumentPlugins } from "../import/plugins.ts";
+import { dataFiles, rawFiles, rawProvenance, storeRawFile, type DataFile } from "../raw-files.ts";
 import { csvRows } from "./graph.ts";
 
 const enc = encodeURIComponent;
-export const PROVENANCE = "PlantEye_RawScans";
 const MAX_FILE = 104857600; // PHIS refuses a data file this big or bigger
-const KINDS: Record<string, { ext: string; type: string }> = {
-  original: { ext: "ply", type: "vocabulary:Datafile" },
-  view: { ext: "view", type: "vocabulary:Datafile" },
-  top: { ext: "png", type: "vocabulary:Image" },
-};
-export type DataFile = { uri: string; filename: string; date: string; target: string; provenance: { uri: string; experiments?: string[] }; metadata?: Record<string, string> };
-
-export async function dataFiles(query: string): Promise<DataFile[]> {
-  const out: DataFile[] = [];
-  for (let page = 0; ; page++) {
-    const rows = (await authedGet(`/core/datafiles?${query}&page=${page}&page_size=500`)).result as unknown as DataFile[];
-    out.push(...rows);
-    if (rows.length < 500) return out;
-  }
-}
-
-async function provenanceUri(create: boolean): Promise<string | null> {
-  const hit = (await authedGet(`/core/provenances?name=${enc(`^${escapeRegex(PROVENANCE)}$`)}&page_size=5`)).result.find((p) => p.name === PROVENANCE);
-  if (hit) return String(hit.uri);
-  return create ? createGeneralProvenance(PROVENANCE, "PlantEye 3D scan") : null;
-}
+const KINDS: Record<string, string> = { original: "ply", view: "view", top: "png" };
+const IMAGE_TYPES: Record<string, string> = { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png" };
 
 // The experiment's objects with the object each is part of there.
 async function targets(experiment: string) {
@@ -42,21 +24,15 @@ async function targets(experiment: string) {
   return Promise.all(objects.map(async (o) => ({ id: String(o.uri), name: String(o.name), parent: parent.get(await compactUri(String(o.uri))) ?? null })));
 }
 
-// Our files on one object: only those under the scan provenance.
-async function scanFiles(object: string, prov: string, experiment: string): Promise<DataFile[]> {
-  return dataFiles(`targets=${enc(object)}&experiments=${enc(experiment)}&provenances=${enc(prov)}`);
-}
-
 // The scans an object shows in one experiment: its own files, plus the original from the object that was scanned.
 async function scansOf(object: string, experiment: string) {
-  const prov = await provenanceUri(false);
-  if (!prov) return [];
-  const mine = await scanFiles(object, prov, experiment);
+  const scanFiles = (target: string) => rawFiles(`targets=${enc(target)}&experiments=${enc(experiment)}`);
+  const mine = await scanFiles(object);
   const self = await compactUri(object);
   const elsewhere = new Set<string>();
   for (const f of mine) if (f.metadata?.scanned && (await compactUri(f.metadata.scanned)) !== self) elsewhere.add(f.metadata.scanned);
   const originals: DataFile[] = [];
-  for (const o of elsewhere) originals.push(...(await scanFiles(o, prov, experiment)).filter((f) => f.metadata?.kind === "original"));
+  for (const o of elsewhere) originals.push(...(await scanFiles(o)).filter((f) => f.metadata?.kind === "original"));
   const scans = new Map<string, { scan: string; date: string; experiment: string; scanned: string; view?: string; top?: string; original?: string }>();
   for (const f of [...mine, ...originals]) {
     const { kind, scan, scanned } = f.metadata ?? {};
@@ -72,7 +48,7 @@ async function scansOf(object: string, experiment: string) {
 }
 
 export const handleScans: RouteHandler = async (req, res, { pathname, searchParams }) => {
-  if (pathname !== "/api/scans" && !pathname.startsWith("/api/scans/")) return false;
+  if (pathname !== "/api/scans" && !pathname.startsWith("/api/scans/") && pathname !== "/api/photos") return false;
   const q = (k: string) => searchParams.get(k) ?? "";
   const reply = (status: number, body: unknown) => {
     res.writeHead(status, { "Content-Type": "application/json" });
@@ -92,23 +68,34 @@ export const handleScans: RouteHandler = async (req, res, { pathname, searchPara
       need("object", "experiment");
       return reply(200, { scans: await scansOf(q("object"), q("experiment")) });
     }
+    if (pathname === "/api/photos" && req.method === "GET") {
+      need("object", "experiment");
+      const photos = (await rawFiles(`targets=${enc(q("object"))}&experiments=${enc(q("experiment"))}`)).filter((f) => f.metadata?.kind === "photo")
+        .map((f) => ({ id: f.uri, name: f.filename, date: f.date, view: f.metadata?.view }))
+        .sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name, "en", { numeric: true }));
+      return reply(200, { photos });
+    }
     if (pathname === "/api/scans/content" && req.method === "GET") {
       need("id");
       // The description first: it gives the file's name, and a file this account may not see ends here.
       const d = (await authedGetOne(`/core/datafiles/${enc(q("id"))}/description`)).result;
       const bytes = await authedBytes(`/core/datafiles/${enc(q("id"))}`);
+      const name = String(d.filename ?? "file").replace(/[^\w.-]/g, "_");
+      const image = IMAGE_TYPES[name.split(".").pop()!.toLowerCase()]; // shown in the page; everything else is saved
       res.writeHead(200, {
-        "Content-Type": "application/octet-stream",
+        "Content-Type": image ?? "application/octet-stream",
         "Content-Length": bytes.length,
-        "Content-Disposition": `attachment; filename="${String(d.filename ?? "file").replace(/[^\w.-]/g, "_")}"`,
+        "Content-Disposition": `${image ? "inline" : "attachment"}; filename="${name}"`,
         "X-Content-Type-Options": "nosniff",
       });
       return void res.end(bytes);
     }
     if (pathname === "/api/scans/file" && req.method === "POST") {
-      need("experiment", "target", "scanned", "date", "scan", "kind");
-      const kind = KINDS[q("kind")];
-      if (!kind || !/^[\w-]+$/.test(q("scan"))) throw new OpenSilexError(400, "Unknown kind or scan name.");
+      need("instrument", "experiment", "target", "scanned", "date", "scan", "kind");
+      const plugin = (await instrumentPlugins()).find((p) => p.key === q("instrument") && p.rawProvenance);
+      if (!plugin) throw new OpenSilexError(400, "That instrument has no raw files.");
+      const ext = KINDS[q("kind")];
+      if (!ext || !/^[\w-]+$/.test(q("scan"))) throw new OpenSilexError(400, "Unknown kind or scan name.");
       // ponytail: one file is held in memory (< 100 MB, the page sends one at a time); stream it if uploads ever run side by side.
       const chunks: Buffer[] = [];
       let size = 0;
@@ -120,27 +107,21 @@ export const handleScans: RouteHandler = async (req, res, { pathname, searchPara
       const body = Buffer.concat(chunks);
       const sha256 = createHash("sha256").update(body).digest("hex");
       if (q("kind") === "original" && q("sha256") !== sha256) return reply(400, { error: "The file arrived changed (checksum mismatch). Nothing was stored." });
-      const prov = (await provenanceUri(true))!;
-      const filename = `${q("scan")}.${kind.ext}`;
+      const prov = (await rawProvenance(plugin, true))!;
+      const filename = `${q("scan")}.${ext}`;
       const there = (await dataFiles(`targets=${enc(q("target"))}&experiments=${enc(q("experiment"))}&provenances=${enc(prov)}`)).some((f) => f.filename === filename);
       if (there) return reply(200, { skipped: true });
-      const form = new FormData();
-      form.append("description", JSON.stringify({
-        rdf_type: kind.type, date: q("date"), target: q("target"),
-        provenance: { uri: prov, experiments: [q("experiment")] },
+      return reply(201, { id: await storeRawFile({
+        provenance: prov, experiment: q("experiment"), target: q("target"), date: q("date"), filename, bytes: body,
         metadata: { kind: q("kind"), scan: q("scan"), scanned: q("scanned"), ...(q("kind") === "original" ? { sha256 } : {}) },
-      }));
-      form.append("file", new Blob([body]), filename);
-      return reply(201, { id: String([(await authedPostForm("/core/datafiles", form)).result].flat()[0]) });
+      }) });
     }
     if (pathname === "/api/scans" && req.method === "DELETE") {
       need("experiment", "scanned", "scan");
-      const prov = await provenanceUri(false);
-      if (!prov) return reply(200, { deleted: 0 });
-      const names = new Set(Object.values(KINDS).map((k) => `${q("scan")}.${k.ext}`));
+      const names = new Set(Object.values(KINDS).map((ext) => `${q("scan")}.${ext}`));
       const scanned = await compactUri(q("scanned"));
       let deleted = 0;
-      for (const f of await dataFiles(`experiments=${enc(q("experiment"))}&provenances=${enc(prov)}`)) {
+      for (const f of await rawFiles(`experiments=${enc(q("experiment"))}`)) {
         if (!names.has(f.filename) || (await compactUri(f.metadata?.scanned ?? "")) !== scanned) continue;
         await authedDelete(`/core/datafiles/${enc(f.uri)}`);
         deleted++;
