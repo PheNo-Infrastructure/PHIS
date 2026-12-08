@@ -308,9 +308,10 @@ async function loadScans(item) {
     <div class="scan-days">${scans.map((s, i) => `<button type="button" class="btn small scan-day" data-scan="${i}" aria-pressed="false">${escapeHtml(names[i])}</button>`).join("")}</div>
     <p class="page-note scan-label"></p>
     <div class="scan-when"><a class="btn small scan-download" download>Download the original</a> <button type="button" class="btn small scan-remove">Remove this scan…</button>
-      ${viewable ? `<label><input type="checkbox" class="scan-ndvi"> Colour by NDVI</label> <button type="button" class="btn small scan-full">Full screen</button>` : ""}</div>
-    ${viewable ? `<canvas class="scan-canvas" aria-label="3D view of the scan: drag to rotate, scroll to zoom"></canvas>
-    <p class="page-note">Drag to rotate, scroll to zoom. Esc leaves full screen.</p>` : `<p class="page-note">The 3D views are on its plants.</p>`}`;
+      ${viewable ? `<label><input type="checkbox" class="scan-ndvi"> Colour by NDVI</label>` : ""}</div>
+    ${viewable ? `<div class="scan-stage"><canvas class="scan-canvas" aria-label="3D view of the scan: drag to rotate, scroll to zoom"></canvas>
+      <button type="button" class="scan-full" aria-label="Full screen" title="Full screen"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg></button></div>
+    <p class="page-note">Drag to rotate, scroll to zoom.</p>` : `<p class="page-note">The 3D views are on its plants.</p>`}`;
   const q = (s) => at.querySelector(s);
   const viewer = viewable ? scanViewer(q(".scan-canvas")) : null;
   let shown = 0, current = scans.length - 1;
@@ -336,10 +337,12 @@ async function loadScans(item) {
   });
   q(".scan-ndvi")?.addEventListener("change", (e) => viewer?.colourByNdvi(e.target.checked));
   q(".scan-full")?.addEventListener("click", () => (document.fullscreenElement ? document.exitFullscreen() : at.requestFullscreen()));
-  at.onfullscreenchange = () => { const full = q(".scan-full"); if (full) full.textContent = document.fullscreenElement === at ? "Exit full screen" : "Full screen"; };
+  at.onfullscreenchange = () => {
+    const full = q(".scan-full"), name = document.fullscreenElement === at ? "Exit full screen" : "Full screen";
+    if (full) { full.title = name; full.setAttribute("aria-label", name); }
+  };
   q(".scan-remove").addEventListener("click", async () => {
     const s = scans[current];
-    if (document.fullscreenElement) await document.exitFullscreen(); // the question is drawn outside the box
     const ok = await confirmDialog("Remove this scan?", [`The scan of ${when()}: the original file and every plant's view of it`, "This cannot be undone"], "Remove permanently");
     if (!ok) return;
     try {

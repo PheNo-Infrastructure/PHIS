@@ -258,8 +258,15 @@ body:not([data-view="browse"]) #graphPane { display: none; }
 .scan-when { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
 .scan-days { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
 .scan-day[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
-#scanBox:fullscreen { display: flex; flex-direction: column; background: var(--surface); padding: 14px 18px; }
-#scanBox:fullscreen .scan-canvas { flex: 1; height: auto; min-height: 0; }
+.scan-stage { position: relative; }
+.scan-stage canvas { display: block; }
+.scan-full { position: absolute; z-index: 1; top: 8px; right: 8px; display: flex; padding: 6px; cursor: pointer; color: #fff; background: rgba(0, 0, 0, .55); border: 1px solid rgba(255, 255, 255, .35); border-radius: 6px; }
+#scanBox:fullscreen { background: #141414; padding: 0; }
+#scanBox:fullscreen .scan-stage { position: fixed; inset: 0; }
+#scanBox:fullscreen .scan-canvas { height: 100%; border-radius: 0; }
+#scanBox:fullscreen .scan-days { position: fixed; z-index: 1; top: 10px; left: 10px; right: 60px; margin: 0; }
+#scanBox:fullscreen .scan-when { position: fixed; z-index: 1; bottom: 10px; left: 10px; margin: 0; padding: 6px 10px; background: var(--surface); border-radius: 6px; }
+#scanBox:fullscreen > .rel-label, #scanBox:fullscreen > .page-note, #scanBox:fullscreen .scan-download, #scanBox:fullscreen .scan-remove { display: none; }
 .del-files { display: block; margin-top: 8px; }
 .import-progress { flex: 1; display: flex; flex-direction: column; gap: 4px; }
 .import-progress progress { width: 100%; accent-color: var(--accent); }

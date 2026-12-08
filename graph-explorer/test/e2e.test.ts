@@ -5522,6 +5522,7 @@ test("e2e: raw 3D scans: the upload shows which plant gets which picture and sen
     await page.mouse.up();
     await page.locator("#scanBox .scan-full").click();
     await page.waitForFunction(() => document.fullscreenElement?.id === "scanBox");
+    await page.waitForFunction(() => { const r = document.querySelector("#scanBox canvas")!.getBoundingClientRect(); return r.width === innerWidth && r.height === innerHeight; });
     await page.locator("#scanBox .scan-day").first().click(); // date and NDVI work in full screen
     await page.locator("#scanBox .scan-ndvi").check();
     assert.equal(await page.locator("#scanBox .scan-day").first().getAttribute("aria-pressed"), "true");
