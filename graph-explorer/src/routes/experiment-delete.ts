@@ -122,7 +122,7 @@ export const handleExperimentDelete: RouteHandler = async (req, res, { pathname,
       tick(`Cleaning up provenances: ${++seen} of ${l.provenances.length}`);
     }
     // 3. Objects: what is part of a tray first, trays last; four at a time.
-    const failed: string[] = [];
+    const failed: string[] = [], again: Record<string, unknown>[] = [];
     const objectGone = async (o: Record<string, unknown>) => {
       const uri = String(o.uri);
       try {
@@ -133,12 +133,19 @@ export const handleExperimentDelete: RouteHandler = async (req, res, { pathname,
           cleared.deleted++;
         }
       } catch (err) {
+        again.push(o);
         failed.push(`${o.name ?? uri} (${err instanceof Error ? err.message.split("\n")[0] : String(err)})`);
       }
       tick(`Deleting scientific objects: ${cleared.removed + cleared.deleted + failed.length} of ${l.objects.length}`);
     };
     for (const pass of [l.objects.filter((o) => !l.isTray(o)), l.objects.filter(l.isTray)]) {
       for (let i = 0; i < pass.length; i += AT_ONCE) await Promise.all(pass.slice(i, i + AT_ONCE).map(objectGone));
+    }
+    // An object that still had parts (any type can have them, e.g. a Plot holding SubPlots) goes once they are gone.
+    for (let last = Infinity; again.length && again.length < last; ) {
+      last = again.length;
+      failed.length = 0;
+      for (const o of again.splice(0)) await objectGone(o);
     }
     if (failed.length) {
       throw new OpenSilexError(409, `${plural(failed.length, "scientific object")} could not be deleted (${failed.slice(0, 3).join("; ")}${failed.length > 3 ? "; …" : ""}), so the experiment is kept. Fix that and run this again: what is already gone is skipped.`);

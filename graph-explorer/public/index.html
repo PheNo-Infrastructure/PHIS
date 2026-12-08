@@ -252,7 +252,7 @@ body:not([data-view="browse"]) #graphPane { display: none; }
 .scan-thumbs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
 .scan-thumbs figure { margin: 0; font-size: 12px; text-align: center; }
 .scan-thumbs img { display: block; max-width: 180px; max-height: 180px; margin: 0 auto 2px; }
-.scan-canvas { width: 100%; height: 420px; background: #141414; border-radius: 6px; cursor: grab; touch-action: none; }
+.scan-canvas { width: 100%; height: clamp(200px, 32vh, 420px); background: #141414; border-radius: 6px; cursor: grab; touch-action: none; }
 .scan-when { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
 .scan-when input { flex: 1; max-width: 360px; }
 .del-files { display: block; margin-top: 8px; }
@@ -2094,7 +2094,7 @@ function renderImportPage(body) {
     <h4 class="adding-h" style="margin-top:22px">Past imports</h4>
     <div class="rowlist" id="pastImports"></div>`;
   pageRows(document.getElementById("pastImports"), past, "No imports yet.");
-  if (!opts.into) body.appendChild(scanUploadCard((Array.isArray(CATEGORY_ITEMS["cat-experiments"]) ? CATEGORY_ITEMS["cat-experiments"] : []).filter(x => x && x.type === "experiment")));
+  if (!opts.into) document.getElementById("importPlan").after(scanUploadCard((Array.isArray(CATEGORY_ITEMS["cat-experiments"]) ? CATEGORY_ITEMS["cat-experiments"] : []).filter(x => x && x.type === "experiment")));
   wireImportPage(opts);
 }
 

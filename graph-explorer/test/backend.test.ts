@@ -4400,3 +4400,27 @@ test("experiment delete with data files: refused before any write without their 
     assert.deepEqual(deletes, ["/core/datafiles/file-1", "/core/datafiles/file-2", "/core/experiments/exp-f"]);
   });
 });
+
+test("experiment delete: an object that still has parts when its turn comes (a Plot holding SubPlots) is tried again after them", async () => {
+  await withServer(async (base) => {
+    const gone: string[] = [];
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      if (url.includes("/security/authenticate")) return jsonResponse(200, { result: { token: "tok" } });
+      if (url.includes("/ontology/name_space")) return jsonResponse(200, { result: {} });
+      const path = decodeURIComponent(url.slice(url.indexOf("/rest") + 5));
+      if (init?.method === "DELETE") {
+        if (path.startsWith("/core/scientific_objects/so-block") && !gone.some((p) => p.includes("so-sub"))) return jsonResponse(400, { result: { message: "object has child" } });
+        gone.push(path);
+        return jsonResponse(200, { result: "ok" });
+      }
+      if (path.startsWith("/core/data/count")) return jsonResponse(200, { result: 0 });
+      if (path.startsWith("/core/scientific_objects?experiment=exp-p")) return jsonResponse(200, { result: [{ uri: "so-block", name: "Block 1", rdf_type_name: "plot" }, { uri: "so-sub", name: "B1-C1", rdf_type_name: "subplot" }] });
+      if (path === "/core/experiments/exp-p") return jsonResponse(200, { result: { uri: "exp-p", name: "Trial P", factors: [] } });
+      return jsonResponse(200, { result: [] });
+    }) as typeof fetch;
+    const text = await (await realFetch(base + "/api/experiment-delete?id=exp-p&name=Trial%20P", { method: "DELETE" })).text();
+    assert.match(text, /"result"/, text);
+    assert.equal(gone.at(-1), "/core/experiments/exp-p");
+    assert.ok(gone.some((p) => p.startsWith("/core/scientific_objects/so-block")));
+  });
+});

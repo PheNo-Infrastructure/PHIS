@@ -1,6 +1,7 @@
 # Raw 3D scans in PHIS and the portal
 
-Status: approved 2026-12-08 (the owner delegated the open calls).
+Status: built on `graph-explorer/raw-scans` and checked on phis-test 2026-12-08 (throwaway ZZ data, removed). Not merged,
+not deployed.
 
 ## Why
 

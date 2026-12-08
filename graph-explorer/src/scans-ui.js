@@ -230,11 +230,14 @@ async function loadScans(item) {
   box.className = "rel-group";
   const viewable = scans.some((s) => s.view);
   box.innerHTML = `<div class="rel-label">3D scans (${scans.length})</div>
-    ${viewable ? `<canvas class="scan-canvas" aria-label="3D view of the scan: drag to rotate, scroll to zoom"></canvas>
-    <p class="page-note">Drag to rotate, scroll to zoom. <label><input type="checkbox" class="scan-ndvi"> Colour by NDVI</label></p>` : `<p class="page-note">The 3D views are on its plants.</p>`}
     <div class="scan-when"><input type="range" class="scan-date" min="0" max="${scans.length - 1}" value="${scans.length - 1}" aria-label="Scan date"> <span class="scan-label"></span></div>
-    <div><a class="btn small scan-download" download>Download the original</a> <button type="button" class="btn small scan-remove">Remove this scan…</button></div>`;
-  els.detailBody.prepend(box);
+    <div class="scan-when"><a class="btn small scan-download" download>Download the original</a> <button type="button" class="btn small scan-remove">Remove this scan…</button>
+      ${viewable ? `<label><input type="checkbox" class="scan-ndvi"> Colour by NDVI</label>` : ""}</div>
+    ${viewable ? `<canvas class="scan-canvas" aria-label="3D view of the scan: drag to rotate, scroll to zoom"></canvas>
+    <p class="page-note">Drag to rotate, scroll to zoom.</p>` : `<p class="page-note">The 3D views are on its plants.</p>`}`;
+  // under the title and its buttons, above the connections
+  const first = els.detailBody.querySelector(".rel-group");
+  if (first) first.before(box); else els.detailBody.append(box);
   const q = (s) => box.querySelector(s);
   const viewer = viewable ? scanViewer(q(".scan-canvas")) : null;
   let shown = 0;

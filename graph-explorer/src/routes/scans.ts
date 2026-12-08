@@ -94,7 +94,7 @@ export const handleScans: RouteHandler = async (req, res, { pathname, searchPara
     }
     if (pathname === "/api/scans/content" && req.method === "GET") {
       need("id");
-      // PHIS hands out a file's content without checking who asks; its description is checked, so that is read first.
+      // The description first: it gives the file's name, and a file this account may not see ends here.
       const d = (await authedGetOne(`/core/datafiles/${enc(q("id"))}/description`)).result;
       const bytes = await authedBytes(`/core/datafiles/${enc(q("id"))}`);
       res.writeHead(200, {
