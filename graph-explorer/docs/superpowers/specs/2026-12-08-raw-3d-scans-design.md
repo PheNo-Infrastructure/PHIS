@@ -91,7 +91,7 @@ they upload after the import to the blocks and plants it made (a picker appears 
 
 ### Viewing (portal, the object's page)
 
-3D view (drag, scroll, colour or NDVI), a date slider, and "Download original" where the object has one. It loads the
+3D view (drag, scroll, colour or NDVI), a button per scan date (inside the experiment’s box: only that experiment’s scans), and "Download original" where the object has one. It loads the
 viewing copy of the selected date only. Plain WebGL, no library. From PHIS, the existing "Data portal" button already
 opens the same object.
 

@@ -105,13 +105,19 @@ function pickScanTargets(box, read, objects, go) {
 
 async function sendScans({ section, experiment, archives, read, targets, objects }) {
   const box = section.querySelector(".scan-body");
-  box.innerHTML = `<p class="page-note" id="scanStatus">Uploading…</p>`;
-  const status = box.querySelector("#scanStatus");
+  // The import's own progress bar, so measurements and scans read as one operation.
+  section.classList.add("running");
+  box.innerHTML = `<div class="import-progress"><span id="importStep">Starting the upload…</span><progress id="importBar" max="1" value="0"></progress><span class="import-names">Keep this tab open until it finishes.</span></div>`;
+  const status = box.querySelector("#importStep"), bar = box.querySelector("#importBar"), hint = box.querySelector(".import-names");
+  section.scrollIntoView({ block: "nearest", behavior: "smooth" });
   section.dataset.busy = "1";
   const warn = (e) => e.preventDefault();
   addEventListener("beforeunload", warn);
   const wanted = new Map(read.scans.filter((s) => targets.get(s.block)).map((s) => [s.base, s]));
   let done = 0, stored = 0;
+  const count = (n) => `${n} ${n === 1 ? "scan" : "scans"}`;
+  const progress = () => { bar.max = wanted.size; bar.value = done; status.textContent = `Uploading 3D scans: ${done} of ${wanted.size} (${Math.round((100 * done) / wanted.size)}%)`; };
+  progress();
   const send = async (params, body) => {
     const answer = await scanJson(`api/scans/file?${new URLSearchParams(params)}`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body });
     if (!answer.skipped) stored++;
@@ -121,7 +127,6 @@ async function sendScans({ section, experiment, archives, read, targets, objects
       for await (const f of untar(open())) {
         const s = wanted.get(f.name.split("/").pop());
         if (!s) continue;
-        status.textContent = `Uploading scan ${done + 1} of ${wanted.size}. Keep this tab open.`;
         const scanned = targets.get(s.block);
         const base = { experiment, scanned, date: s.date, scan: s.scan };
         await send({ ...base, target: scanned, kind: "original", sha256: s.sha256 }, f.bytes);
@@ -132,17 +137,21 @@ async function sendScans({ section, experiment, archives, read, targets, objects
           await send({ ...base, target, kind: "top" }, await new Promise((r) => topPng(part, 1200).toBlob(r, "image/png")));
         }
         done++;
+        progress();
       }
     }
-    status.textContent = `Scans done: ${done} scans, ${stored} files stored${stored ? "" : " (all were there already)"}. Open a plant to see them in 3D.`;
-    showToast("The scans are uploaded.", 6000);
+    status.textContent = stored ? `Done. ${count(done)} uploaded.` : `Done. ${count(done)} were already in PHIS, so nothing new was stored.`;
+    hint.textContent = "To see them: open the experiment, then Plants, then a plant.";
+    showToast(status.textContent, 6000);
   } catch (err) {
-    status.textContent = `The scans stopped at ${done + 1} of ${wanted.size}: ${err.message}. Drop the file again to finish; what is stored is skipped.`;
+    status.textContent = `The upload stopped after ${done} of ${count(wanted.size)}: ${err.message}`;
+    hint.textContent = "Drop the same file again to continue. Scans already uploaded are skipped.";
     showToast("The scan upload stopped. See Import.", 8000);
   } finally {
     removeEventListener("beforeunload", warn);
     delete section.dataset.busy;
   }
+  return `${status.textContent} ${hint.textContent}`; // the outcome, and where to look or how to go on
 }
 
 const scanTargets = (experiment) => scanJson(`api/scans/targets?experiment=${encodeURIComponent(experiment)}`);
@@ -168,8 +177,13 @@ function scansOfImport(archives) {
       const r = await reading, objects = await scanTargets(experiment);
       const targets = new Map(r.blocks.map((b) => [b, suggestTarget(b, objects)]));
       const go = (chosen) => sendScans({ section, experiment, archives, read: r, targets: chosen, objects });
-      if ([...targets.values()].every(Boolean)) go(targets); else pickScanTargets(box, r, objects, go);
-    } catch (err) { box.insertAdjacentHTML("beforeend", `<div class="import-warning">The scans were not uploaded: ${escapeHtml(err.message)}</div>`); }
+      if (![...targets.values()].every(Boolean)) { pickScanTargets(box, r, objects, go); return null; }
+      document.getElementById("importFooter")?.replaceChildren(section); // where the import's bar was
+      return await go(targets);
+    } catch (err) {
+      box.insertAdjacentHTML("beforeend", `<div class="import-warning">The scans were not uploaded: ${escapeHtml(err.message)}</div>`);
+      return `The scans were not uploaded: ${err.message}`;
+    }
   };
 
   // Nothing left to import (the sheet is already in PHIS): the scans can still be added.
@@ -273,54 +287,61 @@ function scanViewer(canvas) {
   };
 }
 
-// A scientific object's scans, at the top of its page. Nothing is shown for an object without any.
+// A scientific object's scans, inside the box of the experiment they belong to. Nothing is shown where it has none.
 async function loadScans(item) {
+  const at = els.detailBody.querySelector("[data-scan-exp]");
+  if (!at) return;
   let scans;
-  try { scans = (await scanJson(`api/scans?object=${encodeURIComponent(item.id)}`)).scans; }
+  try { scans = (await scanJson(`api/scans?object=${encodeURIComponent(item.id)}&experiment=${encodeURIComponent(at.dataset.scanExp)}`)).scans; }
   catch { return; } // the page is whole without them
-  if (!scans.length || currentDetailId() !== item.id || document.getElementById("scanBox")) return;
-  const box = document.createElement("div");
-  box.id = "scanBox";
-  box.className = "rel-group";
+  if (!at.isConnected || currentDetailId() !== item.id) return;
+  if (!scans.length) { at.remove(); return; }
+  at.id = "scanBox";
+  const dates = scans.map((s) => new Date(s.date));
+  const day = (d) => d.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+  const time = (d) => d.toLocaleTimeString("en-GB", { timeStyle: "short" });
+  // Two scans on one day are told apart by their time.
+  const names = dates.map((d) => (dates.filter((x) => day(x) === day(d)).length > 1 ? `${day(d)} ${time(d)}` : day(d)));
   const viewable = scans.some((s) => s.view);
-  box.innerHTML = `<div class="rel-label">3D scans (${scans.length})</div>
-    <div class="scan-when"><input type="range" class="scan-date" min="0" max="${scans.length - 1}" value="${scans.length - 1}" aria-label="Scan date"> <span class="scan-label"></span></div>
+  at.innerHTML = `<div class="rel-label">3D scans · pick a date</div>
+    <div class="scan-days">${scans.map((s, i) => `<button type="button" class="btn small scan-day" data-scan="${i}" aria-pressed="false">${escapeHtml(names[i])}</button>`).join("")}</div>
+    <p class="page-note scan-label"></p>
     <div class="scan-when"><a class="btn small scan-download" download>Download the original</a> <button type="button" class="btn small scan-remove">Remove this scan…</button>
       ${viewable ? `<label><input type="checkbox" class="scan-ndvi"> Colour by NDVI</label>` : ""}</div>
     ${viewable ? `<canvas class="scan-canvas" aria-label="3D view of the scan: drag to rotate, scroll to zoom"></canvas>
     <p class="page-note">Drag to rotate, scroll to zoom.</p>` : `<p class="page-note">The 3D views are on its plants.</p>`}`;
-  // under the title and its buttons, above the connections
-  const first = els.detailBody.querySelector(".rel-group");
-  if (first) first.before(box); else els.detailBody.append(box);
-  const q = (s) => box.querySelector(s);
+  const q = (s) => at.querySelector(s);
   const viewer = viewable ? scanViewer(q(".scan-canvas")) : null;
-  let shown = 0;
+  let shown = 0, current = scans.length - 1;
+  const when = () => dates[current].toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" });
   const show = async () => {
-    const mine = ++shown, s = scans[Number(q(".scan-date").value)];
-    const when = new Date(s.date).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" });
-    q(".scan-label").textContent = when;
+    const mine = ++shown, s = scans[current];
+    at.querySelectorAll(".scan-day").forEach((b) => b.setAttribute("aria-pressed", String(Number(b.dataset.scan) === current)));
+    q(".scan-label").textContent = when();
     const link = q(".scan-download");
     link.hidden = !s.original;
     if (s.original) link.href = `api/scans/content?id=${encodeURIComponent(s.original)}`;
     if (!viewer || !s.view) return;
-    q(".scan-label").textContent = `${when} · loading…`;
+    q(".scan-label").textContent = `${when()} · loading…`;
     const res = await fetch(`api/scans/content?id=${encodeURIComponent(s.view)}`);
     const bytes = res.ok ? new Uint8Array(await res.arrayBuffer()) : null;
-    if (mine !== shown || !box.isConnected) return;
-    q(".scan-label").textContent = bytes ? `${when} · ${(bytes.length / 16).toLocaleString("en")} points` : `${when} · couldn't be loaded`;
+    if (mine !== shown || !at.isConnected) return;
+    q(".scan-label").textContent = bytes ? `${when()} · ${(bytes.length / 16).toLocaleString("en")} points` : `${when()} · couldn't be loaded`;
     if (bytes) viewer.show(bytes);
   };
-  q(".scan-date").addEventListener("input", show);
+  q(".scan-days").addEventListener("click", (e) => {
+    const b = e.target.closest(".scan-day");
+    if (b) { current = Number(b.dataset.scan); show(); }
+  });
   q(".scan-ndvi")?.addEventListener("change", (e) => viewer?.colourByNdvi(e.target.checked));
   q(".scan-remove").addEventListener("click", async () => {
-    const s = scans[Number(q(".scan-date").value)];
-    const ok = await confirmDialog("Remove this scan?", [`The scan of ${q(".scan-label").textContent.split(" · ")[0]}: the original file and every plant's view of it`, "This cannot be undone"], "Remove permanently");
+    const s = scans[current];
+    const ok = await confirmDialog("Remove this scan?", [`The scan of ${when()}: the original file and every plant's view of it`, "This cannot be undone"], "Remove permanently");
     if (!ok) return;
     try {
       const { deleted } = await scanJson(`api/scans?${new URLSearchParams({ experiment: s.experiment, scanned: s.scanned, scan: s.scan })}`, { method: "DELETE" });
       showToast(`${deleted} files removed.`, 5000);
-      box.remove();
-      loadScans(item);
+      renderDetail();
     } catch (err) { showToast(`Not removed: ${err.message}`, 8000); }
   });
   show();

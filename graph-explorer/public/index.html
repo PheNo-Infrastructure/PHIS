@@ -247,6 +247,8 @@ body:not([data-view="browse"]) #graphPane { display: none; }
 .import-footer > span { flex: 1; min-width: 200px; }
 .import-footer #importWhy { flex-basis: 100%; color: var(--warn-ink); }
 .scan-card { margin-top: 26px; }
+.scan-card.running { margin: 0; width: 100%; }
+.scan-card.running > h4, .scan-card.running > p, .scan-card.running > label { display: none; }
 .scan-pick { display: flex; flex-wrap: wrap; gap: 14px; margin-bottom: 10px; }
 .scan-block { margin: 12px 0; }
 .scan-thumbs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
@@ -254,7 +256,8 @@ body:not([data-view="browse"]) #graphPane { display: none; }
 .scan-thumbs img { display: block; max-width: 180px; max-height: 180px; margin: 0 auto 2px; }
 .scan-canvas { width: 100%; height: clamp(200px, 32vh, 420px); background: #141414; border-radius: 6px; cursor: grab; touch-action: none; }
 .scan-when { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
-.scan-when input { flex: 1; max-width: 360px; }
+.scan-days { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
+.scan-day[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
 .del-files { display: block; margin-top: 8px; }
 .import-progress { flex: 1; display: flex; flex-direction: column; gap: 4px; }
 .import-progress progress { width: 100%; accent-color: var(--accent); }
@@ -2652,6 +2655,8 @@ function relGroupHtml(rel, { unlinkable = () => false, unlinking = false, withMe
         b += `<span class="item-box-key">${e(g.label)}</span><div class="chip-row">${chips || `<span class="rel-empty">none</span>`}</div>`;
       });
       b += `</div>`;
+      // The object's 3D scans in this experiment, filled in by loadScans; removed again when it has none here.
+      if (it.type === "experiment" && withMeasurements) b += `<div data-scan-exp="${e(it.id)}"></div>`;
       // Filled in after render by loadMeasurements; removed again when the object has no values here.
       if (it.type === "experiment" && withMeasurements) b += `<div data-meas-exp="${e(it.id)}"></div>`;
       return b + `</div>`;
@@ -5464,7 +5469,7 @@ const chipItemOf = c => findItemById(c.dataset.openid) || { id: c.dataset.openid
     // Anything interactive must be skipped: the preventDefault below also swallows the native
     // behaviour of whatever was pressed (a <select> never opens). A modal <dialog> is skipped
     // wholesale — nothing inside a form should start a marquee.
-    if (e.target.closest(".row-nav, .crumb, .chip, .newmenu, .ranking-overlay, dialog, input, select, textarea, button, .masthead, .selectable")) return;
+    if (e.target.closest(".row-nav, .crumb, .chip, .newmenu, .ranking-overlay, dialog, input, select, textarea, button, .masthead, .selectable, canvas")) return;
     e.preventDefault();
     document.body.style.userSelect = "none";
 
@@ -6259,7 +6264,8 @@ function wireImportRun(file, plan, close, onDevices, onStart, onRefused) {
       }
       if (failed || !body) { footer.innerHTML = `<div class="import-warning">${escapeHtml(failed || "The import ended without an answer.")}</div>`; return; }
       await afterImport(body);
-      importScans?.imported(body.experiment.id); // the blocks and plants now exist
+      const scansDone = await importScans?.imported(body.experiment.id); // the blocks and plants now exist
+      if (!footer.isConnected) return; // left the page while the scans uploaded
       const c = body.created;
       const into = importSession?.inSetup ? importSession.into : null;
       if (into) await loadNodeDetail(into); // the steps below are drawn again from what PHIS now holds (afterImport dropped the old copy)
@@ -6271,13 +6277,13 @@ function wireImportRun(file, plan, close, onDevices, onStart, onRefused) {
         ...(c.values ? [`wrote ${c.values.toLocaleString("en")} measured ${c.values === 1 ? "value" : "values"}`] : []),
         ...(c.note === true ? ["recorded an annotation about the import"] : c.note === false ? ["could not save the annotation about the import (the data is in PHIS)"] : []),
       ];
-      footer.innerHTML = `<span>${plan.experiment.exists ? "Filled in" : "Created"} <b>${escapeHtml(body.experiment.label)}</b>${c.filled ? ` (${c.filled} existing ${typeName("scientific_object", c.filled)} filled in)` : ""} with ${c.objects} ${typeName("scientific_object", c.objects)}, ${c.factors} ${c.factors === 1 ? "factor" : "factors"} and ${c.germplasm} new germplasm${also.length ? `; it also ${escapeHtml(andList(also))}` : ""}.</span>${renameRows(plan, importEdits).length ? `<button class="btn" id="importReceiptBtn" title="The old and the new name of everything you renamed in the review, as a CSV">Download the renamed names (CSV)</button>` : ""}<button class="btn" id="importSetupBtn">${importSession?.inSetup ? "Back to the steps" : "Set up this experiment"}</button><button class="btn primary" id="importOpenBtn">Open the experiment</button>`;
+      footer.innerHTML = `<span>${plan.experiment.exists ? "Filled in" : "Created"} <b>${escapeHtml(body.experiment.label)}</b>${c.filled ? ` (${c.filled} existing ${typeName("scientific_object", c.filled)} filled in)` : ""} with ${c.objects} ${typeName("scientific_object", c.objects)}, ${c.factors} ${c.factors === 1 ? "factor" : "factors"} and ${c.germplasm} new germplasm${also.length ? `; it also ${escapeHtml(andList(also))}` : ""}.${scansDone ? ` <b>3D scans:</b> ${escapeHtml(scansDone)}` : ""}</span>${renameRows(plan, importEdits).length ? `<button class="btn" id="importReceiptBtn" title="The old and the new name of everything you renamed in the review, as a CSV">Download the renamed names (CSV)</button>` : ""}<button class="btn" id="importSetupBtn">${importSession?.inSetup ? "Back to the steps" : "Set up this experiment"}</button><button class="btn primary" id="importOpenBtn">Open the experiment</button>`;
       if (into && document.getElementById("importPlan")?.contains(document.getElementById("importFooter"))) {
         const out = document.getElementById("importPlan"), foot = document.getElementById("importFooter");
         const wasOpen = out.querySelector(".setup-optional-box")?.open;
         out.innerHTML = setupStepsHtml(into);
         if (wasOpen) out.querySelector(".setup-optional-box").open = true;
-        if (importScans) out.appendChild(importScans.section);
+        if (importScans && !scansDone) out.appendChild(importScans.section); // a block still needs its object
         out.appendChild(foot);
         wireSetupImport(into);
       }

@@ -43,20 +43,20 @@ async function targets(experiment: string) {
 }
 
 // Our files on one object: only those under the scan provenance.
-async function scanFiles(object: string, prov: string): Promise<DataFile[]> {
-  return dataFiles(`targets=${enc(object)}&provenances=${enc(prov)}`);
+async function scanFiles(object: string, prov: string, experiment: string): Promise<DataFile[]> {
+  return dataFiles(`targets=${enc(object)}&experiments=${enc(experiment)}&provenances=${enc(prov)}`);
 }
 
-// The scans an object shows: its own files, plus the original from the object that was scanned.
-async function scansOf(object: string) {
+// The scans an object shows in one experiment: its own files, plus the original from the object that was scanned.
+async function scansOf(object: string, experiment: string) {
   const prov = await provenanceUri(false);
   if (!prov) return [];
-  const mine = await scanFiles(object, prov);
+  const mine = await scanFiles(object, prov, experiment);
   const self = await compactUri(object);
   const elsewhere = new Set<string>();
   for (const f of mine) if (f.metadata?.scanned && (await compactUri(f.metadata.scanned)) !== self) elsewhere.add(f.metadata.scanned);
   const originals: DataFile[] = [];
-  for (const o of elsewhere) originals.push(...(await scanFiles(o, prov)).filter((f) => f.metadata?.kind === "original"));
+  for (const o of elsewhere) originals.push(...(await scanFiles(o, prov, experiment)).filter((f) => f.metadata?.kind === "original"));
   const scans = new Map<string, { scan: string; date: string; experiment: string; scanned: string; view?: string; top?: string; original?: string }>();
   for (const f of [...mine, ...originals]) {
     const { kind, scan, scanned } = f.metadata ?? {};
@@ -89,8 +89,8 @@ export const handleScans: RouteHandler = async (req, res, { pathname, searchPara
       return reply(200, await targets(q("experiment")));
     }
     if (pathname === "/api/scans" && req.method === "GET") {
-      need("object");
-      return reply(200, { scans: await scansOf(q("object")) });
+      need("object", "experiment");
+      return reply(200, { scans: await scansOf(q("object"), q("experiment")) });
     }
     if (pathname === "/api/scans/content" && req.method === "GET") {
       need("id");

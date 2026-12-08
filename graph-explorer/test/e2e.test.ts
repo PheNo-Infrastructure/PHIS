@@ -5497,20 +5497,32 @@ test("e2e: raw 3D scans: the upload shows which plant gets which picture and sen
     await page.locator("#scanGo").waitFor();
     assert.deepEqual(await page.locator(".scan-thumbs figcaption").allInnerTexts(), ["B3-C1", "B3-C2"]);
     await page.click("#scanGo");
-    await page.locator("#scanStatus", { hasText: "Done" }).waitFor();
+    await page.locator("#importStep", { hasText: "Done. 1 scan uploaded." }).waitFor();
     const at = " 2026-01-02T03:04:05Z";
     assert.deepEqual(sent, ["original so-b", "view so-1", "top so-1", "view so-2", "top so-2"].map((s) => s + at));
 
-    await page.route("**/api/node-detail*", (r) => r.fulfill(json({ uri: "so-1", actions: [], relations: [] })));
-    await page.route("**/api/scans?object=*", (r) => r.fulfill(json({ scans: [1, 2].map((d) => ({ scan: "3_" + d, date: "2026-01-0" + d + "T10:00:00Z", experiment: "exp-a", scanned: "so-b", view: "v" + d, original: "o" + d })) })));
+    const box = (id: string, label: string) => ({ id, type: "experiment", label, name: "B3-C1", groups: [] });
+    await page.route("**/api/node-detail*", (r) => r.fulfill(json({ uri: "so-1", actions: [], relations: [{ label: "In experiments", field: "experiment", items: [box("exp-a", "Trial A"), box("exp-b", "Trial B")] }] })));
+    await page.route("**/api/scans?object=*", (r) => r.fulfill(json({ scans: new URL(r.request().url()).searchParams.get("experiment") !== "exp-a" ? []
+      : [1, 2].map((d) => ({ scan: "3_" + d, date: "2026-01-0" + d + "T10:00:00Z", experiment: "exp-a", scanned: "so-b", view: "v" + d, original: "o" + d })) })));
     await page.route("**/api/scans/content*", (r) => r.fulfill({ status: 200, contentType: "application/octet-stream", body: Buffer.alloc(new URL(r.request().url()).searchParams.get("id") === "v2" ? 32 : 16) }));
     await page.evaluate(() => { location.hash = "#browse"; });
     await page.evaluate(() => openNode({ id: "so-1", type: "scientific_object", label: "B3-C1" }));
     await page.locator("#scanBox .scan-label", { hasText: "2 points" }).waitFor();
     assert.equal(await page.locator("#scanBox canvas").count(), 1);
     assert.match((await page.locator(".scan-download").getAttribute("href"))!, /id=o2$/);
-    await page.locator(".scan-date").fill("0");
+    assert.deepEqual(await page.locator("#scanBox .scan-day").allInnerTexts(), ["1 Jan", "2 Jan"], "one button per scan date");
+    await page.locator("#scanBox .scan-day", { hasText: "1 Jan" }).click();
     await page.locator("#scanBox .scan-label", { hasText: "1 points" }).waitFor();
+    const canvas = (await page.locator("#scanBox canvas").boundingBox())!;
+    await page.mouse.move(canvas.x + 20, canvas.y + 20);
+    await page.mouse.down();
+    await page.mouse.move(canvas.x + 120, canvas.y + 90, { steps: 5 });
+    assert.equal(await page.evaluate(() => document.body.style.userSelect), "", "dragging the view turns it; the page's rectangle select stays out");
+    await page.mouse.up();
+    await page.locator(".box-row", { hasText: "Trial B" }).click();
+    await idle(page);
+    assert.equal(await page.locator("#scanBox").count(), 0, "scans show only under the experiment they were uploaded to");
   });
 });
 
@@ -5549,7 +5561,8 @@ test("e2e: one drop of the instrument's ZIP: the review shows its 3D scans, the 
     assert.equal(sent.length, 0, "nothing is stored before the import");
     assert.equal(await page.locator("#importScans ~ #importFooter").count(), 1, "the scans are seen before the button that confirms");
     await page.click("#importRunBtn");
-    await page.locator("#scanStatus", { hasText: "Scans done" }).waitFor();
+    await page.locator("#importFooter", { hasText: "3D scans: Done. 1 scan uploaded." }).waitFor();
+    assert.equal(await page.locator("#importOpenBtn").count(), 1, "one summary for the whole import");
     assert.deepEqual(sent, ["original so-b", "view so-1", "top so-1", "view so-2", "top so-2"].map((s) => "exp-new " + s));
   });
 });
