@@ -302,7 +302,12 @@ function scanViewer(canvas) {
     }
     draw();
   });
+  const how = canvas.parentElement.querySelector(".scan-how");
+  let told;
   canvas.addEventListener("wheel", (e) => {
+    // The wheel scrolls the page; Ctrl (or a touchpad pinch) zooms. Full screen has no page to scroll, so there it zooms.
+    if (!e.ctrlKey && !document.fullscreenElement) { how.hidden = false; clearTimeout(told); told = setTimeout(() => { how.hidden = true; }, 1500); return; }
+    how.hidden = true;
     e.preventDefault();
     mark.hidden = true;
     const was = zoom;
@@ -348,9 +353,9 @@ async function loadScans(item) {
     <p class="page-note scan-label"></p>
     <div class="scan-when"><a class="btn small scan-download" download>Download the original</a> <button type="button" class="btn small scan-remove">Remove this scan…</button>
       ${viewable ? `<label><input type="checkbox" class="scan-ndvi"> Colour by NDVI</label>` : ""}</div>
-    ${viewable ? `<div class="scan-stage"><canvas class="scan-canvas" aria-label="3D view of the scan: drag to rotate, right-drag to move, scroll to zoom, double-click to reset"></canvas><span class="scan-held" hidden></span>
+    ${viewable ? `<div class="scan-stage"><canvas class="scan-canvas" aria-label="3D view of the scan: drag to rotate, right-drag to move, Ctrl and scroll to zoom, double-click to reset"></canvas><span class="scan-held" hidden></span><span class="scan-how" hidden>Ctrl + scroll to zoom</span>
       <div class="scan-tools">${SCAN_BACKGROUNDS.map(([id, name]) => `<button type="button" class="scan-bg" data-bg="${id}" title="${name} background" aria-label="${name} background"></button>`).join("")}<button type="button" class="scan-full" aria-label="Full screen" title="Full screen"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg></button></div></div>
-    <p class="page-note">Drag to rotate (grab a point to turn around it), right-drag to move, scroll to zoom, double-click to reset.</p>` : `<p class="page-note">The 3D views are on its plants.</p>`}`;
+    <p class="page-note">Drag to rotate (grab a point to turn around it), right-drag to move, Ctrl + scroll to zoom (plain scroll in full screen), double-click to reset.</p>` : `<p class="page-note">The 3D views are on its plants.</p>`}`;
   const q = (s) => at.querySelector(s);
   const viewer = viewable ? scanViewer(q(".scan-canvas")) : null;
   let shown = 0, current = scans.length - 1;

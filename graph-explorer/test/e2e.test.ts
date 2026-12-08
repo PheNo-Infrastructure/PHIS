@@ -5639,3 +5639,15 @@ test("e2e: Browse: the selection has a button that appears with a selection, a w
     assert.equal(await page.locator("#explorerPane > #actionbar #newStandaloneBtn").isVisible(), true);
   });
 });
+
+test("e2e: Browse: a long list makes the page longer instead of getting its own scroll bar", async () => {
+  await withServerAndBrowser(async (base, page) => {
+    await page.setViewportSize({ width: 1280, height: 600 });
+    await page.goto(base + "/#browse");
+    await idle(page);
+    await page.evaluate(() => (0, eval)('CATEGORY_ITEMS["cat-experiments"] = Array.from({ length: 80 }, (_, i) => ({ id: "e" + i, type: "experiment", label: "Trial " + i })); path = [path[0], { id: "cat-experiments", type: "category", label: "Experiments" }]; refreshLeftPane()'));
+    const m = await page.evaluate(() => ({ list: document.querySelector("#rowlist")!.scrollHeight - document.querySelector("#rowlist")!.clientHeight, page: document.documentElement.scrollHeight }));
+    assert.equal(m.list, 0, "the list shows all its rows");
+    assert.ok(m.page > 2000, "and the page scrolls");
+  });
+});

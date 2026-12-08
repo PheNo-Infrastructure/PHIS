@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ply, tarGz, zip } from "./fixtures/scan-fixtures.ts";
 import { splitByUnit, viewingCopy, topView, zoomAbout, onScreen, pickPoint } from "../src/raw/pointcloud.js";
-import { untar, splitZip } from "../src/raw/archive.js";
+import { untar, splitZip, gather } from "../src/raw/archive.js";
 import "../src/import/instruments/hortcontrol.raw.js";
 import { readZip } from "../src/import/files.ts";
 
@@ -86,4 +86,28 @@ test("splitZip keeps the scan archive here and hands the server a ZIP of the res
   for await (const f of untar(split!.archives[0]())) names.push(f.name);
   assert.deepEqual(names, ["a.txt"]);
   assert.equal(await splitZip(new Blob([zip({ "s.csv": text("a") })])), null, "a ZIP without scans goes as it is");
+});
+
+test("gather makes one file for the import out of a ZIP in a ZIP, a folder or loose files, and passes on what it reads already", async () => {
+  const text = (s: string) => new TextEncoder().encode(s);
+  const read = async (f: Blob) => [...readZip(Buffer.from(await f.arrayBuffer()))].map(([name, b]) => [name, b.toString()]);
+  const file = (name: string, bytes: Uint8Array) => ({ path: name, file: new File([bytes], name.split("/").pop()!) });
+  const inner = zip({ "s.csv": text("a,b"), "photos/0_0.jpg": text("jpg") });
+  const outer = await gather([file("Boxeed.zip", zip({ "B/notes.docx": text("doc"), "B/run.zip": inner, "__MACOSX/B/._run.zip": text("x") }))]);
+  assert.deepEqual(outer.opened, ["run.zip"]);
+  assert.equal(outer.file.name, "run.zip");
+  assert.deepEqual(await read(outer.file), [["B/notes.docx", "doc"], ["B/run/s.csv", "a,b"], ["B/run/photos/0_0.jpg", "jpg"]]);
+
+  const folder = await gather([file("run/s.csv", text("a,b")), file("run/photos/0_0.jpg", text("jpg")), file("run/Thumbs.db", text("x"))]);
+  assert.equal(folder.file.name, "run.zip");
+  assert.deepEqual(await read(folder.file), [["run/s.csv", "a,b"], ["run/photos/0_0.jpg", "jpg"]]);
+
+  for (const same of [file("s.csv", text("a")), file("e.zip", inner), file("scans.tar.gz", tarGz({ "a.txt": text("x") }))])
+    assert.equal((await gather([same])).file, same.file, same.path);
+
+  const scans = await gather([file("PLY/3D.tar.gz", tarGz({ "a.txt": text("x") })), file("PLY/sha256.txt", text("abc"))]);
+  assert.equal(scans.file.name, "3D.tar.gz");
+  const names: string[] = [];
+  for await (const f of untar(scans.file.stream())) names.push(f.name);
+  assert.deepEqual(names, ["a.txt"]);
 });

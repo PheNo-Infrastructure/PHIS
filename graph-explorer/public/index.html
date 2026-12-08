@@ -183,7 +183,7 @@ body[data-view="browse"] #pagePane { display: none; }
 #graphPane iframe { display: block; width: 100%; height: min(640px, calc(100vh - 80px)); border: 0; }
 .graph-body { display: flex; }
 .graph-body iframe { flex: 1; min-width: 0; }
-.graph-body .graph-info { flex: none; width: 300px; max-height: min(640px, calc(100vh - 80px)); overflow: auto; border-top: 0; border-left: 1px solid var(--border); }
+.graph-body .graph-info { flex: none; width: 300px; border-top: 0; border-left: 1px solid var(--border); }
 .graph-body .graph-info[hidden] { display: none; }
 @media (max-width: 760px) { .graph-body { flex-direction: column; } .graph-body .graph-info { width: auto; border-left: 0; } }
 #selButton[hidden] { display: none; }
@@ -196,8 +196,8 @@ body:not([data-view="browse"]) #selButton { display: none; }
 @media (min-width: 761px) {
   body[data-view="browse"] #explorerPane { grid-column: 1; grid-row: 1; }
   body[data-view="browse"] #detailPane { grid-column: 2 / 4; grid-row: 1; }
-  body[data-view="browse"] #explorerPane, body[data-view="browse"] #detailPane { height: clamp(340px, calc(100vh - 140px), 900px); display: flex; flex-direction: column; } /* a fixed height: what is opened scrolls inside, so the graph below never moves */
-  body[data-view="browse"] #detailPane .detail-body, body[data-view="browse"] #explorerPane .rowlist { flex: 1 1 auto; min-height: 0; max-height: none; overflow: auto; }
+  /* only the page scrolls: the panes grow with what they hold, and are never shorter than the window */
+  body[data-view="browse"] #explorerPane, body[data-view="browse"] #detailPane { min-height: clamp(340px, calc(100vh - 140px), 900px); }
   body[data-view="browse"] #graphPane { grid-column: 1 / 4; grid-row: 2; }
   body[data-view="browse"] #selectionPane { display: none; position: fixed; right: 20px; bottom: 66px; z-index: 15; width: 360px; max-height: min(70vh, 640px); flex-direction: column; box-shadow: 0 8px 30px rgba(0,0,0,.22); }
   body[data-view="browse"].sel-open #selectionPane { display: flex; }
@@ -284,6 +284,8 @@ body:not([data-view="browse"]) #graphPane { display: none; }
 .hx-unused, .import-unchanged { margin: 10px 0; }
 .hx-unused > summary, .import-unchanged > summary { cursor: pointer; color: var(--ink-faint); font-size: 13px; }
 .scan-stage canvas { display: block; }
+.scan-how { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); padding: 5px 12px; border-radius: 99px; background: rgba(0, 0, 0, .7); color: #fff; font-size: 12.5px; pointer-events: none; white-space: nowrap; }
+.scan-how[hidden] { display: none; }
 .scan-held { position: absolute; width: 10px; height: 10px; margin: -7px 0 0 -7px; border: 2px solid #ffb000; border-radius: 50%; pointer-events: none; }
 .scan-full { display: flex; padding: 6px; cursor: pointer; color: #fff; background: rgba(0, 0, 0, .55); border: 1px solid rgba(255, 255, 255, .35); border-radius: 6px; }
 #scanBox:fullscreen { background: var(--surface); padding: 0; }
@@ -397,8 +399,6 @@ body:not([data-view="browse"]) #graphPane { display: none; }
 /* explorer rows */
 .rowlist {
   -webkit-user-select: none; -moz-user-select: none; user-select: none;
-  max-height: max(480px, calc(100vh - 340px));
-  overflow-y: auto;
 }
 .row {
   display: flex;
@@ -1162,7 +1162,6 @@ label[data-tip]:hover::after { content: attr(data-tip); position: absolute; left
 #explorerPane > .actionbar .newmenu-list { z-index: 30; right: auto; left: 0; bottom: auto; top: calc(100% + 6px); }
 /* …unless the window has no room below (flipIfCramped), so no item sits off-screen. */
 #selectionPane .newmenu.up .newmenu-list { top: auto; bottom: calc(100% + 6px); }
-#treePane .rowlist { max-height: 360px; overflow: auto; }
 #treePane[hidden] { display: none; }
 </style>
 
@@ -2134,7 +2133,8 @@ function renderImportPage(body) {
     <div class="page-head"><h3 class="overview-h">Import from an instrument</h3></div>
     <p class="page-note">Drop the file your instrument produced (a ZIP or the CSV, with its 3D scans if it has them). You see what it would create first: nothing is written until you confirm.</p>
     ${opts.into ? `<p class="page-note">Importing into <b>${escapeHtml(opts.into.label)}</b>: the file's experiment is named after it, so what the file holds is added to this experiment.</p>` : ""}
-    <div class="import-drop" id="importDrop"><span>Drop the file here</span> <span class="import-or">or</span> <input type="file" id="importFile" accept=".zip,.csv,.gz,.tgz,application/zip,text/csv"></div>
+    <div class="import-drop" id="importDrop"><span>Drop the export here: a file, several files or a folder</span> <span class="import-or">or</span> <input type="file" id="importFile" multiple> <label class="import-or">or a folder <input type="file" id="importFolder" webkitdirectory></label></div>
+    <p class="ranking-hint" id="importFrom" hidden></p>
     <div id="importPlan"></div>
     <h4 class="adding-h" style="margin-top:22px">Past imports</h4>
     <div class="rowlist" id="pastImports"></div>`;
@@ -5832,6 +5832,19 @@ function wireImportPage(opts) {
       return error;
     });
   };
+  // Whatever was dropped or chosen becomes the one file the import reads; what was opened to get there is said.
+  const readDropped = async (items) => {
+    if (!(await items)?.length) return;
+    const said = document.getElementById("importFrom"), list = await items;
+    said.hidden = true;
+    try {
+      const { file, opened } = await gather(list);
+      const dropped = list.length === 1 ? list[0].file.name : list[0].path.includes("/") ? `the folder ${list[0].path.split("/")[0]}` : `${list.length} files`;
+      said.textContent = `Read from ${dropped}${opened.length ? `, inside ${opened.join(", ")}` : ""}.`;
+      said.hidden = !opened.length && list.length === 1;
+      await readFile(file);
+    } catch (err) { document.getElementById("importPlan").innerHTML = `<div class="import-warning">Couldn't read what was dropped: ${escapeHtml(String(err))}</div>`; }
+  };
   const readFile = async (f) => {
     const out = document.getElementById("importPlan");
     asked++; askedPatch = {}; pending = false; refusal = ""; // a re-plan of the file before this one is not shown
@@ -5864,11 +5877,11 @@ function wireImportPage(opts) {
       out.innerHTML = `<div class="import-warning">Couldn't read the file: ${escapeHtml(String(err))}</div>${steps}`;
     }
   };
-  document.getElementById("importFile")?.addEventListener("change", (e) => readFile(e.target.files[0]));
+  for (const id of ["importFile", "importFolder"]) document.getElementById(id)?.addEventListener("change", (e) => readDropped([...e.target.files].map((file) => ({ path: file.webkitRelativePath || file.name, file }))));
   const drop = document.getElementById("importDrop");
   drop?.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("drag-over"); });
   drop?.addEventListener("dragleave", () => drop.classList.remove("drag-over"));
-  drop?.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("drag-over"); readFile(e.dataTransfer.files[0]); });
+  drop?.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("drag-over"); readDropped(droppedItems(e.dataTransfer)); });
   if (opts.file) readFile(opts.file);
 }
 // A ZIP goes as it is; a CSV says its name (the experiment is named from it).
