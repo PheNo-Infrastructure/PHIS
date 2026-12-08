@@ -246,6 +246,39 @@ body:not([data-view="browse"]) #graphPane { display: none; }
 .import-footer .btn { white-space: normal; text-align: left; max-width: 100%; }
 .import-footer > span { flex: 1; min-width: 200px; }
 .import-footer #importWhy { flex-basis: 100%; color: var(--warn-ink); }
+.scan-card { margin-top: 26px; }
+.scan-card.running { margin: 0; width: 100%; }
+.scan-card.running > h4, .scan-card.running > p, .scan-card.running > label { display: none; }
+.scan-pick { display: flex; flex-wrap: wrap; gap: 14px; margin-bottom: 10px; }
+.scan-block { margin: 12px 0; }
+.scan-thumbs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.scan-thumbs figure { margin: 0; font-size: 12px; text-align: center; }
+.scan-thumbs img { display: block; max-width: 180px; max-height: 180px; margin: 0 auto 2px; }
+.scan-canvas { width: 100%; height: clamp(200px, 32vh, 420px); border: 1px solid var(--border); border-radius: 6px; cursor: grab; touch-action: none; }
+.scan-tools { position: absolute; z-index: 1; top: 8px; right: 8px; display: flex; align-items: center; gap: 6px; }
+.scan-bg { width: 24px; height: 24px; padding: 0; border: 1px solid #888; border-radius: 50%; cursor: pointer; background: var(--surface); }
+.scan-bg[data-bg="black"] { background: #141414; }
+.scan-bg[data-bg="white"] { background: #fff; }
+.scan-bg[aria-pressed="true"] { outline: 2px solid var(--accent); outline-offset: 1px; }
+.scan-when { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.scan-days { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
+.scan-day[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+/* The colour is on the box behind the canvas: Edge does not repaint a 3D canvas's own background after full screen. */
+.scan-stage { position: relative; background: var(--surface); border-radius: 6px; }
+[data-background="black"] .scan-stage { background: #141414; }
+[data-background="white"] .scan-stage { background: #fff; }
+.hx-unused, .import-unchanged { margin: 10px 0; }
+.hx-unused > summary, .import-unchanged > summary { cursor: pointer; color: var(--ink-faint); font-size: 13px; }
+.scan-stage canvas { display: block; }
+.scan-held { position: absolute; width: 10px; height: 10px; margin: -7px 0 0 -7px; border: 2px solid #ffb000; border-radius: 50%; pointer-events: none; }
+.scan-full { display: flex; padding: 6px; cursor: pointer; color: #fff; background: rgba(0, 0, 0, .55); border: 1px solid rgba(255, 255, 255, .35); border-radius: 6px; }
+#scanBox:fullscreen { background: var(--surface); padding: 0; }
+#scanBox:fullscreen .scan-stage { position: fixed; inset: 0; }
+#scanBox:fullscreen .scan-canvas { height: 100%; border: 0; border-radius: 0; }
+#scanBox:fullscreen .scan-days { position: fixed; z-index: 1; top: 10px; left: 10px; right: 160px; margin: 0; }
+#scanBox:fullscreen .scan-when { position: fixed; z-index: 1; bottom: 10px; left: 10px; margin: 0; padding: 6px 10px; background: var(--surface); border-radius: 6px; }
+#scanBox:fullscreen > .rel-label, #scanBox:fullscreen > .page-note, #scanBox:fullscreen .scan-download, #scanBox:fullscreen .scan-remove { display: none; }
+.del-files { display: block; margin-top: 8px; }
 .import-progress { flex: 1; display: flex; flex-direction: column; gap: 4px; }
 .import-progress progress { width: 100%; accent-color: var(--accent); }
 
@@ -1821,7 +1854,7 @@ function setupSteps(detail) {
 let setupTrial = null; // the trial this page shows the steps of
 // The Import button on Set up is a file chooser (nothing to drop here): the file goes to the Import page, into the chosen
 // trial, or, with none chosen, as the file's own experiment. The input is hidden; the button opens it.
-const setupFileInputHtml = `<input type="file" id="setupFile" accept=".zip,.csv,application/zip,text/csv" hidden>`;
+const setupFileInputHtml = `<input type="file" id="setupFile" accept=".zip,.csv,.gz,.tgz,application/zip,text/csv" hidden>`;
 function wireSetupImport(into) {
   const input = document.getElementById("setupFile"), btn = document.getElementById("setupImport");
   if (!input || !btn) return;
@@ -2077,13 +2110,14 @@ function renderImportPage(body) {
   const past = (Array.isArray(CATEGORY_ITEMS["cat-provenances"]) ? CATEGORY_ITEMS["cat-provenances"] : []).filter(p => p && p.type === "provenance");
   body.innerHTML = `
     <div class="page-head"><h3 class="overview-h">Import from an instrument</h3></div>
-    <p class="page-note">Drop the file your instrument produced (a ZIP or the CSV). You see what it would create first: nothing is written until you confirm.</p>
+    <p class="page-note">Drop the file your instrument produced (a ZIP or the CSV, with its 3D scans if it has them). You see what it would create first: nothing is written until you confirm.</p>
     ${opts.into ? `<p class="page-note">Importing into <b>${escapeHtml(opts.into.label)}</b>: the file's experiment is named after it, so what the file holds is added to this experiment.</p>` : ""}
-    <div class="import-drop" id="importDrop"><span>Drop the file here</span> <span class="import-or">or</span> <input type="file" id="importFile" accept=".zip,.csv,application/zip,text/csv"></div>
+    <div class="import-drop" id="importDrop"><span>Drop the file here</span> <span class="import-or">or</span> <input type="file" id="importFile" accept=".zip,.csv,.gz,.tgz,application/zip,text/csv"></div>
     <div id="importPlan"></div>
     <h4 class="adding-h" style="margin-top:22px">Past imports</h4>
     <div class="rowlist" id="pastImports"></div>`;
   pageRows(document.getElementById("pastImports"), past, "No imports yet.");
+  if (scanSection?.dataset.busy) document.getElementById("importPlan").after(scanSection); // an upload still running
   wireImportPage(opts);
 }
 
@@ -2219,6 +2253,8 @@ function navigateTo(newPath) {
 }
 
 function showPath(newPath) {
+  const left = path[path.length - 1];
+  if (left?.type === "experiment") { fromExperiment = left.id; boxPicked.clear(); } // what is opened from here is looked at in this experiment
   clearSearch();
   path = newPath;
   detailPath = []; // a real navigation ends any local detail opened from the tree
@@ -2454,7 +2490,7 @@ function confirmDialog(title, lines, goLabel) {
 async function deleteExperimentEverything(item, p) {
   try {
     showToast("Starting…", 600000);
-    const res = await fetch(`api/experiment-delete?id=${encodeURIComponent(item.id)}&name=${encodeURIComponent(p.name)}`, { method: "DELETE" });
+    const res = await fetch(`api/experiment-delete?id=${encodeURIComponent(item.id)}&name=${encodeURIComponent(p.name)}${p.files ? "&files=1" : ""}`, { method: "DELETE" });
     if (!res.ok) { const b = await res.json().catch(() => ({})); showToast(`Not deleted: ${b.error || res.status}`); return; }
     let result = null, failed = null, buf = "";
     const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
@@ -2641,6 +2677,8 @@ function relGroupHtml(rel, { unlinkable = () => false, unlinking = false, withMe
         b += `<span class="item-box-key">${e(g.label)}</span><div class="chip-row">${chips || `<span class="rel-empty">none</span>`}</div>`;
       });
       b += `</div>`;
+      // The object's 3D scans in this experiment, filled in by loadScans; removed again when it has none here.
+      if (it.type === "experiment" && withMeasurements) b += `<div data-scan-exp="${e(it.id)}"></div><div data-photo-exp="${e(it.id)}"></div>`;
       // Filled in after render by loadMeasurements; removed again when the object has no values here.
       if (it.type === "experiment" && withMeasurements) b += `<div data-meas-exp="${e(it.id)}"></div>`;
       return b + `</div>`;
@@ -2649,7 +2687,7 @@ function relGroupHtml(rel, { unlinkable = () => false, unlinking = false, withMe
     // Several (an object in several experiments): a list of one row each, and the picked one's box under it. The list keeps a fixed height
     // and gains a find box and a count when it is long; each box is read when picked, so the page stays light however many there are.
     const key = rel.items[0].id + "#" + rel.items.length + "#" + rel.items.at(-1).id;
-    const sel = rel.items.find(x => x.id === boxPicked.get(key)) ?? rel.items[0];
+    const sel = rel.items.find(x => x.id === boxPicked.get(key)) ?? rel.items.find(x => x.id === fromExperiment) ?? rel.items[0];
     if (!sel.groups && !boxFailed.has(sel.id) && owner) loadBox(owner, sel);
     const long = rel.items.length > BOX_ROWS, q = (boxQuery.get(key) ?? "").trim().toLowerCase();
     const sumOf = it => [...(typeof it.name === "string" ? [it.name] : []), ...(it.groups || []).filter(g => g.items.length).map(g => g.items.map(x => x.label).join(", "))].join(" · ");
@@ -2684,6 +2722,7 @@ const plantsView = {}, varFilter = {};
 // An object's "In experiments" list: which experiment is picked and what is typed in the find box (per list), the boxes that could not be read, and the reads in flight.
 const BOX_ROWS = 6; // rows the list shows before it scrolls (and gains a find box)
 const boxPicked = new Map(), boxQuery = new Map(), boxFailed = new Set(), boxLoading = new Set();
+let fromExperiment = null; // the experiment last left: preselected among an object's experiments
 async function loadBox(owner, it) {
   const k = owner.id + "|" + it.id;
   if (boxLoading.has(k)) return;
@@ -2730,15 +2769,18 @@ function plantsBodyHtml(id, st) {
   const f = st.factors.find(x => x.id === view.by);
   if (f) {
     h += `<div class="hx-fac" data-fac="${e(f.id)}">${hxHtml("factor", { id: f.id, label: f.label }, { fac: f.id }, "hx-head")}${e(f.label)} <small>${f.levels.length} level${f.levels.length === 1 ? "" : "s"}</small></span><div class="hx-levels">`;
+    const idle = f.levels.some(l => l.plants.length) ? f.levels.filter(l => !l.plants.length) : []; // all empty = still being set up
+    let unused = "";
     f.levels.forEach(l => {
       const shown = l.plants.filter(hit);
       if (q && !shown.length) return;
       any = any || shown.length > 0;
-      h += `<div class="hx-level" data-level="${e(l.id)}">${hxHtml("level", l, { fac: f.id, factor: f.id }, "hx-head")}${e(l.label.replace(/^[^:]*:\s*/, "Level "))} <small>${q ? `${shown.length} of ${l.plants.length}` : l.plants.length} plants</small></span>${hxPlants(shown, l.id, f.id)}</div>`;
+      const card = `<div class="hx-level" data-level="${e(l.id)}">${hxHtml("level", l, { fac: f.id, factor: f.id }, "hx-head")}${e(l.label.replace(/^[^:]*:\s*/, "Level "))} <small>${q ? `${shown.length} of ${l.plants.length}` : l.plants.length} plants</small></span>${hxPlants(shown, l.id, f.id)}</div>`;
+      if (idle.includes(l)) unused += card; else h += card;
     });
     const unset = f.unset.filter(hit);
     if (unset.length) { any = true; h += `<div class="hx-level"><div class="hx-head" style="cursor:default">(unset) <small>${unset.length} without a level here</small></div>${hxPlants(unset, `${f.id}#unset`, f.id)}</div>`; }
-    h += `</div></div>`;
+    h += `</div>${unused ? `<details class="hx-unused"${view.unused ? " open" : ""}><summary>${idle.length} level${idle.length === 1 ? "" : "s"} of this factor no plant here uses</summary><div class="hx-levels">${unused}</div></details>` : ""}</div>`;
   } else {
     const byId = new Map([...st.factors.flatMap(x => x.levels.flatMap(l => l.plants)), ...st.factors.flatMap(x => x.unset)].map(p => [p.id, p]));
     const all = [...byId.values()].sort((a, b) => natural(a.label, b.label)).filter(hit);
@@ -2749,6 +2791,8 @@ function plantsBodyHtml(id, st) {
   return h + (any ? "" : `<div class="hx-note">No plant matches "${e(view.q)}".</div>`);
 }
 
+// Kept open across the redraws that picking something causes.
+document.addEventListener("toggle", ev => { if (ev.target.matches?.(".hx-unused")) { const node = shownNode(); if (plantsView[node?.id]) plantsView[node.id].unused = ev.target.open; } }, true);
 function plantsTabHtml(id, st) {
   plantsView[id] ??= { by: st.factors[0]?.id ?? "none", q: "" };
   const view = plantsView[id];
@@ -3660,7 +3704,8 @@ function renderNodeDetail(focusNode, { local } = { local: false }) {
     if (delBtn) {
       const id = focusNode.id, body = document.getElementById("delCardBody"), word = document.getElementById("wordInput");
       let ready = false; // the counts are in
-      const update = () => { delBtn.disabled = !(ready && wordTyped(word, "delete")); };
+      const filesBox = () => document.getElementById("deleteFiles");
+      const update = () => { delBtn.disabled = !(ready && wordTyped(word, "delete") && (!filesBox() || filesBox().checked)); };
       word.addEventListener("input", update);
       fetch(`api/experiment-delete/preview?id=${encodeURIComponent(id)}`).then(async res => {
         const p = await res.json();
@@ -3673,6 +3718,10 @@ function renderNodeDetail(focusNode, { local } = { local: false }) {
         body.innerHTML = stuck.length
           ? `Can't delete yet: ${stuck.join("; ")} ${stuck.length === 1 ? "was" : "were"} made in this experiment and other experiments use ${stuck.length === 1 ? "it" : "them"}, so deleting would take ${stuck.length === 1 ? "it" : "them"} from them. Unlink ${stuck.length === 1 ? "it" : "them"} from the other experiments first (select the factor and the experiment, then Unlink selection).`
           : `${deleteCardCounts(p)} will be deleted for good.${p.shared ? ` ${p.shared} of the objects are also in other experiments and stay there.` : ""}${stays}`;
+        if (!stuck.length && p.files) {
+          body.insertAdjacentHTML("beforeend", `<label class="del-files"><input type="checkbox" id="deleteFiles"> Also delete the ${p.files.toLocaleString("en")} data files (${p.scans.toLocaleString("en")} raw scans)</label>`);
+          filesBox().addEventListener("change", update);
+        }
         ready = !stuck.length; update();
         delBtn.addEventListener("click", () => { if (!delBtn.disabled) deleteExperimentEverything(focusNode, p); });
       }).catch(err => { if (body.isConnected) body.textContent = `Couldn't count what is in it: ${err.message || err}`; });
@@ -3762,6 +3811,7 @@ function renderNodeDetail(focusNode, { local } = { local: false }) {
   const wireChips = root => root.querySelectorAll(".chip[data-openid]").forEach(chip => chip.addEventListener("click", (e) => onChipClick(chip, e)));
   wireChips(els.detailBody);
   if (type === "scientific_object" && !unlinking) loadMeasurements(focusNode.id, focusNode.label, onChipClick);
+  if (type === "scientific_object" && !unlinking) { loadScans(focusNode); loadPhotos(focusNode); }
   if (type === "profile" && node && !unlinking) loadRightsEditor(focusNode.id);
   if (type === "provenance" && node && !unlinking) loadProvValues(focusNode);
 }
@@ -5447,7 +5497,7 @@ const chipItemOf = c => findItemById(c.dataset.openid) || { id: c.dataset.openid
     // Anything interactive must be skipped: the preventDefault below also swallows the native
     // behaviour of whatever was pressed (a <select> never opens). A modal <dialog> is skipped
     // wholesale — nothing inside a form should start a marquee.
-    if (e.target.closest(".row-nav, .crumb, .chip, .newmenu, .ranking-overlay, dialog, input, select, textarea, button, .masthead, .selectable")) return;
+    if (e.target.closest(".row-nav, .crumb, .chip, .newmenu, .ranking-overlay, dialog, input, select, textarea, button, .masthead, .selectable, canvas")) return;
     e.preventDefault();
     document.body.style.userSelect = "none";
 
@@ -5647,7 +5697,7 @@ function flipIfCramped(menu) {
 function openImport(opts = {}) { importSession = opts; if (view === "import") renderPage(); else showView("import"); }
 function wireImportPage(opts) {
   const close = () => { importSession = null; renderPage(); };
-  const CHOICE_IDS = ["importSpecies", "importNewSpecies", "importPerson", "importShare", "importProvenance", "importNewProvenance"];
+  const CHOICE_IDS = ["importSpecies", "importNewSpecies", "importShare", "importProvenance", "importNewProvenance"];
   // The chosen sensor devices go with every re-plan: with them, the count of values already in PHIS matches what the run writes.
   const planUrl = () => { const q = new URLSearchParams(sensorChoices().map((c) => ["sensorDevice", c])); return `api/import/plan${q.size ? `?${q}` : ""}`; };
   // Only the latest re-plan is shown; what the ones it overtook asked to change travels with it.
@@ -5691,7 +5741,9 @@ function wireImportPage(opts) {
     const kept = Object.fromEntries(ids.map((id) => [id, document.getElementById(id)?.value]));
     const note = document.getElementById("importNote")?.checked;
     importPickedDevices = document.getElementById("importDevice") ? [...document.querySelectorAll("#importDevice [data-id]")].map((c) => c.dataset.id) : null;
-    if (opts.inSetup) paintSetupPlan(out, plan, opts.into); else out.innerHTML = importPlanHtml(plan);
+    const unfolded = out.querySelector(".import-unchanged")?.open;
+    if (opts.inSetup) paintSetupPlan(out, plan, opts.into); else { out.innerHTML = importPlanHtml(plan); foldUnchanged(out, plan, unfolded); }
+    if (importScans) { document.getElementById("importFooter")?.before(importScans.section); importScans.planned(plan, !!document.getElementById("importRunBtn")); } // seen before confirming
     for (const id of Object.keys(kept)) { const el = document.getElementById(id); if (el && kept[id] !== undefined && [...(el.options ?? [{ value: kept[id] }])].some((o) => o.value === kept[id])) el.value = kept[id]; }
     if (note !== undefined && document.getElementById("importNote")) document.getElementById("importNote").checked = note;
     if (refusal && !pending) { showProblem(refusal); refusal = ""; }
@@ -5743,10 +5795,25 @@ function wireImportPage(opts) {
     asked++; askedPatch = {}; pending = false; refusal = ""; // a re-plan of the file before this one is not shown
     if (!opts.resume) importEdits = opts.into ? { experiment: { name: opts.into.label } } : {};
     if (!f) { out.innerHTML = ""; return; }
+    if (scanSection?.dataset.busy) { showToast("Scans are still uploading. Drop the next file when they are done.", 8000); return; }
+    scanSection?.remove();
+    importScans = null;
     importSession = { ...opts, live: true }; // from now on the page keeps what it shows
+    if (/\.(tar\.gz|tgz)$/i.test(f.name)) {
+      out.innerHTML = "";
+      out.after(scansForExperiment(f, (Array.isArray(CATEGORY_ITEMS["cat-experiments"]) ? CATEGORY_ITEMS["cat-experiments"] : []).filter(x => x && x.type === "experiment")));
+      return;
+    }
     const steps = opts.inSetup ? setupStepsHtml(opts.into, true) : "";
     out.innerHTML = `<p class="ranking-hint">Reading ${escapeHtml(f.name)}…</p>${steps}`;
     try {
+      // A ZIP that brings 3D scans: they are handled here, and the server gets the rest.
+      const split = /\.zip$/i.test(f.name) ? await splitZip(f) : null;
+      if (split) {
+        f = new File([split.sheets], f.name, { type: "application/zip" });
+        importScans = scansOfImport(split.archives);
+        out.after(importScans.section);
+      }
       const res = await fetch("api/import/plan", { method: "POST", headers: importHeaders(f), body: f });
       const body = await res.json();
       if (res.ok) render(f, body);
@@ -5765,6 +5832,7 @@ function wireImportPage(opts) {
 // A ZIP goes as it is; a CSV says its name (the experiment is named from it).
 // The review's edits (keyed by the file's own names) travel with the file, for the plan and for the run.
 let importEdits = {};
+let importScans = null; // the 3D scans that came with the file, if any
 const importHeaders = (f, edits = importEdits) => ({
   ...(/\.csv$/i.test(f.name) ? { "Content-Type": "text/csv", "X-File-Name": encodeURIComponent(f.name) } : { "Content-Type": "application/zip" }),
   ...(Object.keys(edits).length ? { "X-Import-Edits": encodeURIComponent(JSON.stringify(edits)) } : {}),
@@ -5925,6 +5993,29 @@ function wireImportEditing(plan, apply) {
   }));
 }
 
+const rawWord = (p, n) => (p.rawFiles.photos ? (n === 1 ? "photo" : "photos") : n === 1 ? "raw file" : "raw files");
+function foldUnchanged(out, p, open) {
+  if (!p.experiment.exists) return;
+  const changes = {
+    // still a question: a device per sensor, or new values with no device or provenance picked for them
+    choices: (p.sensors?.length ?? 0) > 1 || (!!p.measurements?.count && (!startDevices(p.options).length || (p.provenance && !p.provenance.matched))),
+    germplasm: p.germplasm.missing.length || p.germplasm.codes.length,
+    factors: p.factors.some(f => !f.exists || f.newLevels?.length || (f.reuse && !f.reuse.linked)),
+    objects: p.objects.count || p.objects.fills?.count || p.objects.reuse?.count || p.places?.count,
+    variables: p.variables.missing.length || (p.variableGroups ?? []).some(g => !g.exists || g.newMembers),
+    measurements: p.measurements?.count,
+    raw: p.rawFiles?.count,
+  };
+  const same = [...out.querySelectorAll(".import-section[data-section]")].filter(s => s.dataset.section in changes && !changes[s.dataset.section] && !s.querySelector(".import-warning"));
+  if (!same.length) return;
+  const names = same.map(s => s.dataset.section === "choices" ? "the choices (filled in)" : s.querySelector(".h-title")?.firstChild.textContent.trim().toLowerCase());
+  const box = document.createElement("details");
+  box.className = "import-unchanged";
+  box.open = !!open;
+  box.innerHTML = `<summary>Nothing to change in ${escapeHtml(andList(names))}</summary>`;
+  out.querySelector("#importFooter").before(box);
+  box.append(...same);
+}
 function importPlanHtml(p) {
   const list = (names, max = 8) => escapeHtml(names.slice(0, max).join(", ") + (names.length > max ? `, … (${names.length} in all)` : ""));
   const g = p.germplasm;
@@ -5980,7 +6071,7 @@ function importPlanHtml(p) {
     <div data-section="objects" class="import-section${p.objects.count ? " is-new" : ""}">
       <h3><span class="h-title">${escapeHtml(typeName("scientific_object", 2)[0].toUpperCase() + typeName("scientific_object", 2).slice(1))}<small>what you measure: plants, plots, pots, samples</small></span></h3>
       <p>New: ${p.objects.count}${p.objects.kinds.length ? ` (${escapeHtml(andList(p.objects.kinds.map(k => `${k.count} ${k.type}${k.count === 1 ? "" : "s"}`)))})` : ""}${sample ? ` <span class="import-names">(e.g. ${escapeHtml(sample.name)}: ${[sample.germplasm, ...Object.entries(sample.factors).map(([k, v]) => `${k} ${v}`), sample.place ? `at ${sample.place}` : sample.parent && `in ${sample.parent}`].filter(Boolean).map(escapeHtml).join(", ")})</span>` : ""}</p>
-      <div id="importPlaces">${placesHtml(p, importPickedDevices ?? (p.options?.matchedDevice ? [p.options.matchedDevice] : []))}</div>
+      <div id="importPlaces">${placesHtml(p, startDevices(p.options))}</div>
       ${reuseHtml(p)}
       ${p.objects.existing ? `<p>Already in PHIS: ${p.objects.existing}${p.objects.fills.count ? `; fills in what ${p.objects.fills.count} of them lack: ${escapeHtml(andList(fillsText(p.objects.fills.what)))}` : ", nothing to fill in"}.</p>` : ""}
       ${p.objects.conflicts?.count ? `<div class="import-warning">PHIS and the file disagree in ${p.objects.conflicts.count} ${p.objects.conflicts.count === 1 ? "place" : "places"}; PHIS is kept (e.g. ${escapeHtml(p.objects.conflicts.examples.join("; "))}).</div>` : ""}
@@ -6003,12 +6094,18 @@ function importPlanHtml(p) {
       ${m.skipped.notNumbers.count ? `<div class="import-warning">Left out: ${m.skipped.notNumbers.count} ${m.skipped.notNumbers.count === 1 ? "value that isn't a number" : "values that aren't numbers"} (e.g. ${escapeHtml(m.skipped.notNumbers.examples.join("; "))}).</div>` : ""}
       ${m.skipped.contradictions.count ? `<div class="import-warning">Left out: ${m.skipped.contradictions.count} ${m.skipped.contradictions.count === 1 ? "place where" : "places where"} the file gives two different values for the same plant, variable and time (e.g. ${escapeHtml(m.skipped.contradictions.examples.join("; "))}). Fix the file and import again to include them.</div>` : ""}
     </div>` : ""}
+    ${p.rawFiles?.count || p.rawFiles?.already ? `<div data-section="raw" class="import-section${p.rawFiles.count ? " is-new" : ""}">
+      <h3><span class="h-title">Raw files<small>what the instrument recorded, kept on each object</small></span></h3>
+      <p>New: ${p.rawFiles.count.toLocaleString("en")} ${rawWord(p, p.rawFiles.count)}</p>
+      ${p.rawFiles.already ? `<p>Already in PHIS, skipped: ${p.rawFiles.already.toLocaleString("en")}.</p>` : ""}
+    </div>` : ""}
     <div class="import-footer" id="importFooter">${importFooterHtml(p)}</div>`;
 }
 
 // Who made the data and who can see it — all optional. The device is only PRE-selected when its name holds the instrument's
-// own name (and says so); the person is never guessed; a new experiment stays public unless another choice is made.
-let importPickedDevices = null; // device uris kept across a re-render of the plan; null = start from the matched one
+// own name (and says so); a new experiment stays public unless another choice is made.
+let importPickedDevices = null; // device uris kept across a re-render of the plan; null = start from the preselected ones
+const startDevices = (o) => importPickedDevices ?? o?.usedDevices ?? (o?.matchedDevice ? [o.matchedDevice] : []);
 const deviceChipHtml = (id, devices) => `<span class="import-chip" data-id="${escapeHtml(id)}">${escapeHtml(devices.find(d => d.id === id)?.label ?? id)}<button type="button" aria-label="Remove">×</button></span>`;
 function importChoicesHtml(p) {
   const o = p.options;
@@ -6018,11 +6115,9 @@ function importChoicesHtml(p) {
     <h3><span class="h-title">Made by${p.experiment.exists ? "" : " and visible to"}<small>so the data can be traced${p.experiment.exists ? "" : " and shared"}</small></span></h3>
     <div class="import-form">
       <span class="import-field-name">Measured with</span>
-      <div class="import-devices" id="importDevice">${(importPickedDevices ?? (o.matchedDevice ? [o.matchedDevice] : [])).map(id => deviceChipHtml(id, o.devices)).join("")}<input id="importDeviceAdd" list="importDeviceList" placeholder="Type to find a device…" autocomplete="off"><datalist id="importDeviceList">${o.devices.map(d => `<option value="${escapeHtml(d.label)}">`).join("")}</datalist></div>
+      <div class="import-devices" id="importDevice">${startDevices(o).map(id => deviceChipHtml(id, o.devices)).join("")}<input id="importDeviceAdd" list="importDeviceList" placeholder="Type to find a device…" autocomplete="off"><datalist id="importDeviceList">${o.devices.map(d => `<option value="${escapeHtml(d.label)}">`).join("")}</datalist></div>
       <p class="import-note">Add every device that made the data, e.g. the scanner and its software. None added = no device.</p>
-      ${o.matchedDevice ? `<p class="import-note">pre-selected because its name holds "${escapeHtml(o.matchedBecause)}", the instrument named in the file</p>` : ""}
-      <label for="importPerson">Run by</label>
-      <select id="importPerson"><option value="">No one</option>${opts(o.persons)}</select>
+      ${o.usedDevices ? `<p class="import-note">pre-selected: this experiment's values were stored with it</p>` : o.matchedDevice ? `<p class="import-note">pre-selected because its name holds "${escapeHtml(o.matchedBecause)}", the instrument named in the file</p>` : ""}
       ${p.experiment.exists ? "" : `<label for="importShare">Who can see the new experiment</label>
       <select id="importShare"><option value="public">Everyone in PHIS (public)</option><option value="private">Only this app's account (private)</option>${o.groups.map(g => `<option value="${escapeHtml(g.id)}">Only the group ${escapeHtml(g.label)}</option>`).join("")}</select>`}
       ${provenanceHtml(p)}
@@ -6031,7 +6126,7 @@ function importChoicesHtml(p) {
       <p class="import-note">More than one PlantEye sensor measured these values: choose each one's device, a different one for each.</p>
       <p class="import-note">Device not listed? Add it under Browse &gt; Devices, then choose the file again.</p>` : ""}
       <label class="import-check"><input type="checkbox" id="importNote" checked> <span>Record this import as an annotation on the experiment (files, what was written, what was left out, warnings)</span></label>
-      <p class="import-note">Who ran it and the sensor are recorded in that annotation, so it is written whenever either is known.</p>
+      <p class="import-note">PHIS records your account on it. The sensor is recorded there too, so it is written whenever the file names one.</p>
     </div>
   </div>`;
 }
@@ -6123,12 +6218,13 @@ function importFooterHtml(p) {
     ...(p.variables.missing.length ? [`${p.variables.missing.length} ${p.variables.missing.length === 1 ? "variable" : "variables"}`] : []),
     ...((p.variableGroups ?? []).filter(g => !g.exists).length ? [`${(p.variableGroups ?? []).filter(g => !g.exists).length} variable ${(p.variableGroups ?? []).filter(g => !g.exists).length === 1 ? "group" : "groups"}`] : []),
     ...(p.measurements?.count ? [`${p.measurements.count.toLocaleString("en")} measured ${p.measurements.count === 1 ? "value" : "values"}`] : []),
+    ...(p.rawFiles?.count ? [`${p.rawFiles.count.toLocaleString("en")} ${rawWord(p, p.rawFiles.count)}`] : []),
   ];
   const fill = p.objects.fills?.count ? `fill in ${p.objects.fills.count} existing ${typeName("scientific_object", p.objects.fills.count)}` : "";
   const label = p.experiment.exists
     ? [parts.length && `add ${andList(parts)}`, fill].filter(Boolean)
     : [`create ${andList(parts)}`];
-  if (!label.length) return `<span>Everything in these files is already in PHIS. Nothing to do.</span>`;
+  if (!label.length) return `<span>${importScans ? "The sheet's contents are already in PHIS." : "Everything in these files is already in PHIS. Nothing to do."}</span>`;
   const text = andList(label);
   return `<span>Nothing has been written to PHIS yet.${p.experiment.exists ? "" : " A new experiment is public unless you choose otherwise above."}</span><div id="importWhy" hidden></div><button class="btn primary" id="importRunBtn">${escapeHtml(text[0].toUpperCase() + text.slice(1))}</button>`;
 }
@@ -6188,11 +6284,8 @@ function wireImportRun(file, plan, close, onDevices, onStart, onRefused) {
       if (species) { if (species.value === "__new__") q.set("newSpecies", newSpecies.value.trim()); else q.set("species", species.value); }
       for (const c of deviceBox?.querySelectorAll("[data-id]") ?? []) { q.append("device", c.dataset.id); c.querySelector("button").hidden = true; }
       if (deviceAdd) deviceAdd.disabled = true;
-      for (const [id, key] of [["importPerson", "person"], ["importShare", "share"]]) {
-        const el = document.getElementById(id);
-        if (el && el.value) q.set(key, el.value);
-        if (el) el.disabled = true;
-      }
+      const shareBox = document.getElementById("importShare");
+      if (shareBox) { if (shareBox.value) q.set("share", shareBox.value); shareBox.disabled = true; }
       if (provenance?.value === "__new__") q.set("newProvenance", newProvenance.value.trim());
       else if (provenance?.value) q.set("provenance", provenance.value);
       for (const c of sensorChoices()) q.append("sensorDevice", c);
@@ -6225,6 +6318,8 @@ function wireImportRun(file, plan, close, onDevices, onStart, onRefused) {
       }
       if (failed || !body) { footer.innerHTML = `<div class="import-warning">${escapeHtml(failed || "The import ended without an answer.")}</div>`; return; }
       await afterImport(body);
+      const scansDone = await importScans?.imported(body.experiment.id); // the blocks and plants now exist
+      if (!footer.isConnected) return; // left the page while the scans uploaded
       const c = body.created;
       const into = importSession?.inSetup ? importSession.into : null;
       if (into) await loadNodeDetail(into); // the steps below are drawn again from what PHIS now holds (afterImport dropped the old copy)
@@ -6234,14 +6329,16 @@ function wireImportRun(file, plan, close, onDevices, onStart, onRefused) {
         ...(c.variables ? [`created ${c.variables} ${c.variables === 1 ? "variable" : "variables"}`] : []),
         ...(c.variableGroups ? [`grouped variables into ${c.variableGroups} ${c.variableGroups === 1 ? "group" : "groups"}`] : []),
         ...(c.values ? [`wrote ${c.values.toLocaleString("en")} measured ${c.values === 1 ? "value" : "values"}`] : []),
+        ...(c.raw ? [`stored ${c.raw.toLocaleString("en")} ${rawWord(plan, c.raw)}`] : []),
         ...(c.note === true ? ["recorded an annotation about the import"] : c.note === false ? ["could not save the annotation about the import (the data is in PHIS)"] : []),
       ];
-      footer.innerHTML = `<span>${plan.experiment.exists ? "Filled in" : "Created"} <b>${escapeHtml(body.experiment.label)}</b>${c.filled ? ` (${c.filled} existing ${typeName("scientific_object", c.filled)} filled in)` : ""} with ${c.objects} ${typeName("scientific_object", c.objects)}, ${c.factors} ${c.factors === 1 ? "factor" : "factors"} and ${c.germplasm} new germplasm${also.length ? `; it also ${escapeHtml(andList(also))}` : ""}.</span>${renameRows(plan, importEdits).length ? `<button class="btn" id="importReceiptBtn" title="The old and the new name of everything you renamed in the review, as a CSV">Download the renamed names (CSV)</button>` : ""}<button class="btn" id="importSetupBtn">${importSession?.inSetup ? "Back to the steps" : "Set up this experiment"}</button><button class="btn primary" id="importOpenBtn">Open the experiment</button>`;
+      footer.innerHTML = `<span>${plan.experiment.exists ? "Filled in" : "Created"} <b>${escapeHtml(body.experiment.label)}</b>${c.filled ? ` (${c.filled} existing ${typeName("scientific_object", c.filled)} filled in)` : ""} with ${c.objects} ${typeName("scientific_object", c.objects)}, ${c.factors} ${c.factors === 1 ? "factor" : "factors"} and ${c.germplasm} new germplasm${also.length ? `; it also ${escapeHtml(andList(also))}` : ""}.${scansDone ? ` <b>3D scans:</b> ${escapeHtml(scansDone)}` : ""}</span>${renameRows(plan, importEdits).length ? `<button class="btn" id="importReceiptBtn" title="The old and the new name of everything you renamed in the review, as a CSV">Download the renamed names (CSV)</button>` : ""}<button class="btn" id="importSetupBtn">${importSession?.inSetup ? "Back to the steps" : "Set up this experiment"}</button><button class="btn primary" id="importOpenBtn">Open the experiment</button>`;
       if (into && document.getElementById("importPlan")?.contains(document.getElementById("importFooter"))) {
         const out = document.getElementById("importPlan"), foot = document.getElementById("importFooter");
         const wasOpen = out.querySelector(".setup-optional-box")?.open;
         out.innerHTML = setupStepsHtml(into);
         if (wasOpen) out.querySelector(".setup-optional-box").open = true;
+        if (importScans && !scansDone) out.appendChild(importScans.section); // a block still needs its object
         out.appendChild(foot);
         wireSetupImport(into);
       }

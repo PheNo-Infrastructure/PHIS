@@ -1,8 +1,7 @@
 // The shared import engine, step 1: the reviewable plan. Whatever the instrument, its TrialData is
 // matched against PHIS by name and summarised as "exists / will be created / needs a choice" —
 // nothing is written here.
-import { OpenSilexError, authedGet, authedGetOne, compactUri, escapeRegex } from "../opensilex.ts";
-import { personName } from "../node-types.ts";
+import { OpenSilexError, authedGet, authedGetOne, authedPost, compactUri, escapeRegex } from "../opensilex.ts";
 import { instrumentPlugins, type Files } from "./plugins.ts";
 import { applyEdits, namesIn, type Edits, type FactorReuse } from "./edits.ts";
 import { chooseFactors } from "./factors.ts";
@@ -12,6 +11,7 @@ import { resolveVariables } from "./variables.ts";
 import { groupSummary, resolveGroups } from "./variable-groups.ts";
 import { checkMeasurements, isPerImportProvenance } from "./measurements.ts";
 import { compareObjects, newValues, readExperiment, valuesIn, type Experiment } from "./existing.ts";
+import { newRawFiles } from "./raw.ts";
 
 const enc = encodeURIComponent;
 
@@ -106,9 +106,17 @@ export async function prepare(files: Files, edits?: Edits, sensorDevices?: Recor
   const devices = (await authedGet("/core/devices?page_size=500")).result.map((d) => ({ id: String(d.uri), label: String(d.name ?? d.uri) })).sort(byLabel);
   const source = (trial.source ?? "").trim().toLowerCase();
   const matched = source ? devices.filter((d) => d.label.toLowerCase().includes(source)) : [];
+  // Filling in an experiment: the devices and provenance its latest values were stored with are the pick, if the provenance
+  // is this instrument's (its name starts like the default one).
+  const latest = experiment
+    ? ((await authedPost(`/core/data/search?experiments=${enc(String(sameName[0].uri))}&page_size=1&order_by=${enc("date=desc")}`, [])).result as unknown as { provenance?: { uri?: string; prov_was_associated_with?: { uri: string }[] } }[])?.[0]?.provenance
+    : undefined;
+  const agents = new Set(await Promise.all((latest?.prov_was_associated_with ?? []).map((a) => compactUri(a.uri))));
+  const usedDevices: string[] = [];
+  for (const d of devices) if (agents.has(await compactUri(d.id))) usedDevices.push(d.id);
   const hasPlaces = trial.objects.some((o) => o.place);
   const facilityOf = hasPlaces ? await deviceFacilities(devices) : new Map();
-  const facility = (edits?.devices ?? (matched.length === 1 ? [matched[0].id] : [])).map((id) => facilityOf.get(id)).find(Boolean) ?? null;
+  const facility = (edits?.devices ?? (usedDevices.length ? usedDevices : matched.length === 1 ? [matched[0].id] : [])).map((id) => facilityOf.get(id)).find(Boolean) ?? null;
 
   // Vocabulary the objects need that this PHIS lacks — added first.
   const needed = new Set(trial.objects.map((o) => o.rdfType));
@@ -142,14 +150,15 @@ export async function prepare(files: Files, edits?: Edits, sensorDevices?: Recor
   const levels = new Map<string, Set<string>>();
   for (const o of trial.objects) for (const [f, l] of Object.entries(o.factors)) (levels.get(f) ?? levels.set(f, new Set()).get(f)!).add(l);
 
-  // What the review lets the user decide besides the data: who made it (the device is only pre-selected; the person is never guessed)
+  const raw = await newRawFiles(trial, experiment ? { id: String(sameName[0].uri), objects: experiment.objects } : null);
+
+  // What the review lets the user decide besides the data: who made it (the device is only pre-selected)
   // and who can see a NEW experiment.
   const placed = newObjects.filter((o) => o.place).length; // each is recorded as a Move to the facility its device stands in (places.ts)
   // Filling an existing experiment: its objects that were never moved get their place too.
   const unplaced = facility && experiment
     ? await withoutPlace(trial.objects.filter((o) => o.place && experiment.objects.has(o.name)).map((o) => ({ uri: experiment.objects.get(o.name)!, name: o.name, text: o.place! })))
     : [];
-  const persons = (await authedGet("/security/persons?page_size=500")).result.map((p) => ({ id: String(p.uri), label: personName(p) })).sort(byLabel);
   const groups = (await authedGet("/security/groups?page_size=500")).result.map((g) => ({ id: String(g.uri), label: String(g.name ?? g.uri) })).sort(byLabel);
   // The general provenance the values go under: the instrument's own by name if PHIS has it. Ones an earlier import made for itself aren't offered.
   const provenancePage = await authedGet("/core/provenances?page_size=10000");
@@ -158,11 +167,17 @@ export async function prepare(files: Files, edits?: Edits, sensorDevices?: Recor
   const provenances = provenancePage.result.map((p) => ({ id: String(p.uri), label: String(p.name ?? p.uri), legacy: isPerImportProvenance(p) }));
   const defaultName = trial.provenance ?? `${trial.source ?? plugin.label}_Parameters`;
   const provenanceOptions = provenances.filter((p) => !p.legacy).map(({ id, label }) => ({ id, label })).sort(byLabel);
-  const matchedProvenance = provenanceOptions.find((p) => same(p.label, defaultName))?.id;
+  const family = (name: string) => name.split("_")[0].toLowerCase();
+  let usedProvenance: string | undefined;
+  if (latest?.uri) {
+    const wanted = await compactUri(latest.uri);
+    for (const p of provenanceOptions) if (family(p.label) === family(defaultName) && (await compactUri(p.id)) === wanted) usedProvenance = p.id;
+  }
+  const matchedProvenance = usedProvenance ?? provenanceOptions.find((p) => same(p.label, defaultName))?.id;
 
   const plan = {
     instrument: plugin.label,
-    experiment: { ...trial.experiment, exists: !!experiment, ...(sameName.length > 1 ? { sameName: sameName.length } : {}) },
+    experiment: { ...trial.experiment, exists: !!experiment, ...(experiment ? { id: String(sameName[0].uri) } : {}), ...(sameName.length > 1 ? { sameName: sameName.length } : {}) },
     germplasm: {
       existing: existing.sort((a, b) => a.name.localeCompare(b.name)),
       missing: missing.sort(),
@@ -197,6 +212,7 @@ export async function prepare(files: Files, edits?: Edits, sensorDevices?: Recor
       ...measurements.summary, count: against.fresh.length, timezone: trial.timezone ?? null,
       ...(experiment ? { alreadyInPhis: against.already, differ: { count: against.differ.length, examples: against.differ.slice(0, 3) } } : {}),
     },
+    rawFiles: { count: raw.fresh.length, already: raw.already, photos: raw.fresh.every((f) => f.metadata.kind === "photo") },
     // ponytail: the type's name is the end of its uri (vocabulary:Plant, …#Block) — fine for these two.
     objects: {
       count: newObjects.length,
@@ -212,7 +228,7 @@ export async function prepare(files: Files, edits?: Edits, sensorDevices?: Recor
     },
     // Where the objects stand: recorded only when a chosen device stands in a facility in PHIS (its facility is on the device).
     places: { count: placed + unplaced.length, facility, ...(unplaced.length ? { existing: unplaced.length } : {}) },
-    options: { devices: devices.map((d) => (facilityOf.has(d.id) ? { ...d, facility: facilityOf.get(d.id) } : d)), persons, groups, ...(matched.length === 1 ? { matchedDevice: matched[0].id, matchedBecause: trial.source } : {}) },
+    options: { devices: devices.map((d) => (facilityOf.has(d.id) ? { ...d, facility: facilityOf.get(d.id) } : d)), groups, ...(usedDevices.length ? { usedDevices } : {}), ...(matched.length === 1 ? { matchedDevice: matched[0].id, matchedBecause: trial.source } : {}) },
     provenance: { options: provenanceOptions, ...(matchedProvenance ? { matched: matchedProvenance } : {}), defaultName },
     // The PlantEye sensors in the values: with two or more, each needs its own device.
     sensors,
@@ -224,7 +240,7 @@ export async function prepare(files: Files, edits?: Edits, sensorDevices?: Recor
     warnings,
   };
   Object.assign(plan, { invalidNames: invalidFactorNames(plan.factors) });
-  return { trial, plan, variables, variableGroupPlans, values: against.fresh, experiment, fills: compared.fills, reused: standing.found, unplaced, source: trial.source ?? plugin.label, provenanceNames: provenances.map((p) => p.label), provenancesCut };
+  return { trial, plan, variables, variableGroupPlans, values: against.fresh, experiment, fills: compared.fills, reused: standing.found, unplaced, source: trial.source ?? plugin.label, provenanceNames: provenances.map((p) => p.label), provenancesCut, plugin, newRaw: raw.fresh };
 }
 
 export async function buildPlan(files: Files, edits?: Edits, sensorDevices?: Record<string, string>) {

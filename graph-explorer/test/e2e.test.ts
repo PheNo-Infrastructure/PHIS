@@ -2210,6 +2210,8 @@ test("e2e: the review of an import into an existing experiment names what it fil
     await page.locator(".import-section").first().waitFor();
     const text = (await page.locator("#importPlan").innerText()).replace(/\s+/g, " ");
     assert.match(text, /fills in what 2 of them lack: block \(2\), germplasm \(1\) and factor levels \(2\)/);
+    assert.match(await page.locator(".import-unchanged > summary").innerText(), /^Nothing to change in germplasm and factors/);
+    assert.deepEqual([await page.locator('.import-section[data-section="germplasm"]').isVisible(), await page.locator('.import-section[data-section="objects"]').isVisible()], [false, true]);
   });
 });
 
@@ -2324,7 +2326,7 @@ test("e2e: the import review preselects the general provenance, can name a new o
       await page.goto(base + "/#import");
       await idle(page);
       await page.locator("#importFile").setInputFiles({ name: "x.csv", mimeType: "text/csv", buffer: Buffer.from("unit\n") });
-      await page.locator('[data-section="choices"]').waitFor();
+      await page.locator('[data-section="choices"]').waitFor({ state: "attached" }); // folded away when nothing is left to ask
       await idle(page);
     };
     const provenance = page.locator("#importProvenance"), name = page.locator("#importNewProvenance"), run = page.locator("#importRunBtn");
@@ -2337,7 +2339,7 @@ test("e2e: the import review preselects the general provenance, can name a new o
     assert.equal(await page.locator("select[data-sensor]").count(), 0, "one sensor: nothing to ask");
     assert.equal(await name.isVisible(), false);
     const choices = (await page.locator('[data-section="choices"]').innerText()).replace(/\s+/g, " ");
-    assert.match(choices, /Record this import as an annotation on the experiment \(files, what was written, what was left out, warnings\) Who ran it and the sensor are recorded in that annotation, so it is written whenever either is known\./);
+    assert.match(choices, /Record this import as an annotation on the experiment \(files, what was written, what was left out, warnings\) PHIS records your account on it\. The sensor is recorded there too, so it is written whenever the file names one\./);
     await provenance.selectOption({ label: "New..." });
     assert.equal(await name.isVisible(), true);
     assert.match(await page.locator('[data-section="choices"]').innerText(), /A new provenance is for a change in how values are calculated, not for a new date or site\./);
@@ -2364,7 +2366,6 @@ test("e2e: the import review preselects the general provenance, can name a new o
     assert.deepEqual(await page.locator("select[data-sensor]").evaluateAll((els) => els.map((e) => (e as HTMLSelectElement).labels![0].textContent)), ["Sensor A", "Sensor B"]);
     assert.equal(await run.isDisabled(), true, "no devices yet");
     await provenance.selectOption("prov:other");
-    await page.locator("#importPerson").selectOption("p1");
     const a = page.locator('select[data-sensor="A"]'), b = page.locator('select[data-sensor="B"]');
     await a.selectOption("d1");
     await idle(page);
@@ -2382,7 +2383,7 @@ test("e2e: the import review preselects the general provenance, can name a new o
     await idle(page);
     assert.deepEqual(new URL(planUrls.at(-1)!).searchParams.getAll("sensorDevice"), ["A=d1", "B=d2"]);
     assert.match(await run.innerText(), /8 measured values/);
-    assert.deepEqual([await provenance.inputValue(), await page.locator("#importPerson").inputValue(), await a.inputValue(), await b.inputValue()], ["prov:other", "p1", "d1", "d2"]);
+    assert.deepEqual([await provenance.inputValue(), await a.inputValue(), await b.inputValue()], ["prov:other", "d1", "d2"]);
     await provenance.selectOption({ label: "New..." });
     await name.fill("PlantEye v3");
     await page.locator("#importNote").uncheck();
@@ -2453,7 +2454,7 @@ test("e2e: the import review preselects the general provenance, can name a new o
     assert.equal(await problem.count(), 1);
     assert.match(await problem.innerText(), /Choose another provenance, or switch off reusing objects\./);
     assert.deepEqual([await provenance.inputValue(), await a.inputValue(), await b.inputValue()], ["prov:other", "d1", "d2"]);
-    assert.deepEqual([await provenance.isEnabled(), await a.isEnabled(), await page.locator("#importPerson").isEnabled(), await run.isEnabled()], [true, true, true, true]);
+    assert.deepEqual([await provenance.isEnabled(), await a.isEnabled(), await run.isEnabled()], [true, true, true]);
     refuse = false;
     let finish = () => {};
     runHold = new Promise<void>((r) => { finish = r; });
@@ -5466,5 +5467,139 @@ test("e2e: two devices can be linked as a camera and its lens (the page leaves t
     assert.deepEqual(await plan(2), { kind: "link", label: "Link the lens to its camera" });
     assert.equal((await plan(3)).kind, "none");
     assert.match((await plan(3)).why, /camera and its lens/);
+  });
+});
+
+test("e2e: raw 3D scans: the upload shows which plant gets which picture and sends the original plus a view and a picture per plant; a plant's page shows its scans in 3D", async () => {
+  const { createHash } = await import("node:crypto");
+  const { ply, tarGz } = await import("./fixtures/scan-fixtures.ts");
+  const point = (y: number, unit: number) => ({ x: y % 3, y, z: y % 5, unit });
+  const scan = ply([point(0, 6), point(1, 6), point(50, 7), point(51, 7)]);
+  const archive = tarGz({
+    "scans/3_20260102T030405_full.ply": scan,
+    "scans/sha256.txt": new TextEncoder().encode(createHash("sha256").update(scan).digest("hex") + "  3_20260102T030405_full.ply\n"),
+  });
+  await withServerAndBrowser(async (base, page) => {
+    const json = (body: unknown) => ({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
+    await page.route("**/api/experiments", (r) => r.fulfill(json([{ id: "exp-a", type: "experiment", label: "Trial A" }])));
+    await page.route("**/api/scans/targets*", (r) => r.fulfill(json([
+      { id: "so-b", name: "Block 3", parent: null }, { id: "so-2", name: "B3-C2", parent: "so-b" }, { id: "so-1", name: "B3-C1", parent: "so-b" },
+    ])));
+    const sent: string[] = [];
+    await page.route("**/api/scans/file*", (r) => {
+      const q = new URL(r.request().url()).searchParams;
+      sent.push(q.get("kind") + " " + q.get("target") + " " + q.get("date"));
+      return r.fulfill(json({ id: "f" + sent.length }));
+    });
+    await page.goto(base + "/#import");
+    await idle(page);
+    await page.setInputFiles("#importFile", { name: "scans.tar.gz", mimeType: "application/gzip", buffer: Buffer.from(archive) });
+    await page.selectOption("#scanExperiment", "exp-a");
+    await page.locator("#scanGo").waitFor();
+    assert.deepEqual(await page.locator(".scan-thumbs figcaption").allInnerTexts(), ["B3-C1", "B3-C2"]);
+    await page.click("#scanGo");
+    await page.locator("#importStep", { hasText: "Done. 1 scan uploaded." }).waitFor();
+    const at = " 2026-01-02T03:04:05Z";
+    assert.deepEqual(sent, ["original so-b", "view so-1", "top so-1", "view so-2", "top so-2"].map((s) => s + at));
+
+    const box = (id: string, label: string) => ({ id, type: "experiment", label, name: "B3-C1", groups: [] });
+    await page.route("**/api/node-detail*", (r) => r.fulfill(json({ uri: "so-1", actions: [], relations: [{ label: "In experiments", field: "experiment", items: [box("exp-a", "Trial A"), box("exp-b", "Trial B")] }] })));
+    await page.route("**/api/photos?**", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ photos: r.request().url().includes("experiment=exp-a") ? [{ id: "ph1", name: "0_0.jpg", date: "2026-01-02T00:00:00Z", view: "RGB" }] : [] }) }));
+    await page.route("**/api/scans?object=*", (r) => r.fulfill(json({ scans: new URL(r.request().url()).searchParams.get("experiment") !== "exp-a" ? []
+      : [1, 2].map((d) => ({ scan: "3_" + d, date: "2026-01-0" + d + "T10:00:00Z", experiment: "exp-a", scanned: "so-b", view: "v" + d, original: "o" + d })) })));
+    await page.route("**/api/scans/content*", (r) => r.fulfill({ status: 200, contentType: "application/octet-stream", body: Buffer.alloc(new URL(r.request().url()).searchParams.get("id") === "v2" ? 32 : 16) }));
+    await page.evaluate(() => { location.hash = "#browse"; });
+    await page.evaluate(() => openNode({ id: "so-1", type: "scientific_object", label: "B3-C1" }));
+    await page.locator("#scanBox .scan-label", { hasText: "2 points" }).waitFor();
+    assert.equal(await page.locator("#scanBox canvas").count(), 1);
+    assert.match((await page.locator(".scan-download").getAttribute("href"))!, /id=o2$/);
+    assert.deepEqual(await page.locator("#scanBox .scan-day").allInnerTexts(), ["1 Jan", "2 Jan"], "one button per scan date");
+    await page.locator("[data-photo-exp] figcaption", { hasText: "RGB · 0_0.jpg" }).waitFor();
+    await page.locator("#scanBox .scan-day", { hasText: "1 Jan" }).click();
+    await page.locator("#scanBox .scan-label", { hasText: "1 points" }).waitFor();
+    await page.locator("#scanBox canvas").scrollIntoViewIfNeeded();
+    const canvas = (await page.locator("#scanBox canvas").boundingBox())!;
+    await page.mouse.move(canvas.x + 20, canvas.y + 20);
+    await page.mouse.down();
+    await page.mouse.move(canvas.x + 120, canvas.y + 90, { steps: 5 });
+    assert.equal(await page.evaluate(() => document.body.style.userSelect), "", "dragging the view turns it; the page's rectangle select stays out");
+    await page.mouse.up();
+    assert.equal(await page.locator("#scanBox").getAttribute("data-background"), "page", "the page's own background unless chosen");
+    await page.locator('#scanBox .scan-bg[data-bg="black"]').click();
+    assert.equal(await page.locator("#scanBox").getAttribute("data-background"), "black");
+    assert.deepEqual(await page.locator("#scanBox").evaluate((b) => [".scan-stage", ".scan-canvas"].map((s) => getComputedStyle(b.querySelector(s)!).backgroundColor)), ["rgb(20, 20, 20)", "rgba(0, 0, 0, 0)"], "behind the canvas, not on it");
+    await page.locator("#scanBox .scan-full").click();
+    await page.waitForFunction(() => document.fullscreenElement?.id === "scanBox");
+    await page.waitForFunction(() => { const r = document.querySelector("#scanBox canvas")!.getBoundingClientRect(); return r.width === innerWidth && r.height === innerHeight; });
+    await page.locator("#scanBox .scan-day").first().click(); // date and NDVI work in full screen
+    await page.locator("#scanBox .scan-ndvi").check();
+    assert.equal(await page.locator("#scanBox .scan-day").first().getAttribute("aria-pressed"), "true");
+    await page.locator("#scanBox .scan-full").click();
+    await page.waitForFunction(() => !document.fullscreenElement);
+    await page.locator(".box-row", { hasText: "Trial B" }).click();
+    await idle(page);
+    assert.equal(await page.locator("#scanBox").count(), 0, "scans show only under the experiment they were uploaded to");
+    // from Trial A's page to the object: Trial A is picked, whatever was picked there before
+    await page.evaluate(() => { (0, eval)('path = [path[0], { id: "exp-a", type: "experiment", label: "Trial A" }]'); (0, eval)('openRelatedNode({ id: "so-1", type: "scientific_object", label: "B3-C1" })'); });
+    await idle(page);
+    assert.match(await page.locator('.box-row[aria-selected="true"]').innerText(), /Trial A/);
+  });
+});
+
+test("e2e: one drop of the instrument's ZIP: the review shows its 3D scans, the server gets only the sheet, and after the import the scans upload to the new plants by themselves", async () => {
+  const { ply, tarGz, zip } = await import("./fixtures/scan-fixtures.ts");
+  const point = (y: number, unit: number) => ({ x: y % 3, y, z: y % 5, unit });
+  const archive = tarGz({ "scans/3_20260102T030405_full.ply": ply([point(0, 6), point(1, 6), point(50, 7), point(51, 7)]) });
+  const sheet = new TextEncoder().encode("unit,timestamp\n3:1:1,2026-01-02 04:04:05\n");
+  const upload = Buffer.from(zip({ "t/PLY_Files/3D.tar.gz": archive, "t/Sheets/sheet.csv": sheet }));
+  await withServerAndBrowser(async (base, page) => {
+    const json = (body: unknown) => ({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
+    const bodies: Buffer[] = [], sent: string[] = [];
+    await page.route("**/api/import/plan", (r) => { bodies.push(r.request().postDataBuffer()!); return r.fulfill(json({
+      instrument: "TraitFinder (HortControl export)", experiment: { name: "UiT trial", startDate: "2025-11-25", exists: false },
+      germplasm: { existing: [], missing: [], ambiguous: [], codes: [] }, speciesOptions: [], factors: [], vocabulary: [],
+      variables: { existing: [], missing: [], parts: [] }, objects: { count: 3, kinds: [{ type: "plot", count: 1 }], sample: [] },
+      original: { experiment: { name: "UiT trial", startDate: "2025-11-25" }, germplasm: [], factors: [], variables: [] }, edits: {}, warnings: [],
+    })); });
+    await page.route("**/api/import/run*", (r) => r.fulfill({ status: 200, contentType: "application/x-ndjson",
+      body: JSON.stringify({ result: { experiment: { id: "exp-new", type: "experiment", label: "UiT trial" }, created: { objects: 3, factors: 0, germplasm: 0 } } }) + "\n" }));
+    await page.route("**/api/scans/targets*", (r) => r.fulfill(json([
+      { id: "so-b", name: "Block 3", parent: null }, { id: "so-1", name: "B3-C1", parent: "so-b" }, { id: "so-2", name: "B3-C2", parent: "so-b" },
+    ])));
+    await page.route("**/api/scans/file*", (r) => {
+      const q = new URL(r.request().url()).searchParams;
+      sent.push(`${q.get("experiment")} ${q.get("kind")} ${q.get("target")}`);
+      return r.fulfill(json({ id: "f" + sent.length }));
+    });
+    await page.goto(base + "/#import");
+    await idle(page);
+    await page.setInputFiles("#importFile", { name: "export.zip", mimeType: "application/zip", buffer: upload });
+    await page.locator("#importRunBtn").waitFor();
+    await page.locator("#importScans figcaption").first().waitFor();
+    assert.deepEqual(await page.locator("#importScans figcaption").allInnerTexts(), ["plant 1", "plant 2"]);
+    assert.ok(bodies[0].includes("sheet.csv") && !bodies[0].includes("3D.tar.gz"), "only the sheet goes to the server");
+    assert.equal(sent.length, 0, "nothing is stored before the import");
+    assert.equal(await page.locator("#importScans ~ #importFooter").count(), 1, "the scans are seen before the button that confirms");
+    await page.click("#importRunBtn");
+    await page.locator("#importFooter", { hasText: "3D scans: Done. 1 scan uploaded." }).waitFor();
+    assert.equal(await page.locator("#importOpenBtn").count(), 1, "one summary for the whole import");
+    assert.deepEqual(sent, ["original so-b", "view so-1", "top so-1", "view so-2", "top so-2"].map((s) => "exp-new " + s));
+  });
+});
+
+test("e2e: levels of a shared factor that no plant here uses fold into one line; a factor with no plants yet shows all its levels", async () => {
+  await withServerAndBrowser(async (base, page) => {
+    await page.goto(base);
+    await idle(page);
+    const render = (used: boolean) => page.evaluate((used) => {
+      (0, eval)('plantsView["x"] = { by: "f", q: "" }');
+      const st = { factors: [{ id: "f", label: "Treatment", unset: [], levels: [
+        { id: "a", label: "Treatment: 15C", plants: used ? [{ id: "p", label: "P1" }] : [] }, { id: "b", label: "Treatment: water", plants: [] }, { id: "c", label: "Treatment: cyano", plants: [] }] }], other: [] };
+      const at = document.createElement("div");
+      at.innerHTML = (window as any).plantsBodyHtml("x", st);
+      return { open: at.querySelectorAll(".hx-fac > .hx-levels > .hx-level").length, folded: at.querySelectorAll(".hx-unused .hx-level").length, line: at.querySelector(".hx-unused summary")?.textContent ?? "" };
+    }, used);
+    assert.deepEqual(await render(true), { open: 1, folded: 2, line: "2 levels of this factor no plant here uses" });
+    assert.deepEqual(await render(false), { open: 3, folded: 0, line: "" });
   });
 });

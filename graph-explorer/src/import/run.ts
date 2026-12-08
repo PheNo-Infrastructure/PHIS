@@ -16,6 +16,7 @@ import { valuesUnder, writeFill } from "./existing.ts";
 import { writeGroup } from "./variable-groups.ts";
 import type { Files } from "./plugins.ts";
 import type { Edits } from "./edits.ts";
+import { rawProvenance, storeRawFile } from "../raw-files.ts";
 
 const enc = encodeURIComponent;
 const OBJECTS_AT_ONCE = 4;
@@ -29,17 +30,29 @@ const andList = (items: (string | 0)[]) => {
 
 // `progress` is called after each write (never before the checks pass), so a caller can show it.
 export type Progress = { step: string; done: number; total: number };
-// device / person: who made the data (optional, from the plan's lists). share: who sees a NEW experiment — "public" (the
+// devices: what made the data (optional, from the plan's list). Who ran it is the account PHIS records. share: who sees a NEW experiment — "public" (the
 // default, as before), "private", or a group's uri. note: keep a note of the import (on by default in the page).
 // provenance: one of plan.provenance.options, or newProvenance: a name for a new one; neither = the matched one, else a new
 // one named plan.provenance.defaultName. sensorDevices: sensor -> device uri, needed when the values have 2+ sensors.
-export type Choices = { species?: string; newSpecies?: string; devices?: string[]; person?: string; share?: string; note?: boolean; edits?: Edits; provenance?: string; newProvenance?: string; sensorDevices?: Record<string, string> };
-const ROWS_PER_FILE = 10000; // PHIS's CSV import limit
+export type Choices = { species?: string; newSpecies?: string; devices?: string[]; share?: string; note?: boolean; edits?: Edits; provenance?: string; newProvenance?: string; sensorDevices?: Record<string, string> };
+// PHIS writes one file as one transaction. phis-test's database (256 MB cache) cancelled one at about 3000 values, and PHIS's
+// own retry then crashes, so the files stay well under that.
+const VALUES_PER_FILE = 2000;
+export function inFiles<T extends unknown[]>(rows: T[]): T[][] {
+  const files: T[][] = [];
+  let size = VALUES_PER_FILE;
+  for (const row of rows) {
+    if (size + row.length > VALUES_PER_FILE) { files.push([]); size = 0; }
+    files[files.length - 1].push(row);
+    size += row.length;
+  }
+  return files;
+}
 const MOTIVATION_DESCRIBING = "http://www.w3.org/ns/oa#describing";
 export async function runImport(files: Files, choices: Choices, progress: (p: Progress) => void = () => {}) {
   // The devices picked in the dialog are also the ones whose facility places the objects (the page sends them as an edit once they change).
   const edits = choices.devices && !choices.edits?.devices ? { ...choices.edits, devices: choices.devices } : choices.edits;
-  const { trial, plan, variables, variableGroupPlans, values, experiment, fills, reused, unplaced, source, provenanceNames, provenancesCut } = await prepare(files, edits, choices.sensorDevices);
+  const { trial, plan, variables, variableGroupPlans, values, experiment, fills, reused, unplaced, source, provenanceNames, provenancesCut, plugin, newRaw } = await prepare(files, edits, choices.sensorDevices);
 
   // Everything that would stop the import is checked before the first write.
   const blockers: string[] = [];
@@ -55,7 +68,6 @@ export async function runImport(files: Files, choices: Choices, progress: (p: Pr
   for (const f of plan.factors) if (f.matches) blockers.push(`"${f.name}" matches ${f.matches.length} factors in PHIS, so it isn't clear which one is meant: pick one in the review, or choose to make a new one.`);
   for (const n of (plan as unknown as { invalidNames: InvalidName[] }).invalidNames) blockers.push(`The ${n.kind === "factor" ? "factor" : `level of ${n.factor}`} "${n.name}" can't be created: PHIS doesn't accept ${NOT_ALLOWED_LIST} in a name. Change it under Factors with ✎ Edit (for example "${n.suggestion}").`);
   if (choices.devices?.some((id) => !plan.options.devices.some((d) => d.id === id))) blockers.push("That device isn't in PHIS.");
-  if (choices.person && !plan.options.persons.some((p) => p.id === choices.person)) blockers.push("That person isn't in PHIS.");
   const share = choices.share ?? "public";
   if (!experiment && !["public", "private"].includes(share) && !plan.options.groups.some((g) => g.id === share)) blockers.push("That group isn't in PHIS.");
   // The general provenance: a chosen one, a new name, or (neither) the instrument's own, made if PHIS lacks it.
@@ -83,16 +95,17 @@ export async function runImport(files: Files, choices: Choices, progress: (p: Pr
   if (blockers.length) throw new OpenSilexError(409, blockers.join(" "));
   const provenanceName = newProvenance || (choices.provenance || plan.provenance.matched ? undefined : plan.provenance.defaultName);
   const makesProvenance = !!(values.length && provenanceName);
-  // One row per object, time and sensor (all its variables); one CSV file, and so one batch in PHIS, per ROWS_PER_FILE rows.
+  // One row per object, time and sensor (all its variables); one CSV file, and so one batch in PHIS, per VALUES_PER_FILE values.
   const rowsOf = new Map<string, typeof values>();
   for (const v of values) {
     const key = JSON.stringify([v.object, v.date, v.metadata?.sensor ?? ""]);
     (rowsOf.get(key) ?? rowsOf.set(key, []).get(key)!).push(v);
   }
   const rowGroups = [...rowsOf.values()];
-  const fileCount = Math.ceil(rowGroups.length / ROWS_PER_FILE);
+  const valueFiles = inFiles(rowGroups);
+  const fileCount = valueFiles.length;
 
-  const done = { vocabulary: 0, parts: 0, variables: 0, groups: 0, species: 0, experiment: experiment?.id ?? "", germplasm: 0, codes: 0, factors: 0, levels: 0, objects: 0, reused: 0, filled: 0, placed: 0, provenance: "", values: 0, note: undefined as boolean | undefined };
+  const done = { vocabulary: 0, parts: 0, variables: 0, groups: 0, species: 0, experiment: experiment?.id ?? "", germplasm: 0, codes: 0, factors: 0, levels: 0, objects: 0, reused: 0, filled: 0, placed: 0, provenance: "", values: 0, raw: 0, note: undefined as boolean | undefined };
   const notThere = trial.objects.filter((o) => !experiment?.objects.has(o.name));
   const newObjects = notThere.filter((o) => !reused.has(o.name));
   const joining = notThere.filter((o) => reused.has(o.name)); // already in PHIS, in the same place: they join this experiment under their own uri
@@ -119,7 +132,7 @@ export async function runImport(files: Files, choices: Choices, progress: (p: Pr
   const existingCodes = plan.germplasm.existing.filter((g) => codeOf.has(g.name));
   const total = plan.vocabulary.length + variables.create.length + variables.missing.length + plan.variableGroups.filter((g) => !g.exists || g.newMembers).length + (experiment ? 0 : 1) + (newSpecies && plan.germplasm.missing.length ? 1 : 0) + plan.germplasm.missing.length + existingCodes.length
     + newFactors.length + grownFactors.length + newObjects.length + joining.length + fills.length + placeBatches(placeCount)
-    + (makesProvenance ? 1 : 0) + fileCount;
+    + (makesProvenance ? 1 : 0) + fileCount + newRaw.length;
   let steps = 0;
   const tick = (step: string) => progress({ step, done: ++steps, total });
   try {
@@ -264,8 +277,7 @@ export async function runImport(files: Files, choices: Choices, progress: (p: Pr
       const ofSensor = new Map(await Promise.all([...sensorDevice].map(async ([s, d]) => [s, await expandUri(d)] as const)));
       const sensorOwn = new Set(ofSensor.values()); // on a sensor's row, no sensor's device counts as picked (the review preselects one)
       const variableFull = new Map(await Promise.all([...variableUri].map(async ([n, u]) => [n, await expandUri(u)] as const)));
-      for (let i = 0; i < rowGroups.length; i += ROWS_PER_FILE) {
-        const part = rowGroups.slice(i, i + ROWS_PER_FILE);
+      for (const part of valueFiles) {
         const rows: Row[] = await Promise.all(part.map(async (group) => {
           const own = ofSensor.get(group[0].metadata?.sensor ?? "");
           return {
@@ -275,27 +287,36 @@ export async function runImport(files: Files, choices: Choices, progress: (p: Pr
             values: new Map(group.map((v) => [variableFull.get(v.variable)!, v.value])),
           };
         }));
-        await importDataCsv(dataCsvFiles(rows, ROWS_PER_FILE)[0], done.provenance, done.experiment);
+        await importDataCsv(dataCsvFiles(rows)[0], done.provenance, done.experiment);
         done.values += part.reduce((n, g) => n + g.length, 0);
         tick(`Writing measurements: ${done.values} of ${values.length}`);
+      }
+    }
+    // The raw files that came in the upload, each on its object. A repeat stores only what is missing.
+    if (newRaw.length) {
+      const prov = (await rawProvenance(plugin, true))!;
+      for (let i = 0; i < newRaw.length; i += OBJECTS_AT_ONCE) {
+        await Promise.all(newRaw.slice(i, i + OBJECTS_AT_ONCE).map(async (f) => {
+          await storeRawFile({ provenance: prov, experiment: done.experiment, target: objectUri.get(f.object)!, date: f.date, filename: f.filename, metadata: f.metadata, bytes: files.get(f.path)! });
+          done.raw++;
+          tick(`Storing raw files: ${done.raw} of ${newRaw.length}`);
+        }));
       }
     }
     // A note of what this import did, on the experiment. It also says who ran it and which sensor measured (neither can go on
     // the values), so it is written whenever either is known and values were written; a repeat that writes none adds it only
     // when asked. The data is already in PHIS, so a failed note is reported, never an import failure.
-    const person = plan.options.persons.find((p) => p.id === choices.person)?.label;
-    if (choices.note || (done.values && (person || plan.sensors.length === 1))) {
+    if (choices.note || (done.values && plan.sensors.length === 1)) {
       try {
         const names = [...files.keys()].filter((p) => !p.endsWith("/")).sort();
         const made = [
           done.objects && plural(done.objects, "scientific object"), done.germplasm && `${done.germplasm} new germplasm`, done.factors && plural(done.factors, "factor"),
-          done.variables && plural(done.variables, "variable"), done.values && `${done.values.toLocaleString("en")} measured values`, done.filled && `${done.filled} existing objects filled in`,
+          done.variables && plural(done.variables, "variable"), done.values && `${done.values.toLocaleString("en")} measured values`, done.raw && plural(done.raw, "raw file"), done.filled && `${done.filled} existing objects filled in`,
         ].filter(Boolean);
         const m = plan.measurements;
         const left = m ? [m.skipped.empty && `${m.skipped.empty} empty cells`, m.skipped.notNumbers.count && `${m.skipped.notNumbers.count} non-numbers`, m.skipped.contradictions.count && `${m.skipped.contradictions.count} contradicting values`].filter(Boolean) : [];
         const text = [
           `Imported from ${plan.instrument} by the Graph Explorer on ${new Date().toISOString().slice(0, 10)}.`,
-          person ? `Run by ${person}.` : "",
           plan.sensors.length === 1 ? `PlantEye sensor: ${plan.sensors[0]}.` : "",
           `Files: ${names.join(", ")}.`,
           made.length ? `Written: ${made.join(", ")}.` : "Nothing new was written; everything was already in PHIS.",
@@ -321,6 +342,7 @@ export async function runImport(files: Files, choices: Choices, progress: (p: Pr
       done.filled && `filled in ${done.filled} of ${fills.length} existing ones`,
       done.placed && `recorded where ${done.placed} objects stand`,
       done.values && `written ${done.values} of ${values.length} measured values`,
+      done.raw && `stored ${done.raw} of ${newRaw.length} raw files`,
     ];
     // A provenance it made is kept (shared, not the experiment's); a new name would be refused as taken next time.
     const madeProvenance = makesProvenance && done.provenance ? ` It also created the provenance "${provenanceName}": choose it from the provenance list next time.` : "";
@@ -335,6 +357,6 @@ export async function runImport(files: Files, choices: Choices, progress: (p: Pr
   }
   return {
     experiment: { id: done.experiment, type: "experiment", label: plan.experiment.name },
-    created: { species: done.species, germplasm: done.germplasm, codes: done.codes, factors: done.factors, objects: done.objects, reused: done.reused, filled: done.filled, placed: done.placed, levels: done.levels, vocabulary: done.vocabulary, variables: done.variables, variableGroups: done.groups, values: done.values, ...(done.note !== undefined ? { note: done.note } : {}) },
+    created: { species: done.species, germplasm: done.germplasm, codes: done.codes, factors: done.factors, objects: done.objects, reused: done.reused, filled: done.filled, placed: done.placed, levels: done.levels, vocabulary: done.vocabulary, variables: done.variables, variableGroups: done.groups, values: done.values, ...(done.raw ? { raw: done.raw } : {}), ...(done.note !== undefined ? { note: done.note } : {}) },
   };
 }

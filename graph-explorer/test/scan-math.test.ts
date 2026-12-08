@@ -1,0 +1,89 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { ply, tarGz, zip } from "./fixtures/scan-fixtures.ts";
+import { splitByUnit, viewingCopy, topView, zoomAbout, onScreen, pickPoint } from "../src/raw/pointcloud.js";
+import { untar, splitZip } from "../src/raw/archive.js";
+import "../src/import/instruments/hortcontrol.raw.js";
+import { readZip } from "../src/import/files.ts";
+
+const two = [{ x: 0, y: 10, z: 0, unit: 7 }, { x: 0, y: 0, z: 0, unit: 6, rgb: [64, 0, 255] }, { x: 4, y: 2, z: 2, unit: 6 }];
+
+const planteye = (globalThis as any).RAW_READERS.find((r: any) => r.instrument === "hortcontrol");
+const { parse: parsePly, info: scanName, suggestTarget, partsOf: plantsOf } = planteye;
+
+test("zooming keeps what is under the cursor where it is", () => {
+  // a point drawn at x = k0 * base + pan, with the cursor on it, stays there at any other zoom
+  const base = 0.4, pan = -0.2, cursor = 1 * base + pan;
+  for (const k of [0.5, 1.15, 20]) assert.ok(Math.abs(k * base + zoomAbout(pan, cursor, k) - cursor) < 1e-9);
+});
+
+test("grabbing takes the point under the cursor, the nearest one where several lie there, and none in empty space", () => {
+  const cloud = new Uint8Array(3 * 16), v = new DataView(cloud.buffer);
+  // looking straight down (pitch 90 degrees): the first two lie on top of each other, the second higher
+  [[0, 0, 0], [0, 0, 5], [8, 0, 0]].forEach((p, i) => p.forEach((c, j) => v.setFloat32(i * 16 + j * 4, c, true)));
+  const camera = { yaw: 0, pitch: Math.PI / 2, zoom: 1, radius: 10, aspect: 1, panx: 0, pany: 0 };
+  assert.deepEqual(pickPoint(cloud, camera, [0, 0], 600, 600), [0, 0, 5]);
+  const [x, y] = onScreen([8, 0, 0], camera);
+  assert.deepEqual(pickPoint(cloud, camera, [x, y], 600, 600), [8, 0, 0]);
+  assert.equal(pickPoint(cloud, camera, [-0.9, 0.9], 600, 600), null);
+});
+
+test("parsePly reads points and brightens colours; splitByUnit orders by unit", () => {
+  const p = parsePly(ply(two));
+  assert.equal(p.n, 3);
+  assert.deepEqual([...p.rgb.slice(3, 6)], [128, 0, 255]);
+  const parts = splitByUnit(p);
+  assert.deepEqual(parts.map((s) => [s.n, s.unit[0]]), [[2, 6], [1, 7]]);
+});
+
+test("a PLY that isn't binary little-endian with these properties is refused", () => {
+  assert.throws(() => parsePly(new TextEncoder().encode("ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\nend_header\n1\n")), /PlantEye/);
+});
+
+test("viewingCopy is 16 bytes a point, centred", () => {
+  const copy = viewingCopy(splitByUnit(parsePly(ply(two)))[0]);
+  assert.equal(copy.length, 32);
+  const f = new DataView(copy.buffer);
+  assert.deepEqual([f.getFloat32(0, true), f.getFloat32(4, true), f.getFloat32(8, true)], [-2, -1, -1]);
+  assert.equal(copy[15], 128); // ndvi 0.5
+});
+
+test("topView paints only where points are, the highest one winning", () => {
+  const p = parsePly(ply([{ x: 0, y: 0, z: 0, unit: 1, rgb: [255, 0, 0] }, { x: 0, y: 0, z: 5, unit: 1, rgb: [0, 255, 0] }, { x: 9, y: 9, z: 0, unit: 1 }]));
+  const img = topView(p, 20);
+  const at = (x: number, y: number) => [...img.rgba.slice((y * img.width + x) * 4, (y * img.width + x) * 4 + 4)];
+  assert.deepEqual(at(0, img.height - 2), [0, 255, 0, 255]);
+  assert.deepEqual(at(0, 0), [20, 20, 20, 255]);
+});
+
+test("untar yields the files of a gzipped tar", async () => {
+  const gz = tarGz({ "d/a.txt": new TextEncoder().encode("hello"), "d/b.bin": new Uint8Array(700).fill(7) });
+  const seen: [string, number][] = [];
+  for await (const f of untar(new Blob([gz]).stream())) seen.push([f.name, f.bytes.length]);
+  assert.deepEqual(seen, [["d/a.txt", 5], ["d/b.bin", 700]]);
+});
+
+test("layout rule: file name, suggested object, plants in order", () => {
+  assert.deepEqual(scanName("a/3_20260108T114638_full.ply"), { scan: "3_20260108T114638", group: 3, date: "2026-01-08T11:46:38Z" });
+  assert.equal(scanName("a/sha256.txt"), null);
+  const objects = [
+    { id: "b3", name: "Block 3", parent: null }, { id: "c10", name: "B3-C10", parent: "b3" }, { id: "c2", name: "B3-C2", parent: "b3" },
+    { id: "x3", name: "Plant 3", parent: "b3" },
+  ];
+  assert.equal(suggestTarget(3, objects), "b3");
+  assert.equal(suggestTarget(4, objects), null);
+  assert.equal(suggestTarget(3, [...objects, { id: "t3", name: "Tray 3", parent: null }, { id: "k", name: "k1", parent: "t3" }]), null);
+  assert.deepEqual(plantsOf("b3", objects).map((o: { id: string }) => o.id), ["c2", "c10", "x3"]);
+});
+
+test("splitZip keeps the scan archive here and hands the server a ZIP of the rest, which it reads as before", async () => {
+  const text = (s: string) => new TextEncoder().encode(s);
+  const files = { "t/PLY_Files/3D.tar.gz": tarGz({ "a.txt": text("x") }), "t/PLY_Files/sha256.txt": text("abc"), "t/Sheets/s.csv": text("unit,a\n1,2\n"), "t/Sheets/notes.csv": text("n".repeat(500)) };
+  const split = await splitZip(new Blob([zip(files, ["t/Sheets/notes.csv"])]));
+  const read = readZip(Buffer.from(await split!.sheets.arrayBuffer()));
+  assert.deepEqual([...read].map(([name, b]) => [name.split("/").pop(), b.toString()]), [["s.csv", "unit,a\n1,2\n"], ["notes.csv", "n".repeat(500)]]);
+  const names: string[] = [];
+  for await (const f of untar(split!.archives[0]())) names.push(f.name);
+  assert.deepEqual(names, ["a.txt"]);
+  assert.equal(await splitZip(new Blob([zip({ "s.csv": text("a") })])), null, "a ZIP without scans goes as it is");
+});

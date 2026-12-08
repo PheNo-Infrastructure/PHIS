@@ -39,7 +39,7 @@ const short = (t: string) => (t.length > 48 ? `${t.slice(0, 47)}…` : t);
 const refUri = (r: unknown) => (typeof r === "string" ? r : (r as { uri?: string } | null)?.uri);
 
 // A CSV answer as rows of cells (quoted cells may hold commas and line breaks).
-function csvRows(text: string): string[][] {
+export function csvRows(text: string): string[][] {
   const rows: string[][] = [];
   let row: string[] = [], cell = "", quoted = false;
   for (let i = 0; i < text.length; i++) {

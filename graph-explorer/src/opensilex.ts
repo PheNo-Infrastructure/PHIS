@@ -45,7 +45,7 @@ export class OpenSilexError extends Error {
 
 // Shared by every verb below. A signed-in request uses that person's token, once: PHIS's refusal is their answer. The
 // shared account (service mode only) is cached and re-authenticated once when PHIS rejects it.
-async function authedFetch(urlPath: string, init?: RequestInit, asText = false): Promise<unknown> {
+async function authedFetch(urlPath: string, init?: RequestInit, as: "json" | "text" | "bytes" = "json"): Promise<unknown> {
   const session = currentSession();
   if (!session && !serviceMode()) throw new OpenSilexError(401, "Sign in to PHIS to use the portal.");
   if (!session && !token) token = await authenticate();
@@ -72,8 +72,9 @@ async function authedFetch(urlPath: string, init?: RequestInit, asText = false):
     }
     throw new OpenSilexError(res.status, message);
   }
+  if (as === "bytes") return new Uint8Array(await res.arrayBuffer());
   const text = await res.text();
-  if (asText) return text;
+  if (as === "text") return text;
   return text ? JSON.parse(text) : null;
 }
 
@@ -85,7 +86,12 @@ export async function authedGet(urlPath: string): Promise<ListPage> {
 
 // A POST whose answer is text, not JSON (the objects export is a CSV).
 export async function authedPostText(urlPath: string, body: unknown): Promise<string> {
-  return (await authedFetch(urlPath, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }, true)) as string;
+  return (await authedFetch(urlPath, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }, "text")) as string;
+}
+
+// A file's content, as it is.
+export async function authedBytes(urlPath: string): Promise<Uint8Array> {
+  return (await authedFetch(urlPath, undefined, "bytes")) as Uint8Array;
 }
 
 export async function authedGetOne(urlPath: string): Promise<{ result: Record<string, unknown> }> {
