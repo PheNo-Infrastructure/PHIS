@@ -6,7 +6,7 @@ metadata:
   annotations:
     # Imports stream progress for minutes and upload instrument ZIPs (the import route refuses over 50 MB).
     nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
-    nginx.ingress.kubernetes.io/proxy-body-size: "60m"
+    nginx.ingress.kubernetes.io/proxy-body-size: "110m"
 spec:
   ingressClassName: nginx
   rules:

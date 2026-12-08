@@ -48,7 +48,7 @@ export function splitByUnit(p) {
   });
 }
 
-function bounds(xyz) {
+function scanBounds(xyz) {
   const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
   for (let i = 0; i < xyz.length; i++) { const j = i % 3; if (xyz[i] < lo[j]) lo[j] = xyz[i]; if (xyz[i] > hi[j]) hi[j] = xyz[i]; }
   return { lo, hi };
@@ -57,7 +57,7 @@ function bounds(xyz) {
 // 16 bytes a point: x y z (float32, around the middle), r g b ndvi.
 export function viewingCopy(p) {
   const out = new Uint8Array(p.n * 16), v = new DataView(out.buffer);
-  const { lo, hi } = bounds(p.xyz), mid = lo.map((x, j) => (x + hi[j]) / 2);
+  const { lo, hi } = scanBounds(p.xyz), mid = lo.map((x, j) => (x + hi[j]) / 2);
   for (let i = 0; i < p.n; i++) {
     for (let j = 0; j < 3; j++) { v.setFloat32(i * 16 + j * 4, p.xyz[i * 3 + j] - mid[j], true); out[i * 16 + 12 + j] = p.rgb[i * 3 + j]; }
     out[i * 16 + 15] = p.ndvi[i];
@@ -67,7 +67,7 @@ export function viewingCopy(p) {
 
 // Seen from above (z is up), the highest point winning each pixel; long side `size` pixels.
 export function topView(p, size = 1200) {
-  const { lo, hi } = bounds(p.xyz);
+  const { lo, hi } = scanBounds(p.xyz);
   const dx = hi[0] - lo[0], dy = hi[1] - lo[1], s = (size - 2) / (Math.max(dx, dy) || 1);
   const width = Math.round(dx * s) + 2, height = Math.round(dy * s) + 2;
   const rgba = new Uint8ClampedArray(width * height * 4).fill(20);

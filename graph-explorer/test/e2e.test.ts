@@ -5468,3 +5468,48 @@ test("e2e: two devices can be linked as a camera and its lens (the page leaves t
     assert.match((await plan(3)).why, /camera and its lens/);
   });
 });
+
+test("e2e: raw 3D scans: the upload shows which plant gets which picture and sends the original plus a view and a picture per plant; a plant's page shows its scans in 3D", async () => {
+  const { createHash } = await import("node:crypto");
+  const { ply, tarGz } = await import("./fixtures/scan-fixtures.ts");
+  const point = (y: number, unit: number) => ({ x: y % 3, y, z: y % 5, unit });
+  const scan = ply([point(0, 6), point(1, 6), point(50, 7), point(51, 7)]);
+  const archive = tarGz({
+    "scans/3_20260102T030405_full.ply": scan,
+    "scans/sha256.txt": new TextEncoder().encode(createHash("sha256").update(scan).digest("hex") + "  3_20260102T030405_full.ply\n"),
+  });
+  await withServerAndBrowser(async (base, page) => {
+    const json = (body: unknown) => ({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
+    await page.route("**/api/experiments", (r) => r.fulfill(json([{ id: "exp-a", type: "experiment", label: "Trial A" }])));
+    await page.route("**/api/scans/targets*", (r) => r.fulfill(json([
+      { id: "so-b", name: "Block 3", parent: null }, { id: "so-2", name: "B3-C2", parent: "so-b" }, { id: "so-1", name: "B3-C1", parent: "so-b" },
+    ])));
+    const sent: string[] = [];
+    await page.route("**/api/scans/file*", (r) => {
+      const q = new URL(r.request().url()).searchParams;
+      sent.push(q.get("kind") + " " + q.get("target") + " " + q.get("date"));
+      return r.fulfill(json({ id: "f" + sent.length }));
+    });
+    await page.goto(base + "/#import");
+    await idle(page);
+    await page.selectOption("#scanExperiment", "exp-a");
+    await page.setInputFiles("#scanFile", { name: "scans.tar.gz", mimeType: "application/gzip", buffer: Buffer.from(archive) });
+    await page.locator("#scanGo").waitFor();
+    assert.deepEqual(await page.locator(".scan-thumbs figcaption").allInnerTexts(), ["B3-C1", "B3-C2"]);
+    await page.click("#scanGo");
+    await page.locator("#scanStatus", { hasText: "Done" }).waitFor();
+    const at = " 2026-01-02T03:04:05Z";
+    assert.deepEqual(sent, ["original so-b", "view so-1", "top so-1", "view so-2", "top so-2"].map((s) => s + at));
+
+    await page.route("**/api/node-detail*", (r) => r.fulfill(json({ uri: "so-1", actions: [], relations: [] })));
+    await page.route("**/api/scans?object=*", (r) => r.fulfill(json({ scans: [1, 2].map((d) => ({ scan: "3_" + d, date: "2026-01-0" + d + "T10:00:00Z", experiment: "exp-a", scanned: "so-b", view: "v" + d, original: "o" + d })) })));
+    await page.route("**/api/scans/content*", (r) => r.fulfill({ status: 200, contentType: "application/octet-stream", body: Buffer.alloc(new URL(r.request().url()).searchParams.get("id") === "v2" ? 32 : 16) }));
+    await page.evaluate(() => { location.hash = "#browse"; });
+    await page.evaluate(() => openNode({ id: "so-1", type: "scientific_object", label: "B3-C1" }));
+    await page.locator("#scanBox .scan-label", { hasText: "2 points" }).waitFor();
+    assert.equal(await page.locator("#scanBox canvas").count(), 1);
+    assert.match((await page.locator(".scan-download").getAttribute("href"))!, /id=o2$/);
+    await page.locator(".scan-date").fill("0");
+    await page.locator("#scanBox .scan-label", { hasText: "1 points" }).waitFor();
+  });
+});
