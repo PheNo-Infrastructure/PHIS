@@ -5669,7 +5669,7 @@ function flipIfCramped(menu) {
 function openImport(opts = {}) { importSession = opts; if (view === "import") renderPage(); else showView("import"); }
 function wireImportPage(opts) {
   const close = () => { importSession = null; renderPage(); };
-  const CHOICE_IDS = ["importSpecies", "importNewSpecies", "importPerson", "importShare", "importProvenance", "importNewProvenance"];
+  const CHOICE_IDS = ["importSpecies", "importNewSpecies", "importShare", "importProvenance", "importNewProvenance"];
   // The chosen sensor devices go with every re-plan: with them, the count of values already in PHIS matches what the run writes.
   const planUrl = () => { const q = new URLSearchParams(sensorChoices().map((c) => ["sensorDevice", c])); return `api/import/plan${q.size ? `?${q}` : ""}`; };
   // Only the latest re-plan is shown; what the ones it overtook asked to change travels with it.
@@ -6046,7 +6046,7 @@ function importPlanHtml(p) {
 }
 
 // Who made the data and who can see it — all optional. The device is only PRE-selected when its name holds the instrument's
-// own name (and says so); the person is never guessed; a new experiment stays public unless another choice is made.
+// own name (and says so); a new experiment stays public unless another choice is made.
 let importPickedDevices = null; // device uris kept across a re-render of the plan; null = start from the matched one
 const deviceChipHtml = (id, devices) => `<span class="import-chip" data-id="${escapeHtml(id)}">${escapeHtml(devices.find(d => d.id === id)?.label ?? id)}<button type="button" aria-label="Remove">×</button></span>`;
 function importChoicesHtml(p) {
@@ -6060,8 +6060,6 @@ function importChoicesHtml(p) {
       <div class="import-devices" id="importDevice">${(importPickedDevices ?? (o.matchedDevice ? [o.matchedDevice] : [])).map(id => deviceChipHtml(id, o.devices)).join("")}<input id="importDeviceAdd" list="importDeviceList" placeholder="Type to find a device…" autocomplete="off"><datalist id="importDeviceList">${o.devices.map(d => `<option value="${escapeHtml(d.label)}">`).join("")}</datalist></div>
       <p class="import-note">Add every device that made the data, e.g. the scanner and its software. None added = no device.</p>
       ${o.matchedDevice ? `<p class="import-note">pre-selected because its name holds "${escapeHtml(o.matchedBecause)}", the instrument named in the file</p>` : ""}
-      <label for="importPerson">Run by</label>
-      <select id="importPerson"><option value="">No one</option>${opts(o.persons)}</select>
       ${p.experiment.exists ? "" : `<label for="importShare">Who can see the new experiment</label>
       <select id="importShare"><option value="public">Everyone in PHIS (public)</option><option value="private">Only this app's account (private)</option>${o.groups.map(g => `<option value="${escapeHtml(g.id)}">Only the group ${escapeHtml(g.label)}</option>`).join("")}</select>`}
       ${provenanceHtml(p)}
@@ -6070,7 +6068,7 @@ function importChoicesHtml(p) {
       <p class="import-note">More than one PlantEye sensor measured these values: choose each one's device, a different one for each.</p>
       <p class="import-note">Device not listed? Add it under Browse &gt; Devices, then choose the file again.</p>` : ""}
       <label class="import-check"><input type="checkbox" id="importNote" checked> <span>Record this import as an annotation on the experiment (files, what was written, what was left out, warnings)</span></label>
-      <p class="import-note">Who ran it and the sensor are recorded in that annotation, so it is written whenever either is known.</p>
+      <p class="import-note">PHIS records your account on it. The sensor is recorded there too, so it is written whenever the file names one.</p>
     </div>
   </div>`;
 }
@@ -6227,11 +6225,8 @@ function wireImportRun(file, plan, close, onDevices, onStart, onRefused) {
       if (species) { if (species.value === "__new__") q.set("newSpecies", newSpecies.value.trim()); else q.set("species", species.value); }
       for (const c of deviceBox?.querySelectorAll("[data-id]") ?? []) { q.append("device", c.dataset.id); c.querySelector("button").hidden = true; }
       if (deviceAdd) deviceAdd.disabled = true;
-      for (const [id, key] of [["importPerson", "person"], ["importShare", "share"]]) {
-        const el = document.getElementById(id);
-        if (el && el.value) q.set(key, el.value);
-        if (el) el.disabled = true;
-      }
+      const shareBox = document.getElementById("importShare");
+      if (shareBox) { if (shareBox.value) q.set("share", shareBox.value); shareBox.disabled = true; }
       if (provenance?.value === "__new__") q.set("newProvenance", newProvenance.value.trim());
       else if (provenance?.value) q.set("provenance", provenance.value);
       for (const c of sensorChoices()) q.append("sensorDevice", c);

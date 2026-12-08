@@ -621,24 +621,23 @@ test("POST /api/import/run into an existing experiment creates only what's new, 
   });
 });
 
-test("POST /api/import/plan offers who made it and who can see it: the device is matched from the instrument's own name, no person is guessed", async () => {
+test("POST /api/import/plan offers who made it and who can see it: the device is matched from the instrument's own name, no list of persons", async () => {
   await withServer(async (base) => {
     mockPhis([]);
     const plan = await (await realFetch(`${base}/api/import/plan`, { method: "POST", body: EXPORT() })).json();
     assert.deepEqual(plan.options, {
       devices: [{ id: "dev-other", label: "Nikon Z6III" }, { id: "dev-tf", label: "UiT-TraitFinder" }],
-      persons: [{ id: "per-1", label: "Anna Berg" }],
       groups: [{ id: "grp-1", label: "Researchers" }],
       matchedDevice: "dev-tf", matchedBecause: "TraitFinder",
     });
   });
 });
 
-test("POST /api/import/run with choices: values go under the general provenance (made once if PHIS lacks it), the devices are columns, a new experiment is shared as chosen, the person and the sensor go in the note on the experiment", async () => {
+test("POST /api/import/run with choices: values go under the general provenance (made once if PHIS lacks it), the devices are columns, a new experiment is shared as chosen, the sensor goes in the note on the experiment", async () => {
   await withServer(async (base) => {
     const writes: { method: string; path: string; body: any }[] = [];
     mockPhisForRun(writes);
-    const q = new URLSearchParams({ species: "agrovoc:barley", person: "per-1", share: "grp-1", note: "1" });
+    const q = new URLSearchParams({ species: "agrovoc:barley", share: "grp-1", note: "1" });
     q.append("device", "dev-tf"); q.append("device", "dev-other");
     const res = await realFetch(`${base}/api/import/run?${q}`, { method: "POST", body: EXPORT() });
     assert.equal(res.status, 200, await res.clone().text());
@@ -661,14 +660,13 @@ test("POST /api/import/run with choices: values go under the general provenance 
     const write = writes.find((w) => w.path.startsWith("/core/data/import?"))!;
     const importPath = write.path, csv = write.body.csv;
     assert.match(importPath, /^\/core\/data\/import\?provenance=prov%3Aplanteye&experiment=exp%3Anew$/);
-    // devices are columns; the person and the one sensor are in the annotation, which targets the experiment only
+    // devices are columns; the one sensor is in the annotation, which targets the experiment only
     assert.match(csv.split("\r\n")[0], /^scientific_object,device,device,date,/);
     assert.ok(csvRows(csv).every((r) => r.devices.join() === "dev-tf,dev-other"));
     const note = writes.find((w) => w.path === "/core/annotations")!.body;
     assert.deepEqual(note.targets, ["exp:new"]);
     assert.equal(note.motivation, "http://www.w3.org/ns/oa#describing");
-    assert.match(note.description, /Run by .+\. .*PlantEye sensor: A\./);
-    assert.match(note.description, /^Imported from PlantEye system \(HortControl export\) by the Graph Explorer on \d{4}-\d\d-\d\d\. Run by Anna Berg\. PlantEye sensor: A\. Files: Sheets\/Trial01_TraitFinder_20260107_PlantEye\.csv\. Written: 5 scientific objects, 1 new germplasm, 1 factor, 5 variables, 15 measured values\./);
+    assert.match(note.description, /^Imported from PlantEye system \(HortControl export\) by the Graph Explorer on \d{4}-\d\d-\d\d\. PlantEye sensor: A\. Files: Sheets\/Trial01_TraitFinder_20260107_PlantEye\.csv\. Written: 5 scientific objects, 1 new germplasm, 1 factor, 5 variables, 15 measured values\./);
   });
 });
 
@@ -843,10 +841,10 @@ test("a repeat that writes no values adds the note only when it was asked for; a
     withValuesInPhis([["so:old1", "2025-10-29", [10, 0.5, 1.2, 3, 97]], ["so:old2", "2025-10-22", [11, 0.6, 1.1, 4, 96]]].flatMap(([target, day, values]) =>
       (values as number[]).map((value, i) => ({ target, variable: `var:${["Height", "NDVI Average", "Leaf inclination", "Hue [0:25]", "Hue [25:50]"][i]}`, date: at[day as keyof typeof at], value }))));
     const run = async (q: string) => (await realFetch(`${base}/api/import/run?${barley}&${q}`, { method: "POST", body: makeZip({ [FILE]: lines }) })).text();
-    assert.match(await run("person=per-1"), /"values":0/);
-    assert.equal(writes.some((w) => w.path === "/core/annotations"), false, "a person and one sensor, but nothing new: no note");
+    assert.match(await run(""), /"values":0/);
+    assert.equal(writes.some((w) => w.path === "/core/annotations"), false, "one sensor, but nothing new: no note");
     assert.equal(writes.some((w) => w.path.startsWith("/core/data/import")), false);
-    await run("person=per-1&note=1");
+    await run("note=1");
     assert.equal(writes.filter((w) => w.path === "/core/annotations").length, 1, "asked for: written");
 
     const inner = globalThis.fetch;
@@ -868,13 +866,12 @@ test("POST /api/import/run without choices: public, no agents, the one sensor st
     assert.equal(writes.find((w) => w.path === "/core/provenances")!.body.prov_agent, undefined);
     const note = writes.find((w) => w.path === "/core/annotations")!.body.description;
     assert.match(note, /PlantEye sensor: A\./);
-    assert.doesNotMatch(note, /Run by/);
     writes.length = 0;
     assert.equal((await run({ share: "private" })).status, 200);
     const exp = writes.find((w) => w.path === "/core/experiments")!.body;
     assert.deepEqual([exp.is_public, exp.groups], [false, undefined]);
     writes.length = 0;
-    for (const bad of [{ device: "nope" }, { person: "nope" }, { share: "nope" }]) assert.equal((await run(bad)).status, 409);
+    for (const bad of [{ device: "nope" }, { share: "nope" }]) assert.equal((await run(bad)).status, 409);
     assert.deepEqual(writes, []);
   });
 });

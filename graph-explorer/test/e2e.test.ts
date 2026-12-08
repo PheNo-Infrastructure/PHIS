@@ -2337,7 +2337,7 @@ test("e2e: the import review preselects the general provenance, can name a new o
     assert.equal(await page.locator("select[data-sensor]").count(), 0, "one sensor: nothing to ask");
     assert.equal(await name.isVisible(), false);
     const choices = (await page.locator('[data-section="choices"]').innerText()).replace(/\s+/g, " ");
-    assert.match(choices, /Record this import as an annotation on the experiment \(files, what was written, what was left out, warnings\) Who ran it and the sensor are recorded in that annotation, so it is written whenever either is known\./);
+    assert.match(choices, /Record this import as an annotation on the experiment \(files, what was written, what was left out, warnings\) PHIS records your account on it\. The sensor is recorded there too, so it is written whenever the file names one\./);
     await provenance.selectOption({ label: "New..." });
     assert.equal(await name.isVisible(), true);
     assert.match(await page.locator('[data-section="choices"]').innerText(), /A new provenance is for a change in how values are calculated, not for a new date or site\./);
@@ -2364,7 +2364,6 @@ test("e2e: the import review preselects the general provenance, can name a new o
     assert.deepEqual(await page.locator("select[data-sensor]").evaluateAll((els) => els.map((e) => (e as HTMLSelectElement).labels![0].textContent)), ["Sensor A", "Sensor B"]);
     assert.equal(await run.isDisabled(), true, "no devices yet");
     await provenance.selectOption("prov:other");
-    await page.locator("#importPerson").selectOption("p1");
     const a = page.locator('select[data-sensor="A"]'), b = page.locator('select[data-sensor="B"]');
     await a.selectOption("d1");
     await idle(page);
@@ -2382,7 +2381,7 @@ test("e2e: the import review preselects the general provenance, can name a new o
     await idle(page);
     assert.deepEqual(new URL(planUrls.at(-1)!).searchParams.getAll("sensorDevice"), ["A=d1", "B=d2"]);
     assert.match(await run.innerText(), /8 measured values/);
-    assert.deepEqual([await provenance.inputValue(), await page.locator("#importPerson").inputValue(), await a.inputValue(), await b.inputValue()], ["prov:other", "p1", "d1", "d2"]);
+    assert.deepEqual([await provenance.inputValue(), await a.inputValue(), await b.inputValue()], ["prov:other", "d1", "d2"]);
     await provenance.selectOption({ label: "New..." });
     await name.fill("PlantEye v3");
     await page.locator("#importNote").uncheck();
@@ -2453,7 +2452,7 @@ test("e2e: the import review preselects the general provenance, can name a new o
     assert.equal(await problem.count(), 1);
     assert.match(await problem.innerText(), /Choose another provenance, or switch off reusing objects\./);
     assert.deepEqual([await provenance.inputValue(), await a.inputValue(), await b.inputValue()], ["prov:other", "d1", "d2"]);
-    assert.deepEqual([await provenance.isEnabled(), await a.isEnabled(), await page.locator("#importPerson").isEnabled(), await run.isEnabled()], [true, true, true, true]);
+    assert.deepEqual([await provenance.isEnabled(), await a.isEnabled(), await run.isEnabled()], [true, true, true]);
     refuse = false;
     let finish = () => {};
     runHold = new Promise<void>((r) => { finish = r; });

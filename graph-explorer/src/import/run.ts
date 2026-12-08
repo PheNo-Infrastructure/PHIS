@@ -29,11 +29,11 @@ const andList = (items: (string | 0)[]) => {
 
 // `progress` is called after each write (never before the checks pass), so a caller can show it.
 export type Progress = { step: string; done: number; total: number };
-// device / person: who made the data (optional, from the plan's lists). share: who sees a NEW experiment — "public" (the
+// devices: what made the data (optional, from the plan's list). Who ran it is the account PHIS records. share: who sees a NEW experiment — "public" (the
 // default, as before), "private", or a group's uri. note: keep a note of the import (on by default in the page).
 // provenance: one of plan.provenance.options, or newProvenance: a name for a new one; neither = the matched one, else a new
 // one named plan.provenance.defaultName. sensorDevices: sensor -> device uri, needed when the values have 2+ sensors.
-export type Choices = { species?: string; newSpecies?: string; devices?: string[]; person?: string; share?: string; note?: boolean; edits?: Edits; provenance?: string; newProvenance?: string; sensorDevices?: Record<string, string> };
+export type Choices = { species?: string; newSpecies?: string; devices?: string[]; share?: string; note?: boolean; edits?: Edits; provenance?: string; newProvenance?: string; sensorDevices?: Record<string, string> };
 // PHIS writes one file as one transaction. phis-test's database (256 MB cache) cancelled one at about 3000 values, and PHIS's
 // own retry then crashes, so the files stay well under that.
 const VALUES_PER_FILE = 2000;
@@ -67,7 +67,6 @@ export async function runImport(files: Files, choices: Choices, progress: (p: Pr
   for (const f of plan.factors) if (f.matches) blockers.push(`"${f.name}" matches ${f.matches.length} factors in PHIS, so it isn't clear which one is meant: pick one in the review, or choose to make a new one.`);
   for (const n of (plan as unknown as { invalidNames: InvalidName[] }).invalidNames) blockers.push(`The ${n.kind === "factor" ? "factor" : `level of ${n.factor}`} "${n.name}" can't be created: PHIS doesn't accept ${NOT_ALLOWED_LIST} in a name. Change it under Factors with ✎ Edit (for example "${n.suggestion}").`);
   if (choices.devices?.some((id) => !plan.options.devices.some((d) => d.id === id))) blockers.push("That device isn't in PHIS.");
-  if (choices.person && !plan.options.persons.some((p) => p.id === choices.person)) blockers.push("That person isn't in PHIS.");
   const share = choices.share ?? "public";
   if (!experiment && !["public", "private"].includes(share) && !plan.options.groups.some((g) => g.id === share)) blockers.push("That group isn't in PHIS.");
   // The general provenance: a chosen one, a new name, or (neither) the instrument's own, made if PHIS lacks it.
@@ -295,8 +294,7 @@ export async function runImport(files: Files, choices: Choices, progress: (p: Pr
     // A note of what this import did, on the experiment. It also says who ran it and which sensor measured (neither can go on
     // the values), so it is written whenever either is known and values were written; a repeat that writes none adds it only
     // when asked. The data is already in PHIS, so a failed note is reported, never an import failure.
-    const person = plan.options.persons.find((p) => p.id === choices.person)?.label;
-    if (choices.note || (done.values && (person || plan.sensors.length === 1))) {
+    if (choices.note || (done.values && plan.sensors.length === 1)) {
       try {
         const names = [...files.keys()].filter((p) => !p.endsWith("/")).sort();
         const made = [
@@ -307,7 +305,6 @@ export async function runImport(files: Files, choices: Choices, progress: (p: Pr
         const left = m ? [m.skipped.empty && `${m.skipped.empty} empty cells`, m.skipped.notNumbers.count && `${m.skipped.notNumbers.count} non-numbers`, m.skipped.contradictions.count && `${m.skipped.contradictions.count} contradicting values`].filter(Boolean) : [];
         const text = [
           `Imported from ${plan.instrument} by the Graph Explorer on ${new Date().toISOString().slice(0, 10)}.`,
-          person ? `Run by ${person}.` : "",
           plan.sensors.length === 1 ? `PlantEye sensor: ${plan.sensors[0]}.` : "",
           `Files: ${names.join(", ")}.`,
           made.length ? `Written: ${made.join(", ")}.` : "Nothing new was written; everything was already in PHIS.",

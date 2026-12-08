@@ -2,7 +2,6 @@
 // matched against PHIS by name and summarised as "exists / will be created / needs a choice" —
 // nothing is written here.
 import { OpenSilexError, authedGet, authedGetOne, compactUri, escapeRegex } from "../opensilex.ts";
-import { personName } from "../node-types.ts";
 import { instrumentPlugins, type Files } from "./plugins.ts";
 import { applyEdits, namesIn, type Edits, type FactorReuse } from "./edits.ts";
 import { chooseFactors } from "./factors.ts";
@@ -142,14 +141,13 @@ export async function prepare(files: Files, edits?: Edits, sensorDevices?: Recor
   const levels = new Map<string, Set<string>>();
   for (const o of trial.objects) for (const [f, l] of Object.entries(o.factors)) (levels.get(f) ?? levels.set(f, new Set()).get(f)!).add(l);
 
-  // What the review lets the user decide besides the data: who made it (the device is only pre-selected; the person is never guessed)
+  // What the review lets the user decide besides the data: who made it (the device is only pre-selected)
   // and who can see a NEW experiment.
   const placed = newObjects.filter((o) => o.place).length; // each is recorded as a Move to the facility its device stands in (places.ts)
   // Filling an existing experiment: its objects that were never moved get their place too.
   const unplaced = facility && experiment
     ? await withoutPlace(trial.objects.filter((o) => o.place && experiment.objects.has(o.name)).map((o) => ({ uri: experiment.objects.get(o.name)!, name: o.name, text: o.place! })))
     : [];
-  const persons = (await authedGet("/security/persons?page_size=500")).result.map((p) => ({ id: String(p.uri), label: personName(p) })).sort(byLabel);
   const groups = (await authedGet("/security/groups?page_size=500")).result.map((g) => ({ id: String(g.uri), label: String(g.name ?? g.uri) })).sort(byLabel);
   // The general provenance the values go under: the instrument's own by name if PHIS has it. Ones an earlier import made for itself aren't offered.
   const provenancePage = await authedGet("/core/provenances?page_size=10000");
@@ -212,7 +210,7 @@ export async function prepare(files: Files, edits?: Edits, sensorDevices?: Recor
     },
     // Where the objects stand: recorded only when a chosen device stands in a facility in PHIS (its facility is on the device).
     places: { count: placed + unplaced.length, facility, ...(unplaced.length ? { existing: unplaced.length } : {}) },
-    options: { devices: devices.map((d) => (facilityOf.has(d.id) ? { ...d, facility: facilityOf.get(d.id) } : d)), persons, groups, ...(matched.length === 1 ? { matchedDevice: matched[0].id, matchedBecause: trial.source } : {}) },
+    options: { devices: devices.map((d) => (facilityOf.has(d.id) ? { ...d, facility: facilityOf.get(d.id) } : d)), groups, ...(matched.length === 1 ? { matchedDevice: matched[0].id, matchedBecause: trial.source } : {}) },
     provenance: { options: provenanceOptions, ...(matchedProvenance ? { matched: matchedProvenance } : {}), defaultName },
     // The PlantEye sensors in the values: with two or more, each needs its own device.
     sensors,
