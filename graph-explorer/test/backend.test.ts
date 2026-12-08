@@ -3711,6 +3711,7 @@ test("delete an experiment and everything in it: the preview counts, the name mu
         { uri: "prov-1", name: "Import", description: "Imported from TraitFinder by the Graph Explorer: 336 values" },
         { uri: "prov-gen", name: "PlantEye_Parameters", description: "Plant phenotypic parameters" },
       ]);
+      if (path.startsWith("/core/datafiles?")) return list([]);
       if (path === `/core/experiments/${E}/variables`) return list([{ uri: "var-1" }, { uri: "var-2" }]);
       if (path.startsWith("/core/annotations?target=")) return list(path.includes(`target=${E}`) ? notes : path.includes("target=prov-1") ? [notes[0]]
         : path.includes("target=prov-gen") ? [{ uri: "n-gen", description: "about the general provenance", targets: ["prov-gen"] }] : []); // kept, so not counted
@@ -3719,7 +3720,7 @@ test("delete an experiment and everything in it: the preview counts, the name mu
     }) as typeof fetch;
 
     const prev = await (await realFetch(`${base}/api/experiment-delete/preview?id=${E}`)).json();
-    assert.deepEqual(prev, { name: "Trial", objects: 3, trays: 1, shared: 1, values: 336, factors: 1, unlinked: [], blocked: [], provenances: ["Import", "PlantEye_Parameters"], notes: 2 });
+    assert.deepEqual(prev, { name: "Trial", objects: 3, trays: 1, shared: 1, files: 0, scans: 0, values: 336, factors: 1, unlinked: [], blocked: [], provenances: ["Import", "PlantEye_Parameters"], notes: 2 });
     assert.equal((await realFetch(`${base}/api/experiment-delete?id=${E}&name=nope`, { method: "DELETE" })).status, 400, "the name has to be typed");
     assert.equal((await realFetch(`${base}/api/experiment-delete?id=${E}&name=${encodeURIComponent("tri")}`, { method: "DELETE" })).status, 400, "part of a name is not the name");
     assert.deepEqual(calls, [], "nothing deleted yet");
@@ -3727,7 +3728,7 @@ test("delete an experiment and everything in it: the preview counts, the name mu
     const res = await realFetch(`${base}/api/experiment-delete?id=${E}&name=${encodeURIComponent("Trial")}`, { method: "DELETE" });
     assert.equal(res.status, 200, await res.clone().text());
     const lines = (await res.text()).trim().split("\n").map((l) => JSON.parse(l));
-    assert.deepEqual(lines.at(-1), { result: { name: "Trial", unlinked: 0, variables: 2, values: 336, provenances: 1, kept: ["PlantEye_Parameters"], removed: 1, deleted: 2, factors: 1, notes: 1 } });
+    assert.deepEqual(lines.at(-1), { result: { name: "Trial", files: 0, unlinked: 0, variables: 2, values: 336, provenances: 1, kept: ["PlantEye_Parameters"], removed: 1, deleted: 2, factors: 1, notes: 1 } });
     assert.deepEqual(calls, [
       `DELETE /core/data?experiment=${E}&variable=var-1`, `DELETE /core/data?experiment=${E}&variable=var-2`,
       "DELETE /core/provenances/prov-1",
@@ -3906,6 +3907,7 @@ function sharedFactorStub(calls: string[], opts: { holders?: string[]; bFactors?
     const method = init?.method ?? "GET";
     const path = decodeURIComponent(url.replace(/^.*\/rest/, ""));
     if (url.includes("/security/authenticate")) return jsonResponse(200, { result: { token: "tok" } });
+    if (path.startsWith("/core/datafiles?")) return jsonResponse(200, { result: [] });
     if (url.includes("/ontology/name_space")) return jsonResponse(200, { result: {} });
     if (method !== "GET" && !path.startsWith("/core/data/count")) { calls.push(`${method} ${path}${init?.body ? ` ${JSON.stringify(JSON.parse(String(init.body)).factors ?? null)}` : ""}`); return jsonResponse(200, { result: "ok" }); }
     if (path === "/core/experiments/factors/fac-a/experiments") return jsonResponse(200, { result: holders.map((u) => ({ uri: u, name: nameOf(u) })) });
@@ -4327,5 +4329,74 @@ test("a document (an imported dataset) has a read-only page: what it is, its dat
     const d = await (await realFetch(`${base}/api/node-detail?type=document&id=doc-1`)).json();
     assert.deepEqual(d.actions, [], "read-only");
     assert.deepEqual(d.facts, [{ label: "Type", value: "imported dataset" }, { label: "Title", value: "imported_data_1bae" }, { label: "Date", value: "Fri Oct 30 12:21:54 UTC 2026" }, { label: "Format", value: "zip" }]);
+  });
+});
+
+test("scans: an upload becomes a PHIS data file on its target, a repeat is skipped, a changed original is refused, delete removes only that scan", async () => {
+  await withServer(async (base) => {
+    const { createHash } = await import("node:crypto");
+    const stored: Record<string, unknown>[] = [];
+    const deletes: string[] = [];
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      if (url.includes("/security/authenticate")) return jsonResponse(200, { result: { token: "tok" } });
+      if (url.includes("/ontology/name_space")) return jsonResponse(200, { result: {} });
+      const path = url.slice(url.indexOf("/rest") + 5);
+      if (init?.method === "DELETE") { deletes.push(decodeURIComponent(path)); return jsonResponse(200, { result: "ok" }); }
+      if (path.startsWith("/core/provenances?")) return jsonResponse(200, { result: [{ uri: "prov-raw", name: "PlantEye_RawScans" }] });
+      if (path === "/core/datafiles" && init?.method === "POST") {
+        const form = init.body as FormData;
+        const d = JSON.parse(String(form.get("description")));
+        stored.push({ ...d, uri: "file-" + (stored.length + 1), filename: (form.get("file") as File).name });
+        return jsonResponse(201, { result: ["file-" + stored.length] });
+      }
+      if (path.startsWith("/core/datafiles?")) return jsonResponse(200, { result: stored });
+      throw new Error("unexpected fetch: " + path);
+    }) as typeof fetch;
+    const body = "ply data";
+    const sha256 = createHash("sha256").update(body).digest("hex");
+    const send = (scan: string, extra = "&kind=original&sha256=" + sha256) =>
+      realFetch(base + "/api/scans/file?experiment=exp-1&target=so-b&scanned=so-b&date=2026-01-02T03:04:05Z&scan=" + scan + extra, { method: "POST", body });
+
+    assert.equal((await send("1_20260102T030405", "&kind=original&sha256=0000")).status, 400);
+    assert.equal(stored.length, 0, "a changed file is not stored");
+    assert.equal((await send("1_20260102T030405")).status, 201);
+    const { uri, ...first } = stored[0];
+    assert.deepEqual(first, {
+      rdf_type: "vocabulary:Datafile", date: "2026-01-02T03:04:05Z", target: "so-b",
+      provenance: { uri: "prov-raw", experiments: ["exp-1"] },
+      metadata: { kind: "original", scan: "1_20260102T030405", scanned: "so-b", sha256 }, filename: "1_20260102T030405.ply",
+    });
+    assert.deepEqual(await (await send("1_20260102T030405")).json(), { skipped: true });
+    await send("1_20260102T030405", "&kind=top");
+    await send("2_20260102T030405");
+    assert.equal(stored[1].rdf_type, "vocabulary:Image");
+
+    const gone = await realFetch(base + "/api/scans?experiment=exp-1&scanned=so-b&scan=1_20260102T030405", { method: "DELETE" });
+    assert.deepEqual(await gone.json(), { deleted: 2 });
+    assert.deepEqual(deletes, ["/core/datafiles/file-1", "/core/datafiles/file-2"]);
+  });
+});
+
+test("experiment delete with data files: refused before any write without their own yes; with it they go first", async () => {
+  await withServer(async (base) => {
+    const deletes: string[] = [];
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      if (url.includes("/security/authenticate")) return jsonResponse(200, { result: { token: "tok" } });
+      if (url.includes("/ontology/name_space")) return jsonResponse(200, { result: {} });
+      const path = decodeURIComponent(url.slice(url.indexOf("/rest") + 5));
+      if (init?.method === "DELETE") { deletes.push(path); return jsonResponse(200, { result: "ok" }); }
+      if (path.startsWith("/core/data/count")) return jsonResponse(200, { result: 0 });
+      if (path.startsWith("/core/datafiles?")) return jsonResponse(200, { result: [{ uri: "file-1", metadata: { kind: "original" } }, { uri: "file-2" }] });
+      if (path === "/core/experiments/exp-f") return jsonResponse(200, { result: { uri: "exp-f", name: "Trial F", factors: [] } });
+      return jsonResponse(200, { result: [] });
+    }) as typeof fetch;
+    const prev = await (await realFetch(base + "/api/experiment-delete/preview?id=exp-f")).json();
+    assert.deepEqual([prev.files, prev.scans], [2, 1]);
+    const refused = await realFetch(base + "/api/experiment-delete?id=exp-f&name=Trial%20F", { method: "DELETE" });
+    assert.equal(refused.status, 409);
+    assert.match((await refused.json()).error, /2 data files \(1 raw scan\)/);
+    assert.deepEqual(deletes, []);
+    await (await realFetch(base + "/api/experiment-delete?id=exp-f&name=Trial%20F&files=1", { method: "DELETE" })).text();
+    assert.deepEqual(deletes, ["/core/datafiles/file-1", "/core/datafiles/file-2", "/core/experiments/exp-f"]);
   });
 });

@@ -4,6 +4,7 @@ import { NODE_TYPES, updateNode } from "../node-types.ts";
 import { experimentsOfFactor, factorsOf, madeIn } from "../experiment-factors.ts";
 import { objectsElsewhere } from "./elsewhere.ts";
 import { isPerImportProvenance } from "../import/measurements.ts";
+import { dataFiles } from "./scans.ts";
 
 const enc = encodeURIComponent;
 // The name is typed to confirm, and names carry dashes like "–" that few keyboards have: every kind of dash counts as "-",
@@ -39,7 +40,10 @@ async function look(id: string) {
   // Notes about the experiment or the per-import provenances that may go with it; general provenances are kept.
   const notes = new Map<string, Record<string, unknown>>();
   for (const uri of [id, ...provenances.filter(isPerImportProvenance).map((p) => String(p.uri))]) for (const n of (await authedGet(`/core/annotations?target=${enc(uri)}&page_size=200`)).result) notes.set(String(n.uri), n);
-  return { exp, name: String(exp.name ?? id), objects, isTray, elsewhere, values, factors, linkedIn, blocked, provenances, variables, notes: [...notes.values()] };
+  // Data files (raw scans among them) keep PHIS from deleting the objects they are on.
+  const files = await dataFiles(`experiments=${enc(id)}`);
+  const scans = files.filter((f) => f.metadata?.kind === "original").length;
+  return { files, scans, exp, name: String(exp.name ?? id), objects, isTray, elsewhere, values, factors, linkedIn, blocked, provenances, variables, notes: [...notes.values()] };
 }
 // A note about what has just been deleted: gone if that was all it was about, otherwise it loses those targets.
 async function tidyNotes(notes: Record<string, unknown>[], goneUris: string[]) {
@@ -79,7 +83,7 @@ export const handleExperimentDelete: RouteHandler = async (req, res, { pathname,
       res.end(JSON.stringify({
         name: l.name,
         objects: l.objects.length, trays, shared,
-        values: l.values, factors: l.factors.length, unlinked: l.linkedIn.map((f) => String(f.name)), blocked: l.blocked, provenances: l.provenances.map((p) => String(p.name ?? p.uri)), notes: l.notes.length,
+        files: l.files.length, scans: l.scans, values: l.values, factors: l.factors.length, unlinked: l.linkedIn.map((f) => String(f.name)), blocked: l.blocked, provenances: l.provenances.map((p) => String(p.name ?? p.uri)), notes: l.notes.length,
       }));
     });
     return true;
@@ -93,12 +97,18 @@ export const handleExperimentDelete: RouteHandler = async (req, res, { pathname,
     const l = await look(id);
     if (!sameTypedName(searchParams.get("name") ?? "", l.name)) throw new OpenSilexError(400, "Type the experiment's name to confirm (a plain - works in place of a long dash).");
     if (l.blocked.length) throw new OpenSilexError(409, `${l.blocked.map((b) => `${b.name} (also used by ${b.usedBy.join(", ")})`).join("; ")} was made in this experiment and other experiments use it, so deleting the experiment would take it from them. Unlink it from ${l.blocked.length === 1 ? "them" : "those"} first (select the factor and the experiment, then Unlink selection), then run this again.`);
-    const cleared = { unlinked: 0, variables: 0, values: l.values, provenances: 0, kept: [] as string[], removed: 0, deleted: 0, factors: 0, notes: 0 };
-    const steps = l.variables.length + l.provenances.length + l.objects.length + l.factors.length + l.linkedIn.length + 2;
+    // Raw data is never removed as a side effect: it takes its own yes.
+    if (l.files.length && searchParams.get("files") !== "1") throw new OpenSilexError(409, `This experiment holds ${plural(l.files.length, "data file")} (${plural(l.scans, "raw scan")}). Tick the box to delete them too.`);
+    const cleared = { files: 0, unlinked: 0, variables: 0, values: l.values, provenances: 0, kept: [] as string[], removed: 0, deleted: 0, factors: 0, notes: 0 };
+    const steps = l.files.length + l.variables.length + l.provenances.length + l.objects.length + l.factors.length + l.linkedIn.length + 2;
     const goneProvenances: string[] = [];
     let done = 0;
     const tick = (step: string) => line({ progress: { step, done: ++done, total: steps } });
 
+    for (const f of l.files) {
+      await authedDelete(`/core/datafiles/${enc(f.uri)}`);
+      tick(`Deleting data files: ${++cleared.files} of ${l.files.length}`);
+    }
     // 1. The experiment's measured values, one variable at a time (so there is progress, and no call runs for minutes).
     for (const v of l.variables) {
       await authedDelete(`/core/data?experiment=${enc(id)}&variable=${enc(String(v.uri))}`);
