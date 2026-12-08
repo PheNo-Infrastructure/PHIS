@@ -2,6 +2,7 @@
 // (a day, or a day and time when one day has several), one row per variable with its unit. Read-only.
 import { authedGetOne, authedPost, compactUri, respondOpenSilexErrors } from "../opensilex.ts";
 import type { RouteHandler } from "../http.ts";
+import { distributionsOf } from "../experiment-structure.ts";
 import { accountKey } from "../session.ts";
 
 const enc = encodeURIComponent;
@@ -54,7 +55,9 @@ export async function measurementsOf(object: string, experiment: string) {
     };
   }));
   out.sort((a, b) => a.name.localeCompare(b.name));
-  return { columns, variables: out };
+  // Histogram ranges belong together (their variable group says so); asked only when a name looks like a range.
+  const distributions = out.some((v) => /\[.*:.*\]/.test(v.name)) ? await distributionsOf(out.map((v) => ({ id: v.id, label: v.name, count: 1 }))) : [];
+  return { columns, variables: out, ...(distributions.length ? { distributions } : {}) };
 }
 
 export const handleMeasurements: RouteHandler = async (req, res, { pathname, searchParams }) => {

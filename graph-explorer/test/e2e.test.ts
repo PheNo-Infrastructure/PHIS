@@ -5651,3 +5651,34 @@ test("e2e: Browse: a long list makes the page longer instead of getting its own 
     assert.ok(m.page > 2000, "and the page scrolls");
   });
 });
+
+test("e2e: a distribution's ranges are one line (its average) that opens into the ranges; a range gives its large chart; numbers stand in the columns", async () => {
+  await withServerAndBrowser(async (base, page) => {
+    await page.setViewportSize({ width: 1280, height: 700 });
+    await page.route("**/api/node-detail*", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({
+      uri: "so-1", actions: [], relations: [{ label: "In experiments", field: "experiment", items: [{ id: "exp-a", type: "experiment", label: "Trial A", name: "P1", groups: [] }] }],
+    }) }));
+    const values = (a: number, b: number) => [{ v: a, at: "10:00" }, { v: b, at: "10:00" }];
+    await page.route("**/api/measurements*", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({
+      columns: [{ key: "2026-01-01", times: [] }, { key: "2026-01-02", times: [] }],
+      variables: [{ id: "h", name: "Height", unit: "mm", values: values(1466.2, 20) }, { id: "avg", name: "NDVI Average", unit: "", values: values(0.7, 0.64) },
+        { id: "lo", name: "NDVI [0:0.5]", unit: "%", values: values(12.3, 20) }, { id: "hi", name: "NDVI [0.5:1]", unit: "%", values: values(87.7, 80) }],
+      distributions: [{ id: "g", label: "NDVI distribution", bins: [{ id: "lo", label: "0 to 0.5", lo: 0, hi: 0.5 }, { id: "hi", label: "0.5 to 1", lo: 0.5, hi: 1 }] }],
+    }) }));
+    await page.goto(base + "/#browse");
+    await idle(page);
+    await page.evaluate(() => openNode({ id: "so-1", type: "scientific_object", label: "P1" }));
+    await idle(page);
+    await page.locator(".meas-dist").waitFor();
+    assert.deepEqual(await page.locator(".meas-list .meas-name:visible").allInnerTexts(), ["Heightmm", "NDVI average"], "the average is part of its distribution's line, and the ranges are folded");
+    assert.doesNotMatch(await page.locator(".meas-list > .meas-row").innerText(), /1,466/, "trend lines unless numbers are asked for");
+    await page.locator(".meas-switch").click();
+    assert.match(await page.locator(".meas-list > .meas-row").innerText(), /1,466/);
+    assert.equal(await page.locator(".meas-list polyline").count(), 0, "numbers instead of lines, not both");
+    await page.locator(".meas-fold").click();
+    assert.deepEqual(await page.locator(".meas-range .meas-link").allInnerTexts(), ["0.5 to 1", "0 to 0.5"], "highest range on top");
+    assert.match(await page.locator(".meas-range").first().innerText(), /87.7[\s\S]*80.0/);
+    await page.locator(".meas-heat").first().click();
+    assert.match(await page.locator("dialog.meas-dialog").innerText(), /NDVI \[0.5:1\]/);
+  });
+});
