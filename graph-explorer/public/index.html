@@ -1831,7 +1831,7 @@ function setupSteps(detail) {
 let setupTrial = null; // the trial this page shows the steps of
 // The Import button on Set up is a file chooser (nothing to drop here): the file goes to the Import page, into the chosen
 // trial, or, with none chosen, as the file's own experiment. The input is hidden; the button opens it.
-const setupFileInputHtml = `<input type="file" id="setupFile" accept=".zip,.csv,application/zip,text/csv" hidden>`;
+const setupFileInputHtml = `<input type="file" id="setupFile" accept=".zip,.csv,.gz,.tgz,application/zip,text/csv" hidden>`;
 function wireSetupImport(into) {
   const input = document.getElementById("setupFile"), btn = document.getElementById("setupImport");
   if (!input || !btn) return;
@@ -2087,14 +2087,14 @@ function renderImportPage(body) {
   const past = (Array.isArray(CATEGORY_ITEMS["cat-provenances"]) ? CATEGORY_ITEMS["cat-provenances"] : []).filter(p => p && p.type === "provenance");
   body.innerHTML = `
     <div class="page-head"><h3 class="overview-h">Import from an instrument</h3></div>
-    <p class="page-note">Drop the file your instrument produced (a ZIP or the CSV). You see what it would create first: nothing is written until you confirm.</p>
+    <p class="page-note">Drop the file your instrument produced (a ZIP or the CSV, with its 3D scans if it has them). You see what it would create first: nothing is written until you confirm.</p>
     ${opts.into ? `<p class="page-note">Importing into <b>${escapeHtml(opts.into.label)}</b>: the file's experiment is named after it, so what the file holds is added to this experiment.</p>` : ""}
-    <div class="import-drop" id="importDrop"><span>Drop the file here</span> <span class="import-or">or</span> <input type="file" id="importFile" accept=".zip,.csv,application/zip,text/csv"></div>
+    <div class="import-drop" id="importDrop"><span>Drop the file here</span> <span class="import-or">or</span> <input type="file" id="importFile" accept=".zip,.csv,.gz,.tgz,application/zip,text/csv"></div>
     <div id="importPlan"></div>
     <h4 class="adding-h" style="margin-top:22px">Past imports</h4>
     <div class="rowlist" id="pastImports"></div>`;
   pageRows(document.getElementById("pastImports"), past, "No imports yet.");
-  if (!opts.into) document.getElementById("importPlan").after(scanUploadCard((Array.isArray(CATEGORY_ITEMS["cat-experiments"]) ? CATEGORY_ITEMS["cat-experiments"] : []).filter(x => x && x.type === "experiment")));
+  if (scanSection?.dataset.busy) document.getElementById("importPlan").after(scanSection); // an upload still running
   wireImportPage(opts);
 }
 
@@ -5709,6 +5709,7 @@ function wireImportPage(opts) {
     const note = document.getElementById("importNote")?.checked;
     importPickedDevices = document.getElementById("importDevice") ? [...document.querySelectorAll("#importDevice [data-id]")].map((c) => c.dataset.id) : null;
     if (opts.inSetup) paintSetupPlan(out, plan, opts.into); else out.innerHTML = importPlanHtml(plan);
+    if (importScans) { document.getElementById("importFooter")?.before(importScans.section); importScans.planned(plan, !!document.getElementById("importRunBtn")); } // seen before confirming
     for (const id of Object.keys(kept)) { const el = document.getElementById(id); if (el && kept[id] !== undefined && [...(el.options ?? [{ value: kept[id] }])].some((o) => o.value === kept[id])) el.value = kept[id]; }
     if (note !== undefined && document.getElementById("importNote")) document.getElementById("importNote").checked = note;
     if (refusal && !pending) { showProblem(refusal); refusal = ""; }
@@ -5760,10 +5761,25 @@ function wireImportPage(opts) {
     asked++; askedPatch = {}; pending = false; refusal = ""; // a re-plan of the file before this one is not shown
     if (!opts.resume) importEdits = opts.into ? { experiment: { name: opts.into.label } } : {};
     if (!f) { out.innerHTML = ""; return; }
+    if (scanSection?.dataset.busy) { showToast("Scans are still uploading. Drop the next file when they are done.", 8000); return; }
+    scanSection?.remove();
+    importScans = null;
     importSession = { ...opts, live: true }; // from now on the page keeps what it shows
+    if (/\.(tar\.gz|tgz)$/i.test(f.name)) {
+      out.innerHTML = "";
+      out.after(scansForExperiment(f, (Array.isArray(CATEGORY_ITEMS["cat-experiments"]) ? CATEGORY_ITEMS["cat-experiments"] : []).filter(x => x && x.type === "experiment")));
+      return;
+    }
     const steps = opts.inSetup ? setupStepsHtml(opts.into, true) : "";
     out.innerHTML = `<p class="ranking-hint">Reading ${escapeHtml(f.name)}…</p>${steps}`;
     try {
+      // A ZIP that brings 3D scans: they are handled here, and the server gets the rest.
+      const split = /\.zip$/i.test(f.name) ? await splitZip(f) : null;
+      if (split) {
+        f = new File([split.sheets], f.name, { type: "application/zip" });
+        importScans = scansOfImport(split.archives);
+        out.after(importScans.section);
+      }
       const res = await fetch("api/import/plan", { method: "POST", headers: importHeaders(f), body: f });
       const body = await res.json();
       if (res.ok) render(f, body);
@@ -5782,6 +5798,7 @@ function wireImportPage(opts) {
 // A ZIP goes as it is; a CSV says its name (the experiment is named from it).
 // The review's edits (keyed by the file's own names) travel with the file, for the plan and for the run.
 let importEdits = {};
+let importScans = null; // the 3D scans that came with the file, if any
 const importHeaders = (f, edits = importEdits) => ({
   ...(/\.csv$/i.test(f.name) ? { "Content-Type": "text/csv", "X-File-Name": encodeURIComponent(f.name) } : { "Content-Type": "application/zip" }),
   ...(Object.keys(edits).length ? { "X-Import-Edits": encodeURIComponent(JSON.stringify(edits)) } : {}),
@@ -6145,7 +6162,7 @@ function importFooterHtml(p) {
   const label = p.experiment.exists
     ? [parts.length && `add ${andList(parts)}`, fill].filter(Boolean)
     : [`create ${andList(parts)}`];
-  if (!label.length) return `<span>Everything in these files is already in PHIS. Nothing to do.</span>`;
+  if (!label.length) return `<span>${importScans ? "The sheet's contents are already in PHIS." : "Everything in these files is already in PHIS. Nothing to do."}</span>`;
   const text = andList(label);
   return `<span>Nothing has been written to PHIS yet.${p.experiment.exists ? "" : " A new experiment is public unless you choose otherwise above."}</span><div id="importWhy" hidden></div><button class="btn primary" id="importRunBtn">${escapeHtml(text[0].toUpperCase() + text.slice(1))}</button>`;
 }
@@ -6242,6 +6259,7 @@ function wireImportRun(file, plan, close, onDevices, onStart, onRefused) {
       }
       if (failed || !body) { footer.innerHTML = `<div class="import-warning">${escapeHtml(failed || "The import ended without an answer.")}</div>`; return; }
       await afterImport(body);
+      importScans?.imported(body.experiment.id); // the blocks and plants now exist
       const c = body.created;
       const into = importSession?.inSetup ? importSession.into : null;
       if (into) await loadNodeDetail(into); // the steps below are drawn again from what PHIS now holds (afterImport dropped the old copy)
@@ -6259,6 +6277,7 @@ function wireImportRun(file, plan, close, onDevices, onStart, onRefused) {
         const wasOpen = out.querySelector(".setup-optional-box")?.open;
         out.innerHTML = setupStepsHtml(into);
         if (wasOpen) out.querySelector(".setup-optional-box").open = true;
+        if (importScans) out.appendChild(importScans.section);
         out.appendChild(foot);
         wireSetupImport(into);
       }

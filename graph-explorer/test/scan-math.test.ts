@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ply, tarGz } from "./fixtures/scan-fixtures.ts";
-import { parsePly, splitByUnit, viewingCopy, topView, untar, scanName, suggestTarget, plantsOf } from "../src/scan-math.js";
+import { ply, tarGz, zip } from "./fixtures/scan-fixtures.ts";
+import { parsePly, splitByUnit, viewingCopy, topView, untar, scanName, suggestTarget, plantsOf, splitZip } from "../src/scan-math.js";
+import { readZip } from "../src/import/files.ts";
 
 const two = [{ x: 0, y: 10, z: 0, unit: 7 }, { x: 0, y: 0, z: 0, unit: 6, rgb: [64, 0, 255] }, { x: 4, y: 2, z: 2, unit: 6 }];
 
@@ -51,4 +52,16 @@ test("layout rule: file name, suggested object, plants in order", () => {
   assert.equal(suggestTarget(4, objects), null);
   assert.equal(suggestTarget(3, [...objects, { id: "t3", name: "Tray 3", parent: null }, { id: "k", name: "k1", parent: "t3" }]), null);
   assert.deepEqual(plantsOf("b3", objects).map((o: { id: string }) => o.id), ["c2", "c10", "x3"]);
+});
+
+test("splitZip keeps the scan archive here and hands the server a ZIP of the rest, which it reads as before", async () => {
+  const text = (s: string) => new TextEncoder().encode(s);
+  const files = { "t/PLY_Files/3D.tar.gz": tarGz({ "a.txt": text("x") }), "t/PLY_Files/sha256.txt": text("abc"), "t/Sheets/s.csv": text("unit,a\n1,2\n"), "t/Sheets/notes.csv": text("n".repeat(500)) };
+  const split = await splitZip(new Blob([zip(files, ["t/Sheets/notes.csv"])]));
+  const read = readZip(Buffer.from(await split!.sheets.arrayBuffer()));
+  assert.deepEqual([...read].map(([name, b]) => [name.split("/").pop(), b.toString()]), [["s.csv", "unit,a\n1,2\n"], ["notes.csv", "n".repeat(500)]]);
+  const names: string[] = [];
+  for await (const f of untar(split!.archives[0]())) names.push(f.name);
+  assert.deepEqual(names, ["a.txt"]);
+  assert.equal(await splitZip(new Blob([zip({ "s.csv": text("a") })])), null, "a ZIP without scans goes as it is");
 });

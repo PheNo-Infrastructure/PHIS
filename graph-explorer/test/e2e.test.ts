@@ -5492,8 +5492,8 @@ test("e2e: raw 3D scans: the upload shows which plant gets which picture and sen
     });
     await page.goto(base + "/#import");
     await idle(page);
+    await page.setInputFiles("#importFile", { name: "scans.tar.gz", mimeType: "application/gzip", buffer: Buffer.from(archive) });
     await page.selectOption("#scanExperiment", "exp-a");
-    await page.setInputFiles("#scanFile", { name: "scans.tar.gz", mimeType: "application/gzip", buffer: Buffer.from(archive) });
     await page.locator("#scanGo").waitFor();
     assert.deepEqual(await page.locator(".scan-thumbs figcaption").allInnerTexts(), ["B3-C1", "B3-C2"]);
     await page.click("#scanGo");
@@ -5511,5 +5511,45 @@ test("e2e: raw 3D scans: the upload shows which plant gets which picture and sen
     assert.match((await page.locator(".scan-download").getAttribute("href"))!, /id=o2$/);
     await page.locator(".scan-date").fill("0");
     await page.locator("#scanBox .scan-label", { hasText: "1 points" }).waitFor();
+  });
+});
+
+test("e2e: one drop of the instrument's ZIP: the review shows its 3D scans, the server gets only the sheet, and after the import the scans upload to the new plants by themselves", async () => {
+  const { ply, tarGz, zip } = await import("./fixtures/scan-fixtures.ts");
+  const point = (y: number, unit: number) => ({ x: y % 3, y, z: y % 5, unit });
+  const archive = tarGz({ "scans/3_20260102T030405_full.ply": ply([point(0, 6), point(1, 6), point(50, 7), point(51, 7)]) });
+  const sheet = new TextEncoder().encode("unit,timestamp\n3:1:1,2026-01-02 04:04:05\n");
+  const upload = Buffer.from(zip({ "t/PLY_Files/3D.tar.gz": archive, "t/Sheets/sheet.csv": sheet }));
+  await withServerAndBrowser(async (base, page) => {
+    const json = (body: unknown) => ({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
+    const bodies: Buffer[] = [], sent: string[] = [];
+    await page.route("**/api/import/plan", (r) => { bodies.push(r.request().postDataBuffer()!); return r.fulfill(json({
+      instrument: "TraitFinder (HortControl export)", experiment: { name: "UiT trial", startDate: "2025-11-25", exists: false },
+      germplasm: { existing: [], missing: [], ambiguous: [], codes: [] }, speciesOptions: [], factors: [], vocabulary: [],
+      variables: { existing: [], missing: [], parts: [] }, objects: { count: 3, kinds: [{ type: "plot", count: 1 }], sample: [] },
+      original: { experiment: { name: "UiT trial", startDate: "2025-11-25" }, germplasm: [], factors: [], variables: [] }, edits: {}, warnings: [],
+    })); });
+    await page.route("**/api/import/run*", (r) => r.fulfill({ status: 200, contentType: "application/x-ndjson",
+      body: JSON.stringify({ result: { experiment: { id: "exp-new", type: "experiment", label: "UiT trial" }, created: { objects: 3, factors: 0, germplasm: 0 } } }) + "\n" }));
+    await page.route("**/api/scans/targets*", (r) => r.fulfill(json([
+      { id: "so-b", name: "Block 3", parent: null }, { id: "so-1", name: "B3-C1", parent: "so-b" }, { id: "so-2", name: "B3-C2", parent: "so-b" },
+    ])));
+    await page.route("**/api/scans/file*", (r) => {
+      const q = new URL(r.request().url()).searchParams;
+      sent.push(`${q.get("experiment")} ${q.get("kind")} ${q.get("target")}`);
+      return r.fulfill(json({ id: "f" + sent.length }));
+    });
+    await page.goto(base + "/#import");
+    await idle(page);
+    await page.setInputFiles("#importFile", { name: "export.zip", mimeType: "application/zip", buffer: upload });
+    await page.locator("#importRunBtn").waitFor();
+    await page.locator("#importScans figcaption").first().waitFor();
+    assert.deepEqual(await page.locator("#importScans figcaption").allInnerTexts(), ["plant 1", "plant 2"]);
+    assert.ok(bodies[0].includes("sheet.csv") && !bodies[0].includes("3D.tar.gz"), "only the sheet goes to the server");
+    assert.equal(sent.length, 0, "nothing is stored before the import");
+    assert.equal(await page.locator("#importScans ~ #importFooter").count(), 1, "the scans are seen before the button that confirms");
+    await page.click("#importRunBtn");
+    await page.locator("#scanStatus", { hasText: "Scans done" }).waitFor();
+    assert.deepEqual(sent, ["original so-b", "view so-1", "top so-1", "view so-2", "top so-2"].map((s) => "exp-new " + s));
   });
 });

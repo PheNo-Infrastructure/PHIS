@@ -74,6 +74,11 @@ picture go on the scanned object.
 
 ### Upload (portal, on the Import page)
 
+Changed 2026-12-08 (owner): no separate upload. The scans are part of the normal import: the instrument's ZIP is
+dropped as usual, the browser keeps its `.tar.gz` and sends the rest to the server, the review shows the scans, and
+they upload after the import to the blocks and plants it made (a picker appears only for a block it cannot match). A bare
+`.tar.gz` on the same drop zone asks for the experiment. The steps below describe that second case.
+
 1. Pick the experiment and the archive.
 2. The browser unpacks it, checks each file against `sha256.txt` and lists: file, suggested object, plants found, scan
    time, status. The top views are shown before confirming, so a wrong pairing is visible.

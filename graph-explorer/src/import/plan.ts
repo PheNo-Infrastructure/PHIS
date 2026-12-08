@@ -162,7 +162,7 @@ export async function prepare(files: Files, edits?: Edits, sensorDevices?: Recor
 
   const plan = {
     instrument: plugin.label,
-    experiment: { ...trial.experiment, exists: !!experiment, ...(sameName.length > 1 ? { sameName: sameName.length } : {}) },
+    experiment: { ...trial.experiment, exists: !!experiment, ...(experiment ? { id: String(sameName[0].uri) } : {}), ...(sameName.length > 1 ? { sameName: sameName.length } : {}) },
     germplasm: {
       existing: existing.sort((a, b) => a.name.localeCompare(b.name)),
       missing: missing.sort(),
