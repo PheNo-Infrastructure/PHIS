@@ -258,6 +258,8 @@ body:not([data-view="browse"]) #graphPane { display: none; }
 .scan-when { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
 .scan-days { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
 .scan-day[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+#scanBox:fullscreen { display: flex; flex-direction: column; background: var(--surface); padding: 14px 18px; }
+#scanBox:fullscreen .scan-canvas { flex: 1; height: auto; min-height: 0; }
 .del-files { display: block; margin-top: 8px; }
 .import-progress { flex: 1; display: flex; flex-direction: column; gap: 4px; }
 .import-progress progress { width: 100%; accent-color: var(--accent); }

@@ -5513,12 +5513,20 @@ test("e2e: raw 3D scans: the upload shows which plant gets which picture and sen
     assert.deepEqual(await page.locator("#scanBox .scan-day").allInnerTexts(), ["1 Jan", "2 Jan"], "one button per scan date");
     await page.locator("#scanBox .scan-day", { hasText: "1 Jan" }).click();
     await page.locator("#scanBox .scan-label", { hasText: "1 points" }).waitFor();
+    await page.locator("#scanBox canvas").scrollIntoViewIfNeeded();
     const canvas = (await page.locator("#scanBox canvas").boundingBox())!;
     await page.mouse.move(canvas.x + 20, canvas.y + 20);
     await page.mouse.down();
     await page.mouse.move(canvas.x + 120, canvas.y + 90, { steps: 5 });
     assert.equal(await page.evaluate(() => document.body.style.userSelect), "", "dragging the view turns it; the page's rectangle select stays out");
     await page.mouse.up();
+    await page.locator("#scanBox .scan-full").click();
+    await page.waitForFunction(() => document.fullscreenElement?.id === "scanBox");
+    await page.locator("#scanBox .scan-day").first().click(); // date and NDVI work in full screen
+    await page.locator("#scanBox .scan-ndvi").check();
+    assert.equal(await page.locator("#scanBox .scan-day").first().getAttribute("aria-pressed"), "true");
+    await page.locator("#scanBox .scan-full").click();
+    await page.waitForFunction(() => !document.fullscreenElement);
     await page.locator(".box-row", { hasText: "Trial B" }).click();
     await idle(page);
     assert.equal(await page.locator("#scanBox").count(), 0, "scans show only under the experiment they were uploaded to");
