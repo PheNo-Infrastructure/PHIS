@@ -35,6 +35,9 @@
   ul { padding-left:16px; margin:6px 0; } li a { color:var(--accent); cursor:pointer; }
   #keys { position:absolute; left:10px; bottom:8px; z-index:2; max-width:calc(100% - 20px); font-size:12px; line-height:1.5; color:var(--ink); background:rgba(255,255,255,.88); border:1px solid var(--line); border-radius:8px; padding:4px 10px; pointer-events:none; }
   #keys b { font-weight:600; }
+  html.embed #keys { pointer-events:auto; cursor:help; }
+  html.embed #keys:not(:hover) { font-size:0; }
+  html.embed #keys:not(:hover)::before { content:"?"; font-size:12px; font-weight:600; }
   #bar { position:absolute; left:10px; top:10px; display:flex; gap:6px; z-index:2; }
   .banner { background:var(--card); border:1px solid var(--accent); border-radius:6px; padding:8px 10px; margin-bottom:10px; }
   #crumbs { position:absolute; top:54px; left:10px; max-width:calc(100% - 20px); z-index:3; background:rgba(255,255,255,.94); border:1px solid var(--line); border-radius:99px; padding:5px 14px; font-size:13px; display:flex; gap:8px; align-items:center; }
@@ -946,7 +949,7 @@ async function openInPortal(n) {
     const canOpen = hasPage(n.kind);
     html += `<h1>${e(n.label)}</h1><div class="muted">${NAMES[n.kind]}${n.orphan ? " - no links" : ""}${n.count && n.kind === "experiment" ? ` - ${n.count} objects` : ""}${n.kind === "species" ? ` - ${n.count} germplasm` : ""}</div>
       ${embedded ? "" : `<div class="row">${canOpen ? '<button class="primary" id="openPage">Open page</button>' : ""}${!focus ? '<button id="f1">Only around this</button>' : ""}</div>`}
-      <div class="muted">${nb.length} linked</div><ul>${nb.slice(0, 40).map(x => `<li><a data-id="${e(x.id)}">${e(x.label)}</a> <span class="muted">${NAMES[x.kind]}</span></li>`).join("")}</ul>${nb.length > 40 ? `<div class="muted">and ${nb.length - 40} more</div>` : ""}`;
+      <div class="muted">${nb.length} linked</div>${embedded ? "" : `<ul>${nb.slice(0, 40).map(x => `<li><a data-id="${e(x.id)}">${e(x.label)}</a> <span class="muted">${NAMES[x.kind]}</span></li>`).join("")}</ul>${nb.length > 40 ? `<div class="muted">and ${nb.length - 40} more</div>` : ""}`}`;
     panel.innerHTML = html; bindBanner();
     if (canOpen && !embedded) document.getElementById("openPage").onclick = () => openInPortal(n);
     document.getElementById("f1")?.addEventListener("click", () => setFocus(selected, 1));
@@ -1111,10 +1114,9 @@ async function openInPortal(n) {
     addEventListener("message", ev => {
       const m = ev.data;
       if (ev.origin !== location.origin || ev.source !== parent || !m) return;
-      if (m.kind === "selection") { told = m.ids.join("\n"); fromPortal = true; const before = cur; cur = m.current && g.hasNode(m.current) ? m.current : null; setSelection(m.ids, "replace"); fromPortal = false; if (cur && cur !== before) reveal(cur); }
+      if (m.kind === "selection") { told = m.ids.join("\n"); fromPortal = true; const before = cur; cur = m.current && g.hasNode(m.current) ? m.current : null; setPage(m); setSelection(m.ids, "replace"); fromPortal = false; if (cur && cur !== before) reveal(cur); }
       else if (m.kind === "changed") reconcile(true);
       else if (m.kind === "kinds") { leaveSelection(); const cur = catView?.kinds ?? [], pick = m.kinds.filter(k => !hiddenKinds.has(k) && kindCount[k]); kindAnchor = pick[0] ?? kindAnchor; setKinds(m.add ? [...cur, ...pick] : pick); } // a box dragged over the portal's copy of the legend
-      else if (m.kind === "category") showCategory(m.type);
       else if (m.kind === "click") { try { document.querySelector(m.selector)?.dispatchEvent(new MouseEvent(m.right ? "contextmenu" : "click", { bubbles: true, ctrlKey: !!m.ctrl, shiftKey: !!m.shift })); } catch {} } // a click on the mirrored panel
     });
   }
@@ -1127,18 +1129,37 @@ async function openInPortal(n) {
     if (!pxu1 && tries) return setTimeout(() => setKinds(kinds, tries - 1), 150); // the first frame has not been measured yet
     gridOff(kinds); regrid(kinds); renderChips(); // replacing one grid by another goes straight there, no trip back to the graph
   }
-  const showCategory = kind => setKinds(kind ? [kind] : []);
   // A resource opened in Browse (a search result, say) is brought into view: its type is shown again if it was hidden, and the camera goes to it when it is not already on screen
   // (or sits inside a painted cluster, where it is too small to find). Not while a grid or the selection view is up: they have layouts of their own. A selection that was just gathered frames it already.
   function reveal(id) {
     if (!g.hasNode(id) || catView || selView || performance.now() - lastGather < 120) return;
-    const k = filterKind(g.getNodeAttributes(id));
-    if (hiddenKinds.has(k) && k !== "scientific_object") { hiddenKinds.delete(k); restyle(); computeFocus(); refresh(); stats(); renderChips(); } // objects are hundreds: opening one in Browse does not switch the whole kind on
     sigma.refresh();
     const a = g.getNodeAttributes(id), v = sigma.graphToViewport({ x: a.x, y: a.y }), box = terr.getBoundingClientRect(), st = sigma.getCamera().getState();
     const inside = v.x > 50 && v.y > 70 && v.x < box.width - 50 && v.y < box.height - 50, small = sigma.scaleSize(a.size) < 7; // too small to find (a node inside a painted cluster at the overview zoom)
     if (inside && !small) return;
     const fr = sigma.viewportToFramedGraph(v); sigma.getCamera().animate({ x: fr.x, y: fr.y, ratio: Math.min(st.ratio, .4) }, { duration: 600 }); // centred, and close enough to see
+  }
+  // Each page starts the legend afresh: on is what it shows (the open resource, or a list's kinds) and what that links to. Selected things have their own
+  // kind on, so none is out of sight, but a selection carried over from elsewhere does not bring its links. A page that shows nothing (Browse's front page)
+  // takes the selection's links, or else the groups the graph opens with. The same page and selection always give the same legend.
+  let pageKey = null;
+  function setPage({ current, ids: picks = [], listed: kinds = [] }) {
+    const m = { current, ids: picks, listed: kinds };
+    const key = [m.current, m.listed.join(), m.ids.join()].join("|");
+    if (key === pageKey) return;
+    pageKey = key;
+    const listed = new Set(m.listed), picked = m.ids.filter(id => g.hasNode(id));
+    let seeds = [m.current, ...g.filterNodes((id, a) => listed.has(a.kind))].filter(id => id && g.hasNode(id));
+    if (!seeds.length) seeds = picked;
+    const want = new Set([...seeds.flatMap(id => [id, ...g.neighbors(id)]), ...picked].map(id => g.getNodeAttributes(id).kind).concat(m.listed));
+    if (!want.size) GROUPS.filter(x => x.on).forEach(x => x.kinds.forEach(k => want.add(k)));
+    const apply = () => {
+      if (FILTERS.every(k => hiddenKinds.has(k) !== want.has(k))) return;
+      gridOn.clear(); stash.clear(); soloKinds.clear();
+      FILTERS.forEach(k => want.has(k) ? hiddenKinds.delete(k) : hiddenKinds.add(k));
+      restyle(); reflow(); refreshView(); burst();
+    };
+    catView ? exitCat(false, apply) : apply(); // a grid made by hand belongs to the page it was made on
   }
   function setCurrent(id) { cur = id && g.hasNode(id) ? id : null; selected = sel.size ? [...sel].at(-1) : cur; apply(false); refresh(); stats(); renderPanel(); }
   async function select(id, keep = false) { setSelection(id ? [id] : [], keep ? "toggle" : "replace"); }

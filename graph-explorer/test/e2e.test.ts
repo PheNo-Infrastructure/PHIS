@@ -540,6 +540,7 @@ test("e2e: a position's experiment box offers 'Make a plant here': it asks for a
     await page.evaluate(() => openNode({ id: "so-1", type: "scientific_object", label: "B1-C1" }));
     await idle(page);
     await page.locator(".box-row", { hasText: "Trial B" }).click(); // several experiments: a list, the picked one's box under it
+    await page.locator("details.about > summary").click();
     assert.match(await page.locator("#detailBody").innerText(), /stands in[\s\S]*HOLT_PT_G · Block 1, column 1/i);
     let asked = "";
     page.once("dialog", (d) => { asked = d.message(); d.accept("Plant 7"); });
@@ -578,7 +579,7 @@ test("e2e: a plant's experiment box shows its measurements as a trend line per v
     await page.evaluate(() => openNode({ id: "so-1", type: "scientific_object", label: "P1" }));
     await idle(page);
     const boxA = page.locator(".item-box", { hasText: "Trial A" });
-    await boxA.locator(".meas-row").first().waitFor();
+    await boxA.locator(".meas-view").click(); // nothing chosen yet: one line, opened on demand
     assert.equal(await boxA.locator(".meas-row").count(), 2, "one row per variable");
     const text = await boxA.locator(".meas-list").innerText();
     assert.match(text, /Plant heights*mm/);
@@ -588,7 +589,7 @@ test("e2e: a plant's experiment box shows its measurements as a trend line per v
     assert.equal(await page.locator(".item-box", { hasText: "Trial B" }).locator(".meas-list").count(), 0, "nothing to show -> no list");
     assert.equal(await page.locator(".item-box", { hasText: "Trial B" }).locator("[data-meas-exp]").count(), 0, "and no leftover box");
     await page.locator(".box-row", { hasText: "Trial A" }).click(); // several experiments: a list, the picked one's box under it
-    await boxA.locator(".meas-row").first().waitFor();
+    await boxA.locator(".meas-view").click();
 
     const chart = boxA.locator(".meas-row", { hasText: "Plant height" }).locator(".meas-chart");
     const r = (await chart.boundingBox())!;
@@ -708,9 +709,11 @@ test("e2e: a scientific object shows one box per experiment with its germplasm/p
     const boxes = page.locator("#detailBody .item-box");
     assert.equal(await page.locator("#detailBody .box-row").count(), 2, "a row per experiment");
     assert.equal(await boxes.count(), 1, "the picked one's box");
-    assert.match(await boxes.innerText(), /Barley 2025[\s\S]*Germplasm[\s\S]*Annika[\s\S]*Part of[\s\S]*none/);
+    assert.match(await boxes.innerText(), /Barley 2025[\s\S]*Germplasm[\s\S]*Annika/);
+    assert.doesNotMatch(await boxes.innerText(), /Part of|none/, "empty rows are left out");
     await page.locator(".box-row", { hasText: "Barley 2026" }).click(); // several experiments: a list, the picked one's box under it
-    assert.match(await boxes.innerText(), /Barley 2026[\s\S]*Germplasm[\s\S]*none/);
+    assert.match(await boxes.innerText(), /Barley 2026/);
+    assert.doesNotMatch(await boxes.innerText(), /Germplasm/);
     assert.equal(await page.locator("#detailBody .chip-unlink").count(), 0, "no × outside unlink mode");
 
     await page.locator("#unlinkModeBtn").click();
@@ -2340,7 +2343,7 @@ test("e2e: the import review preselects the general provenance, can name a new o
     assert.equal(await page.locator("select[data-sensor]").count(), 0, "one sensor: nothing to ask");
     assert.equal(await name.isVisible(), false);
     const choices = (await page.locator('[data-section="choices"]').innerText()).replace(/\s+/g, " ");
-    assert.match(choices, /Record this import as an annotation on the experiment \(files, what was written, what was left out, warnings\) PHIS records your account on it\. The sensor is recorded there too, so it is written whenever the file names one\./);
+    assert.match(choices, /Record this import as an annotation on the experiment \(files, what was written, what was left out, warnings\) PHIS records your account on it \?/);
     await provenance.selectOption({ label: "New..." });
     assert.equal(await name.isVisible(), true);
     assert.match(await page.locator('[data-section="choices"]').innerText(), /A new provenance is for a change in how values are calculated, not for a new date or site\./);
@@ -3225,14 +3228,15 @@ async function openStructuredExperiment(page: import("playwright").Page, base: s
   if (tab) { await page.locator(`button.dtab[data-dtab="${tab}"]`).click(); await idle(page); }
 }
 
-test("e2e: an experiment's page has tabs with counts; the Overview holds cards and the other connections, not the long lists", async () => {
+test("e2e: an experiment's page has tabs with counts; the Overview holds the factors, variables and a folded About, not the long lists", async () => {
   await withServerAndBrowser(async (base, page) => {
     await openStructuredExperiment(page, base, null);
     const tabs = (await page.locator("button.dtab").allInnerTexts()).map((t) => t.replace(/\s+/g, " ").trim());
     assert.deepEqual(tabs, ["Overview", "Variables 1", "Plants 4", "Factors 2", "Species 0"], "counts in the labels (4 = 3 plants + 1 tray)");
     assert.equal((await page.locator("button.dtab.on").innerText()).trim(), "Overview", "the Overview opens first");
     const ov = (await page.locator("#detailBody").innerText()).replace(/\s+/g, " ");
-    assert.match(ov, /1,200\s*values/);
+    assert.equal(await page.locator("#detailBody .ov-card").count(), 0, "the tabs already count");
+    assert.equal(await page.locator("#detailBody details.about").getAttribute("open"), null);
     assert.equal(await page.locator("#detailBody .hx-plant").count(), 0, "no plant list on the Overview");
     assert.equal(await page.locator("#detailBody .hx-fac").count(), 0);
   });
@@ -3930,7 +3934,7 @@ test("e2e: scans that only differ by clock time show their time in the hover", a
   });
 });
 
-test("e2e: the Overview lists the first variables as a selectable grid (ctrl and shift pick), links to the rest, keeps the how-charts note; there is no chart builder", async () => {
+test("e2e: the Overview lists the first variables as a selectable grid (ctrl and shift pick), links to the rest, keeps the how-charts help; there is no chart builder", async () => {
   const extra = Array.from({ length: 9 }, (_, i) => ({ id: `var-x${i}`, label: `Extra ${i}`, count: i + 1 }));
   STRUCT.variables.push(...extra);
   try {
@@ -3938,7 +3942,7 @@ test("e2e: the Overview lists the first variables as a selectable grid (ctrl and
       await openStructuredExperiment(page, base, null);
       const body = page.locator("#detailBody");
       assert.equal(await body.locator("#cbShow, #cbVariable").count(), 0, "no chart builder");
-      assert.match(await body.locator("details.how-charts summary").innerText(), /How charts work/);
+      assert.match((await body.locator(".rel-label .tip").getAttribute("title"))!, /Show chart grid/);
       assert.equal(await body.locator(".var-grid .chip").count(), 8, "the first 8 variables");
       assert.match((await body.locator("button.go-vars").innerText()).trim(), /Show all 10/);
 
@@ -4833,10 +4837,10 @@ test("e2e: the adding list shows the click / shift+click hint, without the Brows
   await withServerAndBrowser(async (base, page) => {
     await openAddingFactors(page, base);
     assert.equal(await page.locator(".hint-banner").isVisible(), true);
-    const shown = (await page.locator(".hint-banner span:visible").allTextContents()).join(" ");
-    assert.match(shown, /click.*select/);
-    assert.match(shown, /shift.*range/);
-    assert.doesNotMatch(shown, /ctrl|open/);
+    const shown = (await page.locator(".hint-banner .tip:visible").getAttribute("title"))!;
+    assert.match(shown, /Click: select/);
+    assert.match(shown, /Shift\+click: a range/);
+    assert.doesNotMatch(shown, /Ctrl|open/);
   });
 });
 
@@ -5078,7 +5082,7 @@ async function openGraph(page: import("playwright").Page, base: string, stub: an
   await page.route("**/api/graph", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(typeof stub === "function" ? stub() : stub) }));
   await page.goto(base + "/#browse");
   await idle(page);
-  await page.locator("#graphPane").scrollIntoViewIfNeeded();
+  await page.locator("#graphButton").click();
   for (let i = 0; i < 100; i++) {
     const f = page.frames().find((x) => x.url().includes("/graph"));
     if (f && await f.evaluate(() => (window as any).__graph?.g.order > 0).catch(() => false)) {
@@ -5112,23 +5116,21 @@ async function ctrlClick(page: import("playwright").Page, x: number, y: number) 
   await page.keyboard.down("Control"); await page.mouse.click(x, y); await page.keyboard.up("Control");
 }
 
-test("e2e: graph: a type's list in Browse shows that type in the graph's grid, and leaving the list puts the graph back", async () => {
+test("e2e: graph: a type's list in Browse switches its kind on without making a grid", async () => {
   await withServerAndBrowser(async (base, page) => {
     const frame = await openGraph(page, base);
-    const cat = () => frame.evaluate(() => (window as any).__graph.cat());
-    assert.equal(await cat(), null);
+    const on = (k: string) => frame.evaluate((k) => document.querySelector('#legend [data-t="' + k + '"]')!.getAttribute("aria-pressed"), k);
     await page.evaluate(() => (window as any).navigateTo([{ id: "root", type: "category", label: "Graph" }, { id: "cat-org", type: "category", label: "Scientific Organization" }, { id: "cat-organizations", type: "category", label: "Organizations" }]));
-    await frame.waitForFunction(() => (window as any).__graph.cat()?.kind === "organization");
-    assert.equal((await cat()).n, 2);
-    await page.evaluate(() => (window as any).navigateTo([{ id: "root", type: "category", label: "Graph" }, { id: "cat-org", type: "category", label: "Scientific Organization" }]));
-    await frame.waitForFunction(() => (window as any).__graph.cat() === null);
+    await frame.waitForFunction(() => document.querySelector('#legend [data-t="site"]')!.getAttribute("aria-pressed") === "false");
+    assert.equal(await on("organization"), "true");
+    assert.equal(await frame.evaluate(() => (window as any).__graph.cat()), null, "toggled on, no grid");
   });
 });
 
 test("e2e: graph: a grid cannot be zoomed or panned (wheel, double-click, right-drag): only a click on empty space or the breadcrumb leaves it", async () => {
   await withServerAndBrowser(async (base, page) => {
     const frame = await openGraph(page, base);
-    await page.evaluate(() => (window as any).navigateTo([{ id: "root", type: "category", label: "Graph" }, { id: "cat-org", type: "category", label: "Scientific Organization" }, { id: "cat-organizations", type: "category", label: "Organizations" }]));
+    await page.locator('#graphInfo [data-t="organization"]').click({ modifiers: ["Control"] });
     await frame.waitForFunction(() => (window as any).__graph.cat()?.kind === "organization");
     await page.waitForTimeout(800); // the camera settles on the grid
     const cam = () => frame.evaluate(() => JSON.stringify((window as any).__graph.sigma.getCamera().getState()));
@@ -5314,6 +5316,8 @@ test("e2e: graph: a plain click opens the resource and leaves the selection alon
     await page.waitForFunction(() => (window as any).__opened.length === 1);
     assert.deepEqual(await page.evaluate(() => (window as any).__opened), ["t:exp-1"], "the experiment was opened");
     assert.deepEqual(await graphSel(frame), ["t:org-a"], "opening does not change the selection");
+    assert.equal(await page.locator("#graphPane").isVisible(), false, "the window gets out of the way of the page");
+    await page.locator("#graphButton").click();
     await page.waitForTimeout(350); // Sigma reads two clicks less than 300 ms apart as a double click and drops the second as a click
     await page.mouse.click(box.x + box.width - 20, box.y + box.height - 20); // empty space
     await frame.waitForFunction(() => (window as any).__graph.sel.size === 0);
@@ -5669,7 +5673,8 @@ test("e2e: a distribution's ranges are one line (its average) that opens into th
     await idle(page);
     await page.evaluate(() => openNode({ id: "so-1", type: "scientific_object", label: "P1" }));
     await idle(page);
-    await page.locator(".meas-dist").waitFor();
+    assert.equal(await page.locator(".meas-list").count(), 0, "one line until asked");
+    await page.locator(".meas-view").click();
     assert.deepEqual(await page.locator(".meas-list .meas-name:visible").allInnerTexts(), ["Heightmm", "NDVI average"], "the average is part of its distribution's line, and the ranges are folded");
     assert.doesNotMatch(await page.locator(".meas-list > .meas-row").innerText(), /1,466/, "trend lines unless numbers are asked for");
     await page.locator(".meas-switch").click();
@@ -5680,5 +5685,69 @@ test("e2e: a distribution's ranges are one line (its average) that opens into th
     assert.match(await page.locator(".meas-range").first().innerText(), /87.7[\s\S]*80.0/);
     await page.locator(".meas-heat").first().click();
     assert.match(await page.locator("dialog.meas-dialog").innerText(), /NDVI \[0.5:1\]/);
+    await page.keyboard.press("Escape");
+    await page.locator(".meas-pick").first().check();
+    await page.locator(".meas-view", { hasText: "Only mine" }).click();
+    assert.deepEqual(await page.locator(".meas-list .meas-name:visible").allInnerTexts(), ["Heightmm"], "only the ticked one");
+    await page.reload();
+    await idle(page);
+    await page.evaluate(() => openNode({ id: "so-1", type: "scientific_object", label: "P1" }));
+    await idle(page);
+    assert.deepEqual(await page.locator(".meas-list .meas-name:visible").allInnerTexts(), ["Heightmm"], "and it shows straight away next time");
+  });
+});
+
+test("e2e: the graph is a window, closed until asked for; Close and Escape shut it", async () => {
+  await withServerAndBrowser(async (base, page) => {
+    await page.goto(base + "/#browse");
+    await idle(page);
+    const pane = page.locator("#graphPane");
+    assert.equal(await pane.isVisible(), false);
+    await page.locator("#graphButton").click();
+    assert.equal(await pane.evaluate((el) => getComputedStyle(el).position), "fixed");
+    await page.locator("#graphClose").click();
+    assert.equal(await pane.isVisible(), false);
+    await page.locator("#graphButton").click();
+    await page.keyboard.press("Escape");
+    assert.equal(await pane.isVisible(), false);
+  });
+});
+
+test("e2e: graph legend: each page switches on only what it shows, whatever was switched by hand before", async () => {
+  const stub = { nodes: [...GRAPH_STUB.nodes, { id: "t:germ-1", type: "germplasm", label: "Bean" }, { id: "t:germ-2", type: "germplasm", label: "Pea" }],
+    edges: [...GRAPH_STUB.edges, { source: "t:exp-1", target: "t:germ-1" }] };
+  await withServerAndBrowser(async (base, page) => {
+    const frame = await openGraph(page, base, stub);
+    const on = (kinds: string) => frame.waitForFunction((kinds) => ["organization", "experiment", "site", "germplasm"].filter((k) => document.querySelector('#legend [data-t="' + k + '"]')!.getAttribute("aria-pressed") === "true").join() === kinds, kinds);
+    const open = (id: string, type: string) => page.evaluate(([id, type]) => openNode({ id, type, label: id }), [id, type]);
+    await on("organization,experiment,site"); // the front page: what the graph opens with
+    await open("t:exp-1", "experiment");
+    await on("organization,experiment,germplasm");
+    await page.locator('#graphInfo [data-t="site"]').click(); // by hand: this page only
+    await on("organization,experiment,site,germplasm");
+    await open("t:org-b", "organization");
+    await on("organization");
+    await page.locator("#graphClose").click();
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await open("t:exp-1", "experiment"); // closed, the graph keeps its size and follows along
+    await page.locator("#graphButton").click();
+    await on("organization,experiment,germplasm");
+    assert.ok(await frame.evaluate(() => innerWidth > 0));
+    assert.deepEqual(errors, []);
+  });
+});
+
+test("e2e: several selected: the detail pane counts them by kind", async () => {
+  await withServerAndBrowser(async (base, page) => {
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.goto(base + "/#browse");
+    await idle(page);
+    await page.evaluate(() => { selection = new Map([["a", { id: "a", type: "experiment", label: "Trial A" }], ["b", { id: "b", type: "experiment", label: "Trial B" }]]); renderDetail(); });
+    const text = await page.locator("#detailBody").innerText();
+    assert.match(text, /2\s+selected\s+experiment 2/);
+    assert.doesNotMatch(text, /Trial A/, "not every name");
+    assert.deepEqual(errors, []);
   });
 });

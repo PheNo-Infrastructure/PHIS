@@ -135,6 +135,7 @@ body[data-view="adding"] #explorerPane, body[data-view="adding"] #detailPane, bo
 body[data-view="adding"] .topbar, body[data-view="adding"] #treePane { display: none; }
 body:not([data-view="browse"]):not([data-view="adding"]) .hint-banner { display: none; }
 body[data-view="adding"] .hint-banner .browse-only { display: none; }
+body:not([data-view="adding"]) .hint-banner .adding-only { display: none; }
 body[data-view="adding"] .brand, body[data-view="adding"] #mainnav { pointer-events: none; opacity: .45; }
 .setup-step.done .setup-tick { color: var(--accent); }
 .setup-tick { width: 18px; text-align: center; flex: none; }
@@ -180,7 +181,7 @@ body[data-view="browse"] #pagePane { display: none; }
 .graph-info .verdict.no { border-color: #d33; background: rgba(211,51,51,.1); }
 .graph-info .verdict.later { border-color: #d08a2e; background: rgba(208,138,46,.14); }
 .graph-info ul { padding-left: 16px; margin: 6px 0; } .graph-info li a { color: var(--accent); cursor: pointer; }
-#graphPane iframe { display: block; width: 100%; height: min(640px, calc(100vh - 80px)); border: 0; }
+#graphPane iframe { display: block; width: 100%; border: 0; }
 .graph-body { display: flex; }
 .graph-body iframe { flex: 1; min-width: 0; }
 .graph-body .graph-info { flex: none; width: 300px; border-top: 0; border-left: 1px solid var(--border); }
@@ -189,6 +190,20 @@ body[data-view="browse"] #pagePane { display: none; }
 #selButton[hidden] { display: none; }
 @media (max-width: 760px) { #selButton { display: none; } }
 body:not([data-view="browse"]) #selButton { display: none; }
+body:not([data-view="browse"]) #graphButton { display: none; }
+body:not(.graph-used) #graphPane { display: none !important; } /* not loaded before it is first opened */
+/* the graph is a window over the page, under the selection window */
+/* closed it is invisible, not gone: at zero size the graph's painting fails and does not come back */
+body.graph-used #graphPane { position: fixed; inset: 56px 20px 20px; z-index: 14; display: flex !important; flex-direction: column; box-shadow: 0 10px 40px rgba(0,0,0,.28); visibility: hidden; }
+body[data-view="browse"].graph-open #graphPane { visibility: visible; }
+#graphPane .graph-body { flex: 1; min-height: 0; }
+#graphPane iframe { height: 100%; }
+#graphPane .graph-info { overflow: hidden; width: 380px; } /* the whole legend fits: no scroll bar of its own */
+#graphPane .graph-info .grp { margin-bottom: 4px; }
+#graphPane .graph-info .gtoggle { min-width: 0; gap: 8px; }
+#graphClose { margin-left: auto; }
+#graphButton { align-self: center; white-space: nowrap; }
+.tip { display: inline-grid; place-items: center; width: 16px; height: 16px; border: 1px solid currentColor; border-radius: 50%; font-size: 11px; font-weight: 600; cursor: help; color: var(--ink-faint); vertical-align: -3px; text-decoration: none; }
 #selButton { position: fixed; right: 20px; bottom: 18px; z-index: 16; padding: 9px 16px; border-radius: 99px; border: 1px solid var(--accent); background: var(--accent); color: var(--accent-ink); font: inherit; font-weight: 600; cursor: pointer; box-shadow: 0 4px 14px rgba(0,0,0,.2); }
 /* Browse: the graph sits under the list and detail. The selection is a window over the page, opened by the button at the
    bottom right that appears when there is a selection (or a question), so nothing on the page moves.
@@ -198,7 +213,6 @@ body:not([data-view="browse"]) #selButton { display: none; }
   body[data-view="browse"] #detailPane { grid-column: 2 / 4; grid-row: 1; }
   /* only the page scrolls: the panes grow with what they hold, and are never shorter than the window */
   body[data-view="browse"] #explorerPane, body[data-view="browse"] #detailPane { min-height: clamp(340px, calc(100vh - 140px), 900px); }
-  body[data-view="browse"] #graphPane { grid-column: 1 / 4; grid-row: 2; }
   body[data-view="browse"] #selectionPane { display: none; position: fixed; right: 20px; bottom: 66px; z-index: 15; width: 360px; max-height: min(70vh, 640px); flex-direction: column; box-shadow: 0 8px 30px rgba(0,0,0,.22); }
   body[data-view="browse"].sel-open #selectionPane { display: flex; }
   body[data-view="browse"] #selectionPane .sel-list { flex: 0 1 auto; min-height: 0; }
@@ -770,8 +784,8 @@ label[data-tip]:hover::after { content: attr(data-tip); position: absolute; left
 .g-plant.on { background: color-mix(in srgb, var(--accent) 22%, transparent); border-color: var(--accent); font-weight: 600; }
 .g-plant.off { opacity: .4; text-decoration: line-through; }
 .g-tip { position: absolute; bottom: 100%; margin-bottom: 4px; padding: 2px 7px; white-space: pre; font-size: 11.5px; background: var(--ink); color: var(--surface); border-radius: 4px; pointer-events: none; z-index: 5; display: none; }
-.how-charts { margin-top: 6px; font-size: 12.5px; color: var(--ink-muted); }
-.how-charts summary { cursor: pointer; }
+.about { margin-top: 14px; }
+.about > summary { cursor: pointer; font-size: 12px; font-weight: 600; color: var(--ink-muted); margin-bottom: 8px; }
 .ov-levels { display: grid; grid-template-columns: repeat(auto-fill, 172px); gap: 4px 8px; }
 .ov-lv { display: flex; align-items: center; gap: 2px; }
 .ov-lv .chip { flex: 1; min-width: 0; margin: 0; white-space: nowrap; overflow: hidden; }
@@ -793,6 +807,9 @@ label[data-tip]:hover::after { content: attr(data-tip); position: absolute; left
 .meas-dist > .meas-row { border-bottom: 0; }
 .meas-fold, .meas-link, .meas-heat { font: inherit; color: var(--ink); background: none; border: 0; padding: 0; cursor: pointer; }
 .meas-fold { font-weight: 600; }
+.meas-pick { display: none; margin: 0 6px 0 0; vertical-align: -2px; }
+.meas-list.picking .meas-pick { display: inline-block; }
+.meas-row[hidden], .meas-dist[hidden], .meas-section[hidden] { display: none; }
 .meas-fold::before { content: "\25B8\00A0"; color: var(--ink-faint); }
 .meas-fold[aria-expanded="true"]::before { content: "\25BE\00A0"; }
 .meas-range { border-bottom: 0; font-size: 11px; }
@@ -1194,6 +1211,7 @@ label[data-tip]:hover::after { content: attr(data-tip); position: absolute; left
 
   <div class="topbar">
     <div class="crumbs" id="crumbs"></div>
+    <button type="button" class="btn small" id="graphButton" aria-controls="graphPane" aria-pressed="false">Show graph</button>
     <div class="searchrow">
       <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><circle cx="7" cy="7" r="5.2" stroke="currentColor" stroke-width="1.4"/><path d="M11 11L14.2 14.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
       <input type="text" id="searchInput" placeholder="Search experiments, scientific objects, germplasm&hellip;" aria-label="Search">
@@ -1231,7 +1249,7 @@ label[data-tip]:hover::after { content: attr(data-tip); position: absolute; left
 
     <!-- The graph of the structure layer, under the list and detail: a quick scroll down. The Selection pane runs down beside it. It loads when it comes into view. -->
     <section class="pane" id="graphPane" aria-label="Graph">
-      <div class="pane-head"><h2>Graph</h2><span class="pane-count">click opens, ctrl+click selects, drag a box to select</span></div>
+      <div class="pane-head"><h2>Graph</h2><button type="button" class="btn small" id="graphClose">Close</button></div>
       <div class="graph-body"><iframe src="graph?embed=1" loading="lazy" title="Graph of the structure layer"></iframe><div class="graph-info" id="graphInfo" hidden></div></div>
     </section>
   </div>
@@ -1246,11 +1264,8 @@ label[data-tip]:hover::after { content: attr(data-tip); position: absolute; left
   </div>
 
   <div class="hint-banner">
-    <span><kbd>click</kbd> select</span>
-    <span class="browse-only"><kbd>ctrl</kbd>+<kbd>click</kbd> toggle</span>
-    <span><kbd>shift</kbd>+<kbd>click</kbd> range</span>
-    <span class="browse-only"><kbd>drag</kbd> box select &middot; <kbd>ctrl</kbd> add &middot; <kbd>alt</kbd> remove</span>
-    <span class="browse-only"><kbd>&rsaquo;</kbd> open</span>
+    <span class="tip adding-only" tabindex="0" title="Click: select&#10;Shift+click: a range" aria-label="Click: select. Shift+click: a range">?</span>
+    <span class="tip browse-only" tabindex="0" title="Click: select&#10;Ctrl+click: add or remove&#10;Shift+click: a range&#10;Drag: box select (Ctrl adds, Alt removes)&#10;&rsaquo; opens" aria-label="Click: select&#10;Ctrl+click: add or remove&#10;Shift+click: a range&#10;Drag: box select (Ctrl adds, Alt removes)&#10;&rsaquo; opens">?</span>
   </div>
 </div>
 
@@ -2089,7 +2104,7 @@ function renderGermplasmPicker(body) {
   const rows = all.filter(g => here ? g.parent === here.id : !g.parent);
   body.innerHTML = `<div class="page-head"><h3 class="overview-h">Germplasm for the objects added to <b>${escapeHtml(adding.trial.label)}</b></h3><button class="btn ghost" id="germplasmBack">Back</button></div>
     <div class="crumbs" id="germCrumbs"><button class="crumb" data-depth="0">Germplasm</button>${adding.germPath.map((g, i) => ` <span class="crumb-sep">›</span> <button class="crumb" data-depth="${i + 1}">${escapeHtml(g.label)}</button>`).join("")}</div>
-    <p class="page-note">Click one to use it; the arrow opens a species to pick one of its varieties.</p><div class="rowlist" id="germplasmList"></div>`;
+    <p class="page-note">Click one to use it; &rsaquo; shows a species' varieties.</p><div class="rowlist" id="germplasmList"></div>`;
   const list = document.getElementById("germplasmList");
   if (!rows.length) list.innerHTML = `<div class="empty-hint">Nothing here.</div>`;
   rows.forEach(g => {
@@ -2151,7 +2166,7 @@ function renderImportPage(body) {
   const past = (Array.isArray(CATEGORY_ITEMS["cat-provenances"]) ? CATEGORY_ITEMS["cat-provenances"] : []).filter(p => p && p.type === "provenance");
   body.innerHTML = `
     <div class="page-head"><h3 class="overview-h">Import from an instrument</h3></div>
-    <p class="page-note">Drop the file your instrument produced (a ZIP or the CSV, with its 3D scans if it has them). You see what it would create first: nothing is written until you confirm.</p>
+    <p class="page-note">Nothing is written until you confirm. <span class="tip" tabindex="0" title="Drop the file your instrument produced (a ZIP or the CSV, with its 3D scans if it has them). You see what it would create first." aria-label="Drop the file your instrument produced (a ZIP or the CSV, with its 3D scans if it has them). You see what it would create first.">?</span></p>
     ${opts.into ? `<p class="page-note">Importing into <b>${escapeHtml(opts.into.label)}</b>: the file's experiment is named after it, so what the file holds is added to this experiment.</p>` : ""}
     <div class="import-drop" id="importDrop"><span>Drop the export here: a file, several files or a folder</span> <span class="import-or">or</span> <input type="file" id="importFile" multiple> <label class="import-or">or a folder <input type="file" id="importFolder" webkitdirectory></label></div>
     <p class="ranking-hint" id="importFrom" hidden></p>
@@ -2679,8 +2694,10 @@ function renderDetail() {
     wireTypeInfo(els.detailBody);
     return;
   }
-  const names = [...selection.values()].map(n => escapeHtml(n.label)).join(", ");
-  els.detailBody.innerHTML = info + `<div class="detail-empty"><span><b style="color:var(--ink); font-family:var(--font-mono);">${selection.size}</b>&nbsp;selected &mdash; ${names}<br><br>Use the buttons in the Selection pane to link or create something linked to ${selection.size > 1 ? "all of them" : "it"}, or click the &rsaquo; arrow on a row to open it.</span></div>`;
+  const kinds = new Map();
+  for (const n of selection.values()) kinds.set(n.type, (kinds.get(n.type) ?? 0) + 1);
+  const counts = [...kinds].map(([type, n]) => `${escapeHtml(typeName(type))} ${n}`).join(" · ");
+  els.detailBody.innerHTML = info + `<div class="detail-empty"><span><b style="color:var(--ink); font-family:var(--font-mono);">${selection.size}</b>&nbsp;selected<br>${counts}</span></div>`;
   wireTypeInfo(els.detailBody);
 }
 
@@ -2715,6 +2732,7 @@ function relGroupHtml(rel, { unlinkable = () => false, unlinking = false, withMe
         b += `<span class="item-box-key">Name</span><div class="chip-row"><span>${e(it.name)}</span>${unlinking ? "" : ` <button class="btn ghost small" data-rename-in="${e(it.id)}">Rename</button> <button class="btn ghost small" data-make-plant="${e(it.id)}" title="A real plant, part of this position in this experiment. The position keeps its data.">Make a plant here</button>`}</div>`;
       }
       it.groups.forEach(g => {
+        if (!g.items.length && !unlinking) return; // "Contains: none" says nothing
         const chips = g.items.map(x => chipHtml(x, unlinking && g.field ? g.field : null, it.id)).join("");
         b += `<span class="item-box-key">${e(g.label)}</span><div class="chip-row">${chips || `<span class="rel-empty">none</span>`}</div>`;
       });
@@ -2792,7 +2810,7 @@ function variablesBodyHtml(st, q) {
 // Variable groups that are histograms (a bin per variable): picked like a variable, charted as stacked bars.
 function distributionsHtml(st) {
   if (!st.distributions?.length) return "";
-  return `<div class="rel-label" style="margin-top:10px">Distributions <small>what share of the plant falls in each range</small></div>
+  return `<div class="rel-label" style="margin-top:10px" title="What share of the plant falls in each range">Distributions</div>
     <div class="chip-row var-grid">${st.distributions.map(d => chipHtml({ id: d.id, type: "variable_group", label: d.label, count: `${d.bins.length} bins`, title: `${d.label}: ${d.bins.map(b => b.label).join(", ")}` })).join("")}</div>`;
 }
 
@@ -2850,24 +2868,19 @@ function plantsTabHtml(id, st) {
 const detailTab = {};
 const plantIdsOf = st => new Set(st.factors.flatMap(f => f.levels.flatMap(l => l.plants.map(p => p.id))));
 
+// Both an experiment's and a scientific object's page run: what it is (design), what was measured (data), then About, folded.
+let aboutOpen = false; // kept across the redraws that picking something causes
+document.addEventListener("toggle", ev => { if (ev.target.matches?.("details.about")) aboutOpen = ev.target.open; }, true);
+const aboutHtml = inner => inner ? `<details class="about"${aboutOpen ? " open" : ""}><summary>About</summary>${inner}</details>` : "";
+const identityHtml = node => `<div class="node-uri">${escapeHtml(node.uri)}</div>`
+  + ("isPublic" in node ? `<div class="node-visibility">${node.isPublic ? "Public: every PHIS user can see it." : "Private: in PHIS, only admins and the people it's shared with see it."}</div>` : "");
+// The variables ticked on an object's page (distributions by their group): they lead on the experiment's page too.
+function pickedVariables() { try { return JSON.parse(localStorage.getItem("measPicks") || "[]"); } catch { return []; } }
+
 function overviewHtml(node) {
   const st = node.structure;
-  const values = st.variables.reduce((n, v) => n + v.count, 0);
-  const inFactors = plantIdsOf(st).size;
-  let h = `<div class="ov-cards">
-    <div class="ov-card"><b>${st.variables.length}</b><span>variables · ${values.toLocaleString("en")} values</span></div>
-    <div class="ov-card"><b>${inFactors + st.other.length}</b><span>scientific objects · ${inFactors} in a factor</span></div>
-    <div class="ov-card"><b>${st.factors.length}</b><span>factor${st.factors.length === 1 ? "" : "s"}</span></div></div>`;
   const e = escapeHtml;
-  if (st.variables.length) {
-    const shown = st.variables.slice(0, 8);
-    h += `<div class="rel-group"><div class="rel-label">Variables</div>
-      <div class="chip-row var-grid">${shown.map(v => chipHtml({ id: v.id, type: "variable", label: v.label, count: v.count.toLocaleString("en"), title: v.label })).join("")}</div>
-      ${objectCount(st) ? `<button class="go-plants go-all" title="Chart every variable across all ${objectCount(st)} objects, no picking needed">Chart all objects ›</button>` : ""}
-      ${st.variables.length > shown.length ? `<button class="go-plants go-vars" title="All variables, with a filter">Show all ${st.variables.length} ›</button>` : ""}
-      ${distributionsHtml(st)}
-      <details class="how-charts"><summary>How charts work</summary><p>Pick variables (or a distribution) here or on the Variables tab, and plants, levels or whole factors below or on the Plants tab — ctrl-click, shift-click or drag — then press <b>Show chart grid</b> in the selection window (the button at the bottom right). Each factor becomes a row with a chart per level; plants picked inside a level overlay in that level's chart; single plants get their own chart. Page through variables at the top of the grid; click a chart for its numbers.</p></details></div>`;
-  }
+  let h = "";
   if (st.factors.length) {
     h += `<div class="rel-group"><div class="rel-label">Factors</div>` + st.factors.map(f => `<div class="ov-fac" data-fac="${e(f.id)}">
       <div class="ov-fac-head">${chipHtml({ id: f.id, type: "factor", label: f.label, title: f.label })}<small>${f.levels.length} level${f.levels.length === 1 ? "" : "s"}</small>
@@ -2875,11 +2888,24 @@ function overviewHtml(node) {
       <div class="chip-row ov-levels">${f.levels.map(l => `<span class="ov-lv" title="${e(l.label)}">` + chipHtml({ id: l.id, type: "factor_level", label: l.label, factor: f.id, count: l.plants.length })
         + `<button class="go-plants go-level" data-by="${e(f.id)}" data-level="${e(l.id)}" title="Pick plants in ${e(l.label)}">›</button></span>`).join("")}</div></div>`).join("") + `</div>`;
   }
+  if (st.variables.length) {
+    const picks = pickedVariables();
+    const mine = st.variables.filter(v => picks.some(p => sameId(p, v.id)));
+    const shown = mine.length ? mine : st.variables.slice(0, 8);
+    const how = "Pick variables (or a distribution) here or on the Variables tab, and plants, levels or whole factors, then press Show chart grid in the selection window (bottom right).&#10;Tick variables on an object's page and they lead here too.";
+    h += `<div class="rel-group"><div class="rel-label">${mine.length ? "Your variables" : "Variables"} <span class="tip" tabindex="0" title="${how}" aria-label="${how}">?</span></div>
+      <div class="chip-row var-grid">${shown.map(v => chipHtml({ id: v.id, type: "variable", label: v.label, count: v.count.toLocaleString("en"), title: v.label })).join("")}</div>
+      ${objectCount(st) ? `<button class="go-plants go-all" title="Chart every variable across all ${objectCount(st)} objects, no picking needed">Chart all objects ›</button>` : ""}
+      ${st.variables.length > shown.length ? `<button class="go-plants go-vars" title="All variables, with a filter">Show all ${st.variables.length} ›</button>` : ""}
+      ${distributionsHtml(st)}
+    </div>`;
+  }
+  let about = identityHtml(node);
   node.relations.forEach(rel => {
     if (["Scientific objects", "Factors", "Species"].includes(rel.label)) return; // their own tabs
-    h += relGroupHtml(rel);
+    about += relGroupHtml(rel);
   });
-  return h;
+  return h + aboutHtml(about);
 }
 
 function tabbedExperimentHtml(id, node) {
@@ -3229,7 +3255,7 @@ function openDistPlantDetail(p, data, colors, st, showDay, restored, initUi) {
   const dlg = document.createElement("dialog");
   dlg.className = "meas-dialog chart-detail d-detail";
   dlg.id = "chartDetail";
-  dlg.innerHTML = `<div class="meas-dlg-head"><div><div class="meas-dlg-title">${e(label)}<span class="meas-unit">${e(data.group.name)}</span></div><div class="meas-dlg-sub">each bar adds up to 100 %. Click a bar or a row to pick a scan, a range's name to follow just that range.</div></div><button class="btn ghost small g-close">Close</button></div>
+  dlg.innerHTML = `<div class="meas-dlg-head"><div><div class="meas-dlg-title">${e(label)}<span class="meas-unit">${e(data.group.name)}</span></div><div class="meas-dlg-sub">each bar adds up to 100 % <span class="tip" tabindex="0" title="Click a bar or a row to pick a scan, or a range's name to follow just that range." aria-label="Click a bar or a row to pick a scan, or a range's name to follow just that range.">?</span></div></div><button class="btn ghost small g-close">Close</button></div>
       <div class="meas-dlg-tools"><button class="btn ghost small g-day" hidden title="Closes this window and sets the One scan part of the chart window to the scan you picked, so you see every plant at that scan">Show this scan for all plants</button> <button class="btn ghost small g-open">Open ${e(label)}</button></div>
     <div class="g-chart d-chart"><div class="g-plot" style="height:220px"><svg viewBox="0 0 100 100" preserveAspectRatio="none">${bars}</svg></div><div class="g-xa"><span>${e(whenText(data.columns[0].key))}</span><span>${e(whenText(data.columns[n - 1].key))}</span></div></div>
     <div class="meas-values obs-wrap"><table class="obs-table"><thead><tr><th>Scan</th>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
@@ -3549,6 +3575,8 @@ function renderNodeDetail(focusNode, { local } = { local: false }) {
   // way in — otherwise e.g. a scientific object could never be taken out of one experiment.
   const canUnlink = canEdit && !deleteRedirects && actions.includes("link") && (node.relations ?? []).some(rel => rel.field && rel.items.length);
 
+  // an experiment or object shows its URI, visibility and the rest under About (see overviewHtml)
+  const tidy = !!node && !unlinking && !deleting && (type === "scientific_object" ? !!node.relations?.length : !!node.structure);
   html += `
     <div class="node-card" style="${typeStyle(type)}">
       <div class="node-kicker"><span class="swatch"></span>${type === "category" ? "group" : typeName(type)}${node?.typeName ? ` · ${escapeHtml(node.typeName)}` : ""}${PHIS_PAGES[type] ? ` <a class="phis-link" id="openInPhis" href="/app/${PHIS_PAGES[type]}${encodeURIComponent(focusNode.id)}" target="phis">Open in PHIS</a>` : ""}</div>
@@ -3556,17 +3584,17 @@ function renderNodeDetail(focusNode, { local } = { local: false }) {
         ${isCategoryMembers
           ? `<div class="node-title">${escapeHtml(label)}</div>`
           : `<button class="node-title self-chip${selection.has(focusNode.id) ? " selected" : ""}" id="selfChip" title="Click to select this ${typeName(type)} (ctrl/cmd-click adds it to the selection)">${escapeHtml(label)}</button>`}
-        ${!isCategoryMembers && GRAPH_TYPES.has(type) ? `<button class="btn ghost small" id="showInGraphBtn" title="Scroll down to the graph, where this is highlighted with what it is linked to">Show in graph</button>` : ""}
+        ${!isCategoryMembers && GRAPH_TYPES.has(type) ? `<button class="btn ghost small" id="showInGraphBtn" title="Open the graph, where this is highlighted with what it is linked to">Show in graph</button>` : ""}
         ${canRename ? `<button class="btn ghost small" id="renameNodeBtn">Rename</button>` : ""}
         ${canUnlink ? `<button class="btn ghost small" id="unlinkModeBtn">Unlink…</button>` : ""}
         ${canDelete ? `<button class="btn ${deleteRedirects ? "warn" : "ghost"} small" id="deleteNodeBtn">${deleteLabel}</button>` : ""}
       </div>
-      ${node ? `<div class="node-uri">${escapeHtml(node.uri)}</div>` : ""}
+      ${node && !tidy ? `<div class="node-uri">${escapeHtml(node.uri)}</div>` : ""}
       ${node?.facts?.length ? `<div class="node-facts">${node.facts.map(f => `<span><b>${escapeHtml(f.label)}</b> ${escapeHtml(f.value)}</span>`).join("")}</div>` : ""}
-      ${node && "isPublic" in node ? `<div class="node-visibility">${node.isPublic ? "Public: every PHIS user can see it." : "Private: in PHIS, only admins and the people it's shared with see it."}</div>` : ""}
+      ${node && !tidy && "isPublic" in node ? `<div class="node-visibility">${node.isPublic ? "Public: every PHIS user can see it." : "Private: in PHIS, only admins and the people it's shared with see it."}</div>` : ""}
     </div>
   `;
-  if (!isCategoryMembers) html += typeInfoHtml(type);
+  if (!isCategoryMembers && !(tidy && type === "scientific_object")) html += typeInfoHtml(type);
   if (type === "profile" && node && !unlinking) html += `<div class="rights-editor" id="rightsEditor"></div>`;
   if (node?.deleteBlocked && deleteBlockedShown === focusNode.id) {
     html += `<div class="unlink-intro">
@@ -3623,7 +3651,12 @@ function renderNodeDetail(focusNode, { local } = { local: false }) {
     } else {
       if (deleting) { /* the delete card above replaces the relations */ }
       else if (node.structure) html += tabbedExperimentHtml(focusNode.id, node);
-      else node.relations.forEach(rel => { html += relGroupHtml(rel, { withMeasurements: type === "scientific_object", owner: focusNode }); });
+      else if (type === "scientific_object") {
+        const data = node.relations.filter(rel => rel.label === "In experiments");
+        data.forEach(rel => { html += relGroupHtml(rel, { withMeasurements: true, owner: focusNode }); });
+        html += aboutHtml(node.relations.filter(rel => !data.includes(rel)).map(rel => relGroupHtml(rel, { owner: focusNode })).join("") + identityHtml(node) + typeInfoHtml(type));
+      }
+      else node.relations.forEach(rel => { html += relGroupHtml(rel, { owner: focusNode }); });
     }
   } else {
     // Covers both "not loaded yet / unsupported type" (node === null) and "loaded, genuinely
@@ -3679,7 +3712,7 @@ function renderNodeDetail(focusNode, { local } = { local: false }) {
   }
 
   document.getElementById("renameNodeBtn")?.addEventListener("click", () => renameNode(focusNode));
-  document.getElementById("showInGraphBtn")?.addEventListener("click", () => document.getElementById("graphPane").scrollIntoView({ behavior: "smooth", block: "start" })); // the graph already shows what is open
+  document.getElementById("showInGraphBtn")?.addEventListener("click", () => setGraph(true)); // the graph already shows what is open
   els.detailBody.querySelectorAll("[data-rename-in]").forEach(btn => btn.addEventListener("click", () => {
     const box = (node?.relations ?? []).flatMap(rel => rel.items).find(it => it.id === btn.dataset.renameIn && typeof it.name === "string");
     if (box) renameNode(focusNode, box);
@@ -3998,11 +4031,12 @@ function measurementsHtml(data, numbers, figures) {
     const body = figures && numbers ? cellsHtml(v, n => `<span title="${n}">${cellText(n)}</span>`) : chartHtml(pts);
     return `<div class="meas-chart" data-var="${index.get(v.id)}" title="Click for all values">${body}</div>`;
   };
+  const pick = (id, name) => `<input type="checkbox" class="meas-pick" data-pick="${e(id)}" aria-label="Always show ${e(name)}">`;
   const link = (v, text) => `<a data-openid="${e(v.id)}" data-type="variable">${e(text)}</a>`;
   const unit = v => unitText(v.unit) ? `<span class="meas-unit">${e(unitText(v.unit))}</span>` : "";
   const dates = data.columns.map(c => `${+c.key.slice(8, 10)} ${MONTHS[+c.key.slice(5, 7) - 1]}`);
   const head = `<div class="meas-head"><div></div><div class="meas-cells">${numbers ? dates.map(d => `<span>${d}</span>`).join("") : `<span>${dates[0]}</span><span>${dates.length > 1 ? dates[dates.length - 1] : ""}</span>`}</div></div>`;
-  const singles = data.variables.filter(v => !grouped.has(v.id)).map(v => `<div class="meas-row"><div class="meas-name">${link(v, v.name)}${unit(v)}</div>${chart(v)}</div>`).join("");
+  const singles = data.variables.filter(v => !grouped.has(v.id)).map(v => `<div class="meas-row" data-item="${e(v.id)}"><div class="meas-name">${pick(v.id, v.name)}${link(v, v.name)}${unit(v)}</div>${chart(v)}</div>`).join("");
   const blocks = dists.map(d => {
     const open = openDists.has(d.id);
     const ranges = d.bins.slice().reverse().map(b => {
@@ -4011,7 +4045,7 @@ function measurementsHtml(data, numbers, figures) {
       return `<div class="meas-row meas-range"><div class="meas-name"><button type="button" class="meas-link" data-var="${index.get(v.id)}">${e(b.label)}</button></div>`
         + `<button type="button" class="meas-heat" data-var="${index.get(v.id)}" aria-label="${e(v.name)}">${cellsHtml(v, n => `<span style="--share:${Math.round(Math.sqrt(Math.max(0, Math.min(100, n)) / 100) * 100)}%"${n > 30 ? ' class="much"' : ""} title="${n} %">${numbers ? n.toFixed(1) : ""}</span>`)}</button></div>`;
     }).join("");
-    return `<div class="meas-dist" data-dist="${e(d.id)}"><div class="meas-row"><div class="meas-name"><button type="button" class="meas-fold" aria-expanded="${open}">${e(d.name)}</button>${d.average ? ` <span class="meas-unit">${link(d.average, "average")}</span>` : ""}</div>`
+    return `<div class="meas-dist" data-dist="${e(d.id)}" data-item="${e(d.id)}"><div class="meas-row"><div class="meas-name">${pick(d.id, d.name)}<button type="button" class="meas-fold" aria-expanded="${open}">${e(d.name)}</button>${d.average ? ` <span class="meas-unit">${link(d.average, "average")}</span>` : ""}</div>`
       + `${d.average ? chart(d.average) : `<div class="meas-chart none">${d.bins.length} ranges</div>`}</div><div class="meas-ranges"${open ? "" : " hidden"}>${ranges}</div></div>`;
   }).join("");
   return `<div class="meas-list" style="--cols:${data.columns.length}">${head}${singles}${blocks ? `<div class="meas-section">Distributions · % of the plant in each range</div>${blocks}` : ""}</div>`;
@@ -4168,10 +4202,32 @@ function loadMeasurements(objectId, objectLabel, onChipClick) {
     if (!data) { box.innerHTML = `<div class="meas-title">Measurements couldn't be loaded.</div>`; return; }
     if (!data.variables.length) { box.remove(); return; }
     const numbers = (box.clientWidth - 210) / data.columns.length >= 56; // room for a number in every column
+    let all = false; // every variable, with a tick box each
     const draw = () => {
     const figures = localStorage.getItem("measNumbers") === "1";
-    box.innerHTML = `<div class="meas-title">Measurements — click a row for the large chart and every value${numbers ? ` <button type="button" class="btn small meas-switch" aria-pressed="${figures}">${figures ? "Show trend lines" : "Show numbers"}</button>` : ""}</div>${measurementsHtml(data, numbers, figures)}`;
+    let picks = [];
+    try { picks = JSON.parse(localStorage.getItem("measPicks") || "[]"); } catch {}
+    const here = new Set([...data.variables, ...(data.distributions ?? [])].map(x => x.id));
+    const mine = picks.some(id => here.has(id)), closed = !all && !mine;
+    box.innerHTML = `<div class="meas-title">Measurements <span class="meas-unit">${data.variables.length} variables · ${data.columns.length} dates</span>`
+      + ` <button type="button" class="btn small meas-view">${closed ? "Show" : all ? (mine ? "Only mine" : "Hide") : "All"}</button>`
+      + `${numbers && !closed ? ` <button type="button" class="btn small meas-switch" aria-pressed="${figures}">${figures ? "Show trend lines" : "Show numbers"}</button>` : ""}`
+      + ` <span class="tip" tabindex="0" title="Click a row for the large chart and every value.&#10;Tick the variables you care about: they then show straight away on every object." aria-label="Click a row for the large chart and every value.&#10;Tick the variables you care about: they then show straight away on every object.">?</span></div>${closed ? "" : measurementsHtml(data, numbers, figures)}`;
+    box.querySelector(".meas-view").addEventListener("click", () => { all = !all; draw(); });
     box.querySelector(".meas-switch")?.addEventListener("click", () => { localStorage.setItem("measNumbers", figures ? "0" : "1"); draw(); });
+    box.querySelector(".meas-list")?.classList.toggle("picking", all);
+    box.querySelectorAll(".meas-pick").forEach(c => {
+      c.checked = picks.includes(c.dataset.pick);
+      c.addEventListener("change", () => {
+        localStorage.setItem("measPicks", JSON.stringify(c.checked ? [...picks, c.dataset.pick] : picks.filter(id => id !== c.dataset.pick)));
+        draw();
+      });
+    });
+    if (!all) {
+      box.querySelectorAll("[data-item]").forEach(row => row.hidden = !picks.includes(row.dataset.item));
+      const section = box.querySelector(".meas-section");
+      if (section) section.hidden = !box.querySelector(".meas-dist:not([hidden])");
+    }
     const expLabel = box.closest(".item-box")?.querySelector(".chip")?.textContent.trim() ?? "";
     box.querySelectorAll("a[data-openid]").forEach(a => a.addEventListener("click", ev => onChipClick(a, ev)));
     // the large chart; its "open the variable" behaves as the variable's own link would
@@ -5360,19 +5416,31 @@ function render() {
 var graphSig; // var: refreshLeftPane can run before this point is reached
 const GRAPH_TYPES = new Set(["organization", "facility", "site", "project", "experiment", "device", "person", "group", "factor", "scientific_object", "variable", "variable_group", "entity", "characteristic", "method", "unit", "entity_of_interest", "event", "annotation", "account", "factor_level", "germplasm", "profile", "document"]);
 const BROWSE_KIND = { "cat-organizations": "organization", "cat-projects": "project", "cat-experiments": "experiment", "cat-facilities": "facility", "cat-devices": "device", "cat-sites": "site", "cat-persons": "person", "cat-factors": "factor", "cat-scientificobjects": "scientific_object", "cat-variables": "variable", "cat-variablegroups": "variable_group", "cat-entities": "entity", "cat-entitiesofinterest": "entity_of_interest", "cat-characteristics": "characteristic", "cat-methods": "method", "cat-units": "unit", "cat-events": "event", "cat-annotations": "annotation", "cat-accounts": "account", "cat-germplasm": "germplasm", "cat-profiles": "profile", "cat-documents": "document", "cat-groups": "group" }; // a type's list in Browse = that type in the graph's grid
+// The graph is a window that is opened when wanted.
+function setGraph(open) {
+  document.body.classList.toggle("graph-open", open);
+  if (open) document.body.classList.add("graph-used");
+  const b = document.getElementById("graphButton");
+  b.textContent = open ? "Hide graph" : "Show graph"; b.setAttribute("aria-pressed", String(open));
+}
+document.getElementById("graphClose").addEventListener("click", () => setGraph(false));
+addEventListener("keydown", ev => { if (ev.key === "Escape" && !ev.defaultPrevented && !document.querySelector("dialog[open]")) setGraph(false); });
+document.getElementById("graphButton").addEventListener("click", () => setGraph(!document.body.classList.contains("graph-open")));
 const graphWin =() => document.querySelector("#graphPane iframe")?.contentWindow;
 function tellGraph(msg) { try { graphWin()?.postMessage(msg, location.origin); } catch {} }
 function syncGraph() {
-  const ids = [...selection.values()].filter(x => GRAPH_TYPES.has(x.type)).map(x => x.id), open = shownNode(), current = open && GRAPH_TYPES.has(open.type) ? open.id : null, last = path.at(-1), type = last?.type === "category" ? BROWSE_KIND[last.id] ?? null : null, sig = ids.join("\n") + "|" + current + "|" + type;
+  const ids = [...selection.values()].filter(x => GRAPH_TYPES.has(x.type)).map(x => x.id), open = shownNode(), current = open && GRAPH_TYPES.has(open.type) ? open.id : null, last = path.at(-1), type = last?.type === "category" ? BROWSE_KIND[last.id] ?? null : null,
+    listed = current ? [] : type ? [type] : (last?.type === "category" ? CATEGORY_ITEMS[last.id] ?? [] : []).map(c => BROWSE_KIND[c.id]).filter(Boolean), // what the page lists
+    sig = ids.join("\n") + "|" + current + "|" + type + "|" + listed.join();
   if (sig === graphSig) return;
-  graphSig = sig; tellGraph({ kind: "selection", ids, current }); tellGraph({ kind: "category", type });
+  graphSig = sig; tellGraph({ kind: "selection", ids, current, listed });
 }
 window.addEventListener("message", ev => {
   const m = ev.data;
   if (ev.origin !== location.origin || ev.source !== graphWin() || !m) return;
   if (m.kind === "ready") { graphSig = undefined; syncGraph(); }
   else if (m.kind === "panel") { const box = document.getElementById("graphInfo"); box.innerHTML = m.html; box.hidden = false; }
-  else if (m.kind === "open") openRelatedNode(m.item);
+  else if (m.kind === "open") { setGraph(false); openRelatedNode(m.item); } // the page it opens is under the window
   else if (m.kind === "graph-selection") {
     const next = new Map([...selection].filter(([, x]) => !GRAPH_TYPES.has(x.type)));
     for (const it of m.items) next.set(it.id, selection.get(it.id) ?? it);
@@ -6053,13 +6121,13 @@ function wireImportEditing(plan, apply) {
     experiment: () => field("Experiment name", 'data-k="name"', plan.experiment.name) + field("Start date", 'data-k="startDate"', plan.experiment.startDate, "date"),
     germplasm: () => plan.original.germplasm.map((o) => field(o, `data-orig="${e(o)}"`, had.germplasm?.[o] ?? o)
       + field(`${o}: code`, `data-code="${e(o)}" placeholder="none"`, had.germplasmCodes?.[o] ?? plan.original.codes?.[o] ?? "")).join("")
-      + `<p class="import-note">A code is the variety's short name (TraitFinder's G_alias). A variety that already has a different code in PHIS keeps that one.</p>`,
+      + `<p class="import-note">Codes are short names <span class="tip" tabindex="0" title="A code is the variety's short name (TraitFinder's G_alias). A variety that already has a different code in PHIS keeps that one." aria-label="A code is the variety's short name (TraitFinder's G_alias). A variety that already has a different code in PHIS keeps that one.">?</span></p>`,
     // The factor's name is a box with suggestions: typing a name PHIS already has uses that factor, a new name makes a new one.
     factors: () => plan.original.factors.map((f) => `<label>${e(f.name)}: factor</label><div class="import-combo"><input type="text" data-factor="${e(f.name)}" autocomplete="off" value="${e(had.factors?.[f.name]?.name ?? f.name)}"><div class="import-suggest" hidden></div><div class="import-hint"></div>`
       + `<input type="text" data-unit-of="${e(f.name)}" list="importUnits" placeholder="Unit of the new factor (optional): its levels are then read as numbers" hidden></div>`
       + f.levels.map((l) => field(`${f.name}: ${l}`, `data-factor="${e(f.name)}" data-level="${e(l)}"`, had.factors?.[f.name]?.levels?.[l] ?? l)).join("")).join(""),
     variables: () => editableVariables(plan).map((o) => field(o, `data-orig="${e(o)}"`, had.variables?.[o] ?? o)).join("")
-      + `<p class="import-note">Variables already in PHIS keep their names. Give a new one the name of an existing variable to use that one instead.</p>`,
+      + `<p class="import-note">Existing variables keep their names <span class="tip" tabindex="0" title="Give a new one the name of an existing variable to use that one instead." aria-label="Give a new one the name of an existing variable to use that one instead.">?</span></p>`,
   };
   const collect = (kind, editor) => {
     const next = structuredClone(had), val = (el) => el.value.trim(), set = (key, x) => { if (Object.keys(x).length) next[key] = x; else delete next[key]; };
@@ -6244,7 +6312,7 @@ function importChoicesHtml(p) {
     <div class="import-form">
       <span class="import-field-name">Measured with</span>
       <div class="import-devices" id="importDevice">${startDevices(o).map(id => deviceChipHtml(id, o.devices)).join("")}<input id="importDeviceAdd" list="importDeviceList" placeholder="Type to find a device…" autocomplete="off"><datalist id="importDeviceList">${o.devices.map(d => `<option value="${escapeHtml(d.label)}">`).join("")}</datalist></div>
-      <p class="import-note">Add every device that made the data, e.g. the scanner and its software. None added = no device.</p>
+      <p class="import-note">Add every device that made the data <span class="tip" tabindex="0" title="For example the scanner and its software. None added = no device." aria-label="For example the scanner and its software. None added = no device.">?</span></p>
       ${o.usedDevices ? `<p class="import-note">pre-selected: this experiment's values were stored with it</p>` : o.matchedDevice ? `<p class="import-note">pre-selected because its name holds "${escapeHtml(o.matchedBecause)}", the instrument named in the file</p>` : ""}
       ${p.experiment.exists ? "" : `<label for="importShare">Who can see the new experiment</label>
       <select id="importShare"><option value="public">Everyone in PHIS (public)</option><option value="private">Only this app's account (private)</option>${o.groups.map(g => `<option value="${escapeHtml(g.id)}">Only the group ${escapeHtml(g.label)}</option>`).join("")}</select>`}
@@ -6254,7 +6322,7 @@ function importChoicesHtml(p) {
       <p class="import-note">More than one PlantEye sensor measured these values: choose each one's device, a different one for each.</p>
       <p class="import-note">Device not listed? Add it under Browse &gt; Devices, then choose the file again.</p>` : ""}
       <label class="import-check"><input type="checkbox" id="importNote" checked> <span>Record this import as an annotation on the experiment (files, what was written, what was left out, warnings)</span></label>
-      <p class="import-note">PHIS records your account on it. The sensor is recorded there too, so it is written whenever the file names one.</p>
+      <p class="import-note">PHIS records your account on it <span class="tip" tabindex="0" title="The sensor is recorded there too, so it is written whenever the file names one." aria-label="The sensor is recorded there too, so it is written whenever the file names one.">?</span></p>
     </div>
   </div>`;
 }
