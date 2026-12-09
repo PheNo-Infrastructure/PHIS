@@ -47,6 +47,19 @@ async function scansOf(object: string, experiment: string) {
   return [...scans.values()].sort((a, b) => a.date.localeCompare(b.date));
 }
 
+// Every scan of an experiment, one row per scan: how many plants have a view of it, and one plant to open it on.
+async function scansIn(experiment: string) {
+  const scans = new Map<string, { scan: string; scanned: string; date: string; plants: Set<string>; object: string }>();
+  for (const f of await rawFiles(`experiments=${enc(experiment)}`)) {
+    const { kind, scan, scanned } = f.metadata ?? {};
+    if (!kind || !scan || !scanned || !KINDS[kind]) continue;
+    const row = scans.get(`${scan} ${scanned}`) ?? scans.set(`${scan} ${scanned}`, { scan, scanned, date: f.date, plants: new Set(), object: scanned }).get(`${scan} ${scanned}`)!;
+    if (f.date < row.date) row.date = f.date;
+    if (kind === "view") { row.plants.add(f.target); if (row.plants.size === 1) row.object = f.target; }
+  }
+  return [...scans.values()].map(({ plants, ...r }) => ({ ...r, plants: plants.size })).sort((a, b) => a.date.localeCompare(b.date));
+}
+
 export const handleScans: RouteHandler = async (req, res, { pathname, searchParams }) => {
   if (pathname !== "/api/scans" && !pathname.startsWith("/api/scans/") && pathname !== "/api/photos") return false;
   const q = (k: string) => searchParams.get(k) ?? "";
@@ -63,6 +76,10 @@ export const handleScans: RouteHandler = async (req, res, { pathname, searchPara
     if (pathname === "/api/scans/targets" && req.method === "GET") {
       need("experiment");
       return reply(200, await targets(q("experiment")));
+    }
+    if (pathname === "/api/scans/summary" && req.method === "GET") {
+      need("experiment");
+      return reply(200, { scans: await scansIn(q("experiment")) });
     }
     if (pathname === "/api/scans" && req.method === "GET") {
       need("object", "experiment");

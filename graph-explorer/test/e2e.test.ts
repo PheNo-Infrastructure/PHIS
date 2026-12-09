@@ -5118,6 +5118,30 @@ test("e2e: browse top level follows PHIS's own menu order", async () => {
   });
 });
 
+test("e2e: an experiment lists its 3D scans by date; a click opens a plant with it; removing asks first, names the plants, and is only offered here", async () => {
+  const noFactor = { truncated: false, variables: [], factors: [], other: [{ id: "so-1", label: "Plant 1" }] };
+  await withServerAndBrowser(async (base, page) => {
+    let scans = [
+      { scan: "1_a", scanned: "so-b", date: "2026-01-01T10:00:00Z", object: "so-1", plants: 48 },
+      { scan: "2_a", scanned: "so-b", date: "2026-01-02T10:00:00Z", object: "so-1", plants: 1 },
+    ];
+    const deletes: string[] = [];
+    await page.route("**/api/scans/summary*", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ scans }) }));
+    await page.route("**/api/scans?experiment=*", (r) => { deletes.push(r.request().method() + " " + decodeURIComponent(new URL(r.request().url()).search)); scans = scans.slice(1); return r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ deleted: 3 }) }); });
+    await openStructuredExperiment(page, base, null, noFactor);
+    const box = page.locator("[data-exp-scans]");
+    await box.locator(".scan-row").first().waitFor();
+    assert.deepEqual(await box.locator(".scan-open").allInnerTexts(), ["1 Jan 2026 48 plants", "2 Jan 2026 1 plant"]);
+    await box.locator(".scan-remove").first().click();
+    await page.getByText("Remove the scan of 1 Jan 2026?").waitFor();
+    assert.match(await page.locator("body").innerText(), /all 48 plants in/);
+    assert.deepEqual(deletes, [], "nothing is sent before the confirm");
+    await page.getByRole("button", { name: "Remove permanently" }).click();
+    await box.locator(".scan-row").nth(1).waitFor({ state: "detached" });
+    assert.deepEqual(deletes, ["DELETE ?experiment=exp-1&scanned=so-b&scan=1_a"]);
+  });
+});
+
 test("e2e: an experiment with no factor charts in one click: 'Chart all objects' opens one chart of all of them, measured-once values as a line over value ranges", async () => {
   const objects = Array.from({ length: 14 }, (_, i) => ({ id: `so-s${i + 1}`, label: `seed-${i + 1}` }));
   const noFactor = { truncated: false, variables: [{ id: "var-1", label: "Length", count: 14 }], factors: [], other: objects };
@@ -5604,6 +5628,7 @@ test("e2e: raw 3D scans: the upload shows which plant gets which picture and sen
     assert.equal(await page.locator("#scanBox canvas").count(), 1);
     assert.match((await page.locator(".scan-download").getAttribute("href"))!, /id=o2$/);
     assert.deepEqual(await page.locator("#scanBox .scan-day").allInnerTexts(), ["1 Jan", "2 Jan"], "one button per scan date");
+    assert.equal(await page.locator("#scanBox .scan-remove").count(), 0, "removing a scan takes it off every plant, so it is offered on the experiment page only");
     await page.locator("[data-photo-exp] figcaption", { hasText: "RGB · 0_0.jpg" }).waitFor();
     await page.locator("#scanBox .scan-day", { hasText: "1 Jan" }).click();
     await page.locator("#scanBox .scan-label", { hasText: "1 points" }).waitFor();

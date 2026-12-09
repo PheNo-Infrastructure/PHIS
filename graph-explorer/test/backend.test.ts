@@ -4414,6 +4414,29 @@ test("scans: an upload becomes a PHIS data file on its target, a repeat is skipp
   });
 });
 
+test("scans summary: one row per scan of the experiment, the plants that have a view of it and one to open it on", async () => {
+  await withServer(async (base) => {
+    const file = (name: string, kind: string, scan: string, target: string, date: string) => ({ uri: name, filename: name, date, target, provenance: { uri: "prov-raw", experiments: ["exp-1"] }, metadata: { kind, scan, scanned: "so-b" } });
+    globalThis.fetch = (async (url: string) => {
+      if (url.includes("/security/authenticate")) return jsonResponse(200, { result: { token: "tok" } });
+      if (url.includes("/ontology/name_space")) return jsonResponse(200, { result: {} });
+      const path = url.slice(url.indexOf("/rest") + 5);
+      if (path.startsWith("/core/provenances?")) return jsonResponse(200, { result: [{ uri: "prov-raw", name: "PlantEye_RawScans" }] });
+      if (path.startsWith("/core/datafiles?")) return jsonResponse(200, { result: [
+        file("2_a.ply", "original", "2_a", "so-b", "2026-01-02T10:00:00Z"), file("2_a.view", "view", "2_a", "so-1", "2026-01-02T10:00:00Z"), file("2_a.png", "top", "2_a", "so-1", "2026-01-02T10:00:00Z"), file("2_a.view", "view", "2_a", "so-2", "2026-01-02T10:00:00Z"),
+        file("1_a.ply", "original", "1_a", "so-b", "2026-01-01T10:00:00Z"), file("1_a.view", "view", "1_a", "so-3", "2026-01-01T10:00:00Z"),
+        { ...file("x.jpg", "photo", "p", "so-1", "2026-01-03T10:00:00Z") },
+      ] });
+      throw new Error("unexpected fetch: " + path);
+    }) as typeof fetch;
+    const { scans } = await (await realFetch(base + "/api/scans/summary?experiment=exp-1")).json();
+    assert.deepEqual(scans, [
+      { scan: "1_a", scanned: "so-b", date: "2026-01-01T10:00:00Z", object: "so-3", plants: 1 },
+      { scan: "2_a", scanned: "so-b", date: "2026-01-02T10:00:00Z", object: "so-1", plants: 2 },
+    ], "oldest first; the photo is not a scan; the png and the original are not plants");
+  });
+});
+
 test("experiment delete with data files: refused before any write without their own yes; with it they go first", async () => {
   await withServer(async (base) => {
     const deletes: string[] = [];

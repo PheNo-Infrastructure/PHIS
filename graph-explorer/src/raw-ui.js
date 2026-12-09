@@ -351,7 +351,7 @@ async function loadScans(item) {
   at.innerHTML = `<div class="rel-label">3D scans · pick a date</div>
     <div class="scan-days">${scans.map((s, i) => `<button type="button" class="btn small scan-day" data-scan="${i}" aria-pressed="false">${escapeHtml(names[i])}</button>`).join("")}</div>
     <p class="page-note scan-label"></p>
-    <div class="scan-when"><a class="btn small scan-download" download>Download the original</a> <button type="button" class="btn small scan-remove">Remove this scan…</button>
+    <div class="scan-when"><a class="btn small scan-download" download>Download the original</a>
       ${viewable ? `<label><input type="checkbox" class="scan-ndvi"> Colour by NDVI</label> <span class="tip" tabindex="0" title="Drag to rotate (grab a point to turn around it)&#10;Right-drag to move&#10;Ctrl + scroll to zoom (plain scroll in full screen)&#10;Double-click to reset" aria-label="Drag to rotate (grab a point to turn around it)&#10;Right-drag to move&#10;Ctrl + scroll to zoom (plain scroll in full screen)&#10;Double-click to reset">?</span>` : ""}</div>
     ${viewable ? `<div class="scan-stage"><canvas class="scan-canvas" aria-label="3D view of the scan: drag to rotate, right-drag to move, Ctrl and scroll to zoom, double-click to reset"></canvas><span class="scan-held" hidden></span><span class="scan-how" hidden>Ctrl + scroll to zoom</span>
       <div class="scan-tools">${SCAN_BACKGROUNDS.map(([id, name]) => `<button type="button" class="scan-bg" data-bg="${id}" title="${name} background" aria-label="${name} background"></button>`).join("")}<button type="button" class="scan-full" aria-label="Full screen" title="Full screen"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg></button></div></div>` : `<p class="page-note">The 3D views are on its plants.</p>`}`;
@@ -390,17 +390,36 @@ async function loadScans(item) {
     const full = q(".scan-full"), name = document.fullscreenElement === at ? "Exit full screen" : "Full screen";
     if (full) { full.title = name; full.setAttribute("aria-label", name); }
   };
-  q(".scan-remove").addEventListener("click", async () => {
-    const s = scans[current];
-    const ok = await confirmDialog("Remove this scan?", [`The scan of ${when()}: the original file and every plant's view of it`, "This cannot be undone"], "Remove permanently");
+  show();
+}
+
+// An experiment's 3D scans, one row per scan date: a click opens a plant with that scan; removing is only here, because it
+// takes the scan off every plant of the experiment.
+async function loadExperimentScans(item) {
+  const at = els.detailBody.querySelector("[data-exp-scans]");
+  if (!at) return;
+  let scans;
+  try { scans = (await scanJson(`api/scans/summary?experiment=${encodeURIComponent(item.id)}`)).scans; }
+  catch { return; } // the page is whole without them
+  if (!at.isConnected || currentDetailId() !== item.id) return;
+  if (!scans.length) { at.remove(); return; }
+  const day = (s) => new Date(s.date).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+  const time = (s) => new Date(s.date).toLocaleTimeString("en-GB", { timeStyle: "short" });
+  const label = (s) => (scans.filter((x) => day(x) === day(s)).length > 1 ? `${day(s)} ${time(s)}` : day(s)); // two scans on one day are told apart by time
+  at.innerHTML = `<div class="rel-label">3D scans · ${scans.length} ${scans.length === 1 ? "date" : "dates"}</div>` + scans.map((s, i) => `<div class="scan-row">
+    <button type="button" class="scan-open" data-i="${i}" title="Open a plant with this scan">${escapeHtml(label(s))} <small>${s.plants} ${s.plants === 1 ? "plant" : "plants"}</small></button>
+    <button type="button" class="btn ghost small scan-remove" data-i="${i}">Remove…</button></div>`).join("");
+  at.querySelectorAll(".scan-open").forEach((b) => b.addEventListener("click", () => openFromPhis("scientific_object", scans[b.dataset.i].object).catch(() => showToast("That plant could not be opened.", 6000))));
+  at.querySelectorAll(".scan-remove").forEach((b) => b.addEventListener("click", async () => {
+    const s = scans[b.dataset.i];
+    const ok = await confirmDialog(`Remove the scan of ${label(s)}?`, [`The original file and the view of it for ${s.plants === 1 ? "the 1 plant" : `all ${s.plants} plants`} in ${item.label}`, "This cannot be undone"], "Remove permanently");
     if (!ok) return;
     try {
-      const { deleted } = await scanJson(`api/scans?${new URLSearchParams({ experiment: s.experiment, scanned: s.scanned, scan: s.scan })}`, { method: "DELETE" });
+      const { deleted } = await scanJson(`api/scans?${new URLSearchParams({ experiment: item.id, scanned: s.scanned, scan: s.scan })}`, { method: "DELETE" });
       showToast(`${deleted} files removed.`, 5000);
-      renderDetail();
+      loadExperimentScans(item);
     } catch (err) { showToast(`Not removed: ${err.message}`, 8000); }
-  });
-  show();
+  }));
 }
 
 // A scientific object's photos, inside the box of the experiment they belong to.
