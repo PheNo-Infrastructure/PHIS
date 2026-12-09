@@ -284,7 +284,10 @@ body:not([data-view="browse"]) #graphPane { display: none; }
 .import-edited { display: inline-block; margin: 6px 0 0 6px; font-size: 11px; font-weight: 600; color: var(--ink); background: var(--surface-2); border-radius: 9px; padding: 1px 7px; }
 .import-section.editing > :not(h3):not(.import-editor) { display: none; }
 .import-editor { display: flex; flex-direction: column; gap: 8px; }
-.import-editor .import-form { max-height: 260px; overflow-y: auto; padding-right: 4px; }
+.import-editor .import-form { max-height: min(55vh, 440px); overflow-y: auto; padding-right: 4px; }
+.import-form .import-sub small { font-weight: 400; color: var(--ink-faint); }
+.import-form .import-sub:not(:first-child) { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--border); }
+.import-form label.import-level { padding-left: 14px; color: var(--ink-muted); }
 .import-editor-actions { display: flex; gap: 8px; justify-content: flex-end; }
 .import-undo { background: none; border: none; padding: 0; color: var(--accent); font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }
 /* Label column + field column: every field in the dialog lines up the same way. */
@@ -322,6 +325,18 @@ body:not([data-view="browse"]) #graphPane { display: none; }
 .scan-thumbs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
 .scan-thumbs figure { margin: 0; font-size: 12px; text-align: center; }
 .scan-thumbs img { display: block; max-width: 180px; max-height: 180px; margin: 0 auto 2px; }
+.scan-thumbs figure[data-group], .inspect-grid figure.zoomable { cursor: zoom-in; }
+.scan-fs { position: fixed; inset: 0; z-index: 1000; background: var(--surface); }
+.scan-fs .scan-stage { position: absolute; inset: 0; border-radius: 0; }
+.scan-fs .scan-canvas { width: 100%; height: 100%; border: 0; border-radius: 0; }
+.scan-fs-note { position: absolute; top: 50%; left: 0; right: 0; margin: 0; text-align: center; color: var(--ink-muted); pointer-events: none; }
+.scan-fs-ndvi { color: #fff; background: rgba(0, 0, 0, .55); padding: 4px 8px; border-radius: 6px; font-size: 12.5px; }
+.photo-fs { position: fixed; inset: 0; z-index: 1000; background: #141414; display: flex; align-items: center; justify-content: center; }
+.photo-fs img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.photo-fs .photo-cap { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); color: #fff; background: rgba(0, 0, 0, .6); padding: 4px 14px; border-radius: 99px; font-size: 13px; white-space: nowrap; }
+.photo-fs .photo-close { position: absolute; top: 12px; right: 12px; }
+.photo-fs .photo-nav { position: absolute; top: 50%; transform: translateY(-50%); font-size: 34px; line-height: 1; padding: 8px 14px; color: #fff; background: rgba(0, 0, 0, .45); border: 0; border-radius: 8px; cursor: pointer; }
+.photo-fs .photo-nav.prev { left: 12px; } .photo-fs .photo-nav.next { right: 12px; }
 .scan-canvas { width: 100%; height: clamp(240px, 50vh, 520px); border: 1px solid var(--border); border-radius: 6px; cursor: grab; touch-action: none; }
 .scan-tools { position: absolute; z-index: 1; top: 8px; right: 8px; display: flex; align-items: center; gap: 6px; }
 .scan-bg { width: 24px; height: 24px; padding: 0; border: 1px solid #888; border-radius: 50%; cursor: pointer; background: var(--surface); }
@@ -6329,21 +6344,48 @@ async function fillFactorPickers(editor, had) {
   if (active?.matches?.("input[data-factor]:not([data-level])") && editor.contains(active)) active.dispatchEvent(new Event("focus"));
 }
 
+// The search behind a name box: the names PHIS already has, matching what is typed anywhere in the name. Picking one fills the box; the
+// hint says whether the name is one PHIS has (the import then reuses it) or a new one.
+async function searchNames(editor, what) {
+  const e = escapeHtml;
+  let list = [], failed = false;
+  try { const r = await fetch(`api/import/${what}`); if (!r.ok) throw new Error(String(r.status)); list = await r.json(); } catch { failed = true; }
+  const noun = what === "experiments" ? "experiment" : "germplasm";
+  editor.querySelectorAll("input[data-search]").forEach((inp) => {
+    const box = inp.parentElement, sug = box.querySelector(".import-suggest"), hint = box.querySelector(".import-hint");
+    const exact = () => list.find((x) => x.name.trim().toLowerCase() === inp.value.trim().toLowerCase());
+    const status = () => { hint.textContent = failed ? `PHIS's ${noun} list couldn't be read, so the name isn't checked here.` : !inp.value.trim() ? "" : exact() ? `Already in PHIS${what === "experiments" ? ": the import fills in what it lacks" : ": it is reused"}.` : `Not in PHIS: a new ${noun}.`; };
+    const suggest = () => {
+      const q = inp.value.trim().toLowerCase();
+      const rows = list.filter((x) => !q || x.name.toLowerCase().includes(q)).slice(0, 8);
+      sug.innerHTML = rows.map((x) => `<div data-name="${e(x.name)}">${e(x.name)}${x.type ? ` <small>${e(x.type)}</small>` : ""}</div>`).join(""); sug.hidden = !rows.length;
+    };
+    inp.addEventListener("input", () => { suggest(); status(); });
+    inp.addEventListener("focus", () => { suggest(); status(); });
+    inp.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && !sug.hidden) { ev.stopPropagation(); sug.hidden = true; } else if (ev.key === "Enter" && !sug.hidden) sug.hidden = true; });
+    sug.addEventListener("mousedown", (ev) => { const row = ev.target.closest("div[data-name]"); if (!row) return; ev.preventDefault(); inp.value = row.dataset.name; sug.hidden = true; status(); });
+    inp.addEventListener("blur", () => { sug.hidden = true; });
+    status();
+  });
+}
+
 // The pencil on a review row turns its values into fields. Save asks the server for a new plan with the edit applied (apply
 // answers null, or the server's plain-words refusal, shown in place), so what the review shows is what will be written.
 function wireImportEditing(plan, apply) {
   const root = document.getElementById("importPlan");
   const e = escapeHtml, had = plan.edits ?? {};
   const field = (label, attrs, value, type = "text") => `<label>${e(label)}</label><input type="${type}" ${attrs} value="${e(value)}">`;
+  // A name box that searches what PHIS already has (read when the editor opens): pick one to use it, or type a new name.
+  const combo = (attrs, value) => `<div class="import-combo"><input type="text" ${attrs} value="${e(value)}" autocomplete="off" data-search><div class="import-suggest" hidden></div><div class="import-hint"></div></div>`;
   const builders = {
-    experiment: () => field("Experiment name", 'data-k="name"', plan.experiment.name) + field("Start date", 'data-k="startDate"', plan.experiment.startDate, "date"),
-    germplasm: () => plan.original.germplasm.map((o) => field(o, `data-orig="${e(o)}"`, had.germplasm?.[o] ?? o)
+    experiment: () => `<label>Experiment name</label>${combo('data-k="name"', plan.experiment.name)}` + field("Start date", 'data-k="startDate"', plan.experiment.startDate, "date"),
+    germplasm: () => plan.original.germplasm.map((o) => `<label>${e(o)}</label>${combo(`data-orig="${e(o)}"`, had.germplasm?.[o] ?? o)}`
       + field(`${o}: code`, `data-code="${e(o)}" placeholder="none"`, had.germplasmCodes?.[o] ?? plan.original.codes?.[o] ?? "")).join("")
       + `<p class="import-note">Codes are short names <span class="tip" tabindex="0" title="A code is the variety's short name (TraitFinder's G_alias). A variety that already has a different code in PHIS keeps that one." aria-label="A code is the variety's short name (TraitFinder's G_alias). A variety that already has a different code in PHIS keeps that one.">?</span></p>`,
     // The factor's name is a box with suggestions: typing a name PHIS already has uses that factor, a new name makes a new one.
-    factors: () => plan.original.factors.map((f) => `<label>${e(f.name)}: factor</label><div class="import-combo"><input type="text" data-factor="${e(f.name)}" autocomplete="off" value="${e(had.factors?.[f.name]?.name ?? f.name)}"><div class="import-suggest" hidden></div><div class="import-hint"></div>`
+    factors: () => plan.original.factors.map((f) => `<div class="import-sub">${e(f.name)}<small> in the file · ${f.levels.length} ${f.levels.length === 1 ? "level" : "levels"}</small></div><label>Factor in PHIS</label><div class="import-combo"><input type="text" data-factor="${e(f.name)}" autocomplete="off" value="${e(had.factors?.[f.name]?.name ?? f.name)}"><div class="import-suggest" hidden></div><div class="import-hint"></div>`
       + `<input type="text" data-unit-of="${e(f.name)}" list="importUnits" placeholder="Unit of the new factor (optional): its levels are then read as numbers" hidden></div>`
-      + f.levels.map((l) => field(`${f.name}: ${l}`, `data-factor="${e(f.name)}" data-level="${e(l)}"`, had.factors?.[f.name]?.levels?.[l] ?? l)).join("")).join(""),
+      + f.levels.map((l) => `<label class="import-level" title="${e(l)} in the file">${e(l)}</label><input type="text" data-factor="${e(f.name)}" data-level="${e(l)}" value="${e(had.factors?.[f.name]?.levels?.[l] ?? l)}" aria-label="${e(`${f.name}: level ${l}`)}">`).join("")).join(""),
     variables: () => editableVariables(plan).map((o) => field(o, `data-orig="${e(o)}"`, had.variables?.[o] ?? o)).join("")
       + `<p class="import-note">Existing variables keep their names <span class="tip" tabindex="0" title="Give a new one the name of an existing variable to use that one instead." aria-label="Give a new one the name of an existing variable to use that one instead.">?</span></p>`,
   };
@@ -6392,6 +6434,7 @@ function wireImportEditing(plan, apply) {
       <div class="import-editor-actions"><button type="button" class="btn small" data-act="cancel">Cancel</button><button type="button" class="btn small primary" data-act="save">Save</button></div>`;
     section.appendChild(editor);
     if (kind === "factors") fillFactorPickers(editor, had);
+    else if (kind !== "variables") searchNames(editor, kind === "experiment" ? "experiments" : "germplasm");
     const save = editor.querySelector('[data-act="save"]'), cancel = editor.querySelector('[data-act="cancel"]'), error = editor.querySelector(".import-warning");
     cancel.addEventListener("click", () => { editor.remove(); section.classList.remove("editing"); });
     save.addEventListener("click", async () => {
@@ -6421,14 +6464,14 @@ function openInspect(kind, title, file) {
     <div class="inspect-foot"><span id="inspCount"></span></div>`;
   document.body.appendChild(dlg);
   const q = id => dlg.querySelector("#" + id);
-  const st = { q: "", flag: "all", day: "", rows: [], total: 0, size: 0, meta: null, urls: [], token: inspectToken, busy: false, zip: null, cols: null };
+  const st = { q: "", flag: "all", day: "", rows: [], total: 0, size: 0, meta: null, urls: [], token: inspectToken, busy: false, zip: null, cols: null, blobs: new Map() };
   const fmt = n => Number(n).toLocaleString("en", { maximumFractionDigits: 3 });
   const e = escapeHtml;
   const CHIPS = { measurements: [["all", "All"], ["leftout", "Left out"], ["outliers", "Outside the usual range"]], objects: [["all", "All"], ["new", "New"], ["already in PHIS", "Already in PHIS"], ["in this experiment", "In this experiment"]], variables: [["all", "All"], ["new", "New"], ["already in PHIS", "Already in PHIS"]], rawfiles: [["all", "All"], ["new", "New"], ["already in PHIS", "Already in PHIS"]] }[kind];
   let timer = 0, gen = 0, io = null;
   // One long list: the server hands the rows over in chunks, and the next chunk is fetched while you are still a screen away from the end.
   const load = async (reset) => {
-    if (reset) { gen++; st.rows = []; st.total = 0; st.meta = null; st.busy = false; st.urls.splice(0).forEach(u => URL.revokeObjectURL(u)); io?.disconnect(); q("inspBody").innerHTML = "Reading…"; q("inspBody").scrollTop = 0; }
+    if (reset) { gen++; st.rows = []; st.total = 0; st.meta = null; st.busy = false; st.urls.splice(0).forEach(u => URL.revokeObjectURL(u)); st.blobs = new Map(); io?.disconnect(); q("inspBody").innerHTML = "Reading…"; q("inspBody").scrollTop = 0; }
     else if (st.busy || st.rows.length >= st.total) return;
     const mine = gen;
     st.busy = true;
@@ -6484,7 +6527,7 @@ function openInspect(kind, title, file) {
     if (b.kind === "leftout") return `<tr><td>${e(r.object)}</td><td>${e(r.variable)}</td><td>${e(r.date.replace("T", " ").slice(0, 16))}</td><td>${e(r.reason)}</td><td>${e(r.text)}</td></tr>`;
     if (b.kind === "objects") return `<tr><td>${e(r.name)}</td><td>${e(r.type)}</td><td>${e(r.parent)}</td><td>${e(r.germplasm)}</td><td>${e(r.factors)}</td><td>${e(r.place)}</td><td><span class="pill ${r.status === "new" ? "new" : "old"}">${e(r.status)}</span></td></tr>`;
     if (b.kind === "variables") return `<tr><td>${e(r.name)}</td><td>${e(r.entity)}</td><td>${e(r.characteristic)}</td><td>${e(r.method)}</td><td>${e(r.unit)}</td><td><span class="pill ${r.status === "new" ? "new" : "old"}">${e(r.status)}</span></td></tr>`;
-    return `<figure data-i="${i}"><div class="inspect-thumb">${r.kind === "photo" ? "" : e(r.filename.split(".").pop())}</div><figcaption>${e(r.filename)}<br>${r.object ? `goes to ${e(r.object)}` : "no object"}<br><span class="pill ${r.status === "new" ? "new" : "old"}">${e(r.status)}</span> ${fmt(r.size / 1024)} KB</figcaption></figure>`;
+    return `<figure data-i="${i}"${r.kind === "photo" ? ` class="zoomable" title="Full screen"` : ""}><div class="inspect-thumb">${r.kind === "photo" ? "" : e(r.filename.split(".").pop())}</div><figcaption>${e(r.filename)}<br>${r.object ? `goes to ${e(r.object)}` : "no object"}<br><span class="pill ${r.status === "new" ? "new" : "old"}">${e(r.status)}</span> ${fmt(r.size / 1024)} KB</figcaption></figure>`;
   };
   const add = (rows, first) => {
     const html = rows.map((r, i) => rowHtml(r, first + i)).join("");
@@ -6498,24 +6541,64 @@ function openInspect(kind, title, file) {
   // Photo thumbnails: only for the ones near the screen, six at a time, read out of the ZIP the file came in.
   let active = 0; const waiting = [];
   const pump = () => { while (active < 6 && waiting.length) { active++; waiting.shift()().finally(() => { active--; pump(); }); } };
+  // The photo itself, taken out of the ZIP once and kept until the list is redrawn.
+  const photoUrl = async (i) => {
+    if (st.blobs.has(i)) return st.blobs.get(i);
+    const r = st.rows[i];
+    st.zip ??= zipEntries(file).then(es => new Map((es ?? []).map(x => [x.name, x])));
+    const entry = (await st.zip).get(r.path);
+    if (!entry) throw new Error("not in the file");
+    const bytes = await entry.data(), blob = entry.method === 8 ? await new Response(unpacked(bytes, entry.method)).blob() : bytes;
+    const url = URL.createObjectURL(blob);
+    st.urls.push(url);
+    st.blobs.set(i, url);
+    return url;
+  };
   const thumb = fig => {
     const mine = gen;
     waiting.push(async () => {
-      const r = st.rows[Number(fig.dataset.i)];
+      const i = Number(fig.dataset.i), r = st.rows[i];
       if (!r || r.kind !== "photo" || mine !== gen || !fig.isConnected) return;
       try {
-        st.zip ??= zipEntries(file).then(es => new Map((es ?? []).map(x => [x.name, x])));
-        const entry = (await st.zip).get(r.path);
-        if (!entry) return;
-        const bytes = await entry.data(), blob = entry.method === 8 ? await new Response(unpacked(bytes, entry.method)).blob() : bytes;
+        const url = await photoUrl(i);
         if (mine !== gen || !fig.isConnected) return;
-        const url = URL.createObjectURL(blob);
-        st.urls.push(url);
         fig.querySelector(".inspect-thumb").innerHTML = `<img src="${url}" alt="${e(r.filename)}">`;
       } catch {}
     });
     pump();
   };
+  // Pressing a photo shows it full screen; the arrows (or the buttons) go through the photos of the list.
+  const lightbox = (start) => {
+    const host = document.createElement("div");
+    host.className = "photo-fs";
+    host.innerHTML = `<img alt=""><span class="photo-cap"></span><button type="button" class="photo-nav prev" aria-label="Previous photo">‹</button><button type="button" class="photo-nav next" aria-label="Next photo">›</button><button type="button" class="btn small photo-close">Close</button>`;
+    dlg.appendChild(host); // inside the window: anything outside it is behind it
+    let at = start;
+    const photo = i => st.rows[i]?.kind === "photo";
+    const step = d => { for (let i = at + d; i >= 0 && i < st.rows.length; i += d) if (photo(i)) return i; return -1; };
+    const go = async i => {
+      at = i;
+      const r = st.rows[i];
+      host.querySelector(".photo-cap").textContent = `${r.filename}${r.object ? ` · goes to ${r.object}` : ""}`;
+      host.querySelector(".prev").hidden = step(-1) < 0;
+      host.querySelector(".next").hidden = step(1) < 0;
+      if (step(1) < 0) load(false); // the next chunk, if there is one
+      try { const url = await photoUrl(i); if (at === i && host.isConnected) host.querySelector("img").src = url; } catch { host.querySelector(".photo-cap").textContent += " (can't be shown)"; }
+    };
+    const close = () => { document.removeEventListener("keydown", onKey, true); document.removeEventListener("fullscreenchange", onFull); host.remove(); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); };
+    const onKey = ev => {
+      if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); close(); }
+      else if (ev.key === "ArrowLeft" || ev.key === "ArrowRight") { const n = step(ev.key === "ArrowLeft" ? -1 : 1); if (n >= 0) go(n); }
+    };
+    const onFull = () => { if (!document.fullscreenElement) close(); };
+    document.addEventListener("keydown", onKey, true);
+    host.querySelector(".photo-close").addEventListener("click", close);
+    host.querySelector(".prev").addEventListener("click", () => go(step(-1)));
+    host.querySelector(".next").addEventListener("click", () => go(step(1)));
+    host.requestFullscreen().then(() => document.addEventListener("fullscreenchange", onFull)).catch(() => {});
+    go(start);
+  };
+  q("inspBody").addEventListener("click", ev => { const fig = ev.target.closest("figure.zoomable"); if (fig) lightbox(Number(fig.dataset.i)); });
   q("inspChips").addEventListener("click", ev => { const c = ev.target.closest("[data-flag]"); if (c) { st.flag = c.dataset.flag; load(true); } });
   q("inspDay").addEventListener("change", ev => { st.day = ev.target.value; load(true); });
   q("inspQ").addEventListener("input", ev => { clearTimeout(timer); timer = setTimeout(() => { st.q = ev.target.value; load(true); }, 250); });

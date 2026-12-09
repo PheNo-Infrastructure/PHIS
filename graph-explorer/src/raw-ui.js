@@ -57,7 +57,7 @@ async function readScanArchives(archives, say) {
       if (!samples.has(s.group) || samples.get(s.group).date < s.date) {
         try {
           const cloud = reader.parse(f.bytes);
-          samples.set(s.group, { date: s.date, whole: topPng(cloud, 360).toDataURL(), parts: splitByUnit(cloud).map((p) => topPng(p, 120).toDataURL()) });
+          samples.set(s.group, { date: s.date, base, whole: topPng(cloud, 360).toDataURL(), parts: splitByUnit(cloud).map((p) => topPng(p, 120).toDataURL()) });
         } catch (err) { found.pop(); bad.push(`${base}: ${err.message}`); }
       }
     }
@@ -69,7 +69,7 @@ async function readScanArchives(archives, say) {
   });
   if (!scans.length) throw new Error(bad.length ? `No scan can be uploaded. ${bad[0]}` : "No scans of a known instrument in that archive.");
   const groups = [...samples.keys()].filter((g) => scans.some((s) => s.group === g)).sort((a, b) => a - b);
-  return { reader, scans, samples, bad, groups, checked: scans.filter((s) => sums.has(s.base)).length };
+  return (scanRead = { reader, scans, samples, bad, groups, archives, checked: scans.filter((s) => sums.has(s.base)).length });
 }
 
 function scanSummaryHtml(read) {
@@ -77,7 +77,75 @@ function scanSummaryHtml(read) {
   return `<p class="page-note"><b>${read.scans.length}</b> scans from ${dates[0]} to ${dates.at(-1)}; ${read.checked} checked against sha256.txt.</p>
     ${read.bad.length ? `<div class="import-warning">Left out:<ul>${read.bad.map((b) => `<li>${escapeHtml(b)}</li>`).join("")}</ul></div>` : ""}`;
 }
-const scanFigure = (src, name) => `<figure><img src="${src}" alt=""><figcaption>${escapeHtml(name)}</figcaption></figure>`;
+// A picture of a scan (seen from above). Pressing it opens the 3D view full screen: the viewer is not in the list itself.
+const scanFigure = (src, name, group, part) => `<figure${group === undefined ? "" : ` data-group="${group}" data-part="${part}" title="Open in 3D, full screen"`}><img src="${src}" alt=""><figcaption>${escapeHtml(name)}</figcaption></figure>`;
+let scanRead = null; // what the archives held, as last read: the full-screen view reads the one scan it shows out of them again
+document.addEventListener("click", (ev) => {
+  const fig = ev.target.closest(".scan-thumbs figure[data-group]");
+  if (fig && scanRead) openScanFullscreen(scanRead, Number(fig.dataset.group), Number(fig.dataset.part));
+});
+// Every scan the file holds, one long list like the raw files' window: a picture where one was made (the newest of each group), the
+// rest by name and time. Pressing one opens its 3D view full screen.
+function openScansWindow(read) {
+  const dlg = document.createElement("dialog");
+  dlg.className = "inspect-window";
+  const word = read.reader.group.toLowerCase();
+  dlg.innerHTML = `<div class="inspect-head"><b>3D scans</b><button type="button" class="btn small" id="scClose">Close</button></div>
+    <div class="inspect-tools"><input type="search" id="scQ" placeholder="Filter"><select id="scGroup"><option value="">All ${escapeHtml(word)}s</option>${read.groups.map((g) => `<option value="${g}">${escapeHtml(read.reader.group)} ${g}</option>`).join("")}</select></div>
+    <div class="inspect-body"><div class="inspect-grid"></div></div><div class="inspect-foot"><span id="scCount"></span></div>`;
+  document.body.appendChild(dlg);
+  const grid = dlg.querySelector(".inspect-grid"), q = dlg.querySelector("#scQ"), group = dlg.querySelector("#scGroup");
+  const sorted = read.scans.slice().sort((a, b) => b.date.localeCompare(a.date) || a.group - b.group);
+  const label = (s) => `${read.reader.group} ${s.group}`;
+  const when = (s) => new Date(s.date).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" });
+  const draw = () => {
+    const text = q.value.trim().toLowerCase();
+    const rows = sorted.filter((s) => (!group.value || String(s.group) === group.value) && (!text || `${label(s)} ${when(s)} ${s.date}`.toLowerCase().includes(text)));
+    grid.innerHTML = rows.map((s) => `<figure class="zoomable" data-base="${escapeHtml(s.base)}" data-group="${s.group}" title="Open in 3D, full screen"><div class="inspect-thumb">${read.samples.get(s.group)?.base === s.base ? `<img src="${read.samples.get(s.group).whole}" alt="">` : "3D"}</div><figcaption>${escapeHtml(label(s))}<br>${escapeHtml(when(s))}</figcaption></figure>`).join("");
+    dlg.querySelector("#scCount").textContent = rows.length ? `Showing ${rows.length.toLocaleString("en")} of ${sorted.length.toLocaleString("en")}` : "Nothing matches";
+  };
+  q.addEventListener("input", draw);
+  group.addEventListener("change", draw);
+  grid.addEventListener("click", (ev) => { const fig = ev.target.closest("figure[data-base]"); if (fig) openScanFullscreen(read, Number(fig.dataset.group), -1, fig.dataset.base, dlg); });
+  dlg.querySelector("#scClose").addEventListener("click", () => dlg.close());
+  dlg.addEventListener("close", () => dlg.remove());
+  dlg.showModal();
+  draw();
+}
+// The 3D view of one scan (a part of it, or the whole), over the whole screen. It is made when asked for and goes with the screen.
+async function openScanFullscreen(read, group, part, base = read.samples.get(group)?.base, parent = document.body) {
+  const host = document.createElement("div");
+  host.className = "scan-fs";
+  host.dataset.background = localStorage.getItem("scanBackground") ?? "page";
+  host.innerHTML = `<div class="scan-stage"><canvas class="scan-canvas" aria-label="3D view of the scan: drag to rotate, right-drag to move, scroll to zoom, double-click to reset"></canvas><span class="scan-held" hidden></span><span class="scan-how" hidden>Ctrl + scroll to zoom</span><p class="scan-fs-note">Reading the scan…</p>
+    <div class="scan-tools"><label class="scan-fs-ndvi"><input type="checkbox"> Colour by NDVI</label>${SCAN_BACKGROUNDS.map(([id, name]) => `<button type="button" class="scan-bg" data-bg="${id}" title="${name} background" aria-label="${name} background"></button>`).join("")}<button type="button" class="btn small scan-fs-close">Close</button></div></div>`;
+  parent.appendChild(host); // inside a window when it was opened from one: anything outside it is behind it
+  const note = host.querySelector(".scan-fs-note");
+  const close = () => { document.removeEventListener("keydown", onKey); document.removeEventListener("fullscreenchange", onFull); host.remove(); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); };
+  const onKey = (e) => { if (e.key === "Escape") close(); };
+  const onFull = () => { if (!document.fullscreenElement) close(); };
+  document.addEventListener("keydown", onKey);
+  host.querySelector(".scan-fs-close").addEventListener("click", close);
+  host.querySelectorAll(".scan-bg").forEach((b) => {
+    b.setAttribute("aria-pressed", String(b.dataset.bg === host.dataset.background));
+    b.addEventListener("click", () => { localStorage.setItem("scanBackground", b.dataset.bg); host.dataset.background = b.dataset.bg; host.querySelectorAll(".scan-bg").forEach((x) => x.setAttribute("aria-pressed", String(x === b))); });
+  });
+  // Asked for first, while the click still counts: reading the archive can take a while. Where the browser refuses, the cover stays as it is.
+  try { await host.requestFullscreen(); document.addEventListener("fullscreenchange", onFull); } catch {}
+  const viewer = scanViewer(host.querySelector(".scan-canvas"));
+  if (!viewer) { note.textContent = "This browser can't draw 3D."; return; }
+  host.querySelector(".scan-fs-ndvi input").addEventListener("change", (e) => viewer.colourByNdvi(e.target.checked));
+  try {
+    const want = base;
+    let cloud = null;
+    find: for (const open of read.archives) for await (const f of untar(open())) if (f.name.split("/").pop() === want) { cloud = read.reader.parse(f.bytes); break find; }
+    if (!cloud) throw new Error("the scan is not in the file any more");
+    const parts = splitByUnit(cloud);
+    if (!host.isConnected) return;
+    viewer.show(viewingCopy(part >= 0 && parts[part] ? parts[part] : cloud));
+    note.hidden = true;
+  } catch (err) { note.textContent = `The scan can't be shown: ${err.message}`; }
+}
 
 // A group's scans are split into parts only when the file's positions pair one to one with the object's parts.
 function scanPlants(read, group, target, objects) {
@@ -98,8 +166,8 @@ function pickScanTargets(box, read, objects, go) {
   const draw = (sel) => {
     const group = Number(sel.dataset.group), sample = read.samples.get(group), plants = scanPlants(read, group, sel.value, objects);
     sel.closest(".scan-block").querySelector(".scan-thumbs").innerHTML = !sel.value ? ""
-      : plants ? plants.map((p, i) => scanFigure(sample.parts[i], p.name)).join("")
-      : scanFigure(sample.whole, `Not split by ${read.reader.part}: kept on this object`);
+      : plants ? plants.map((p, i) => scanFigure(sample.parts[i], p.name, group, i)).join("")
+      : scanFigure(sample.whole, `Not split by ${read.reader.part}: kept on this object`, group, -1);
     button.disabled = !selects.some((s) => s.value);
   };
   selects.forEach((s) => { draw(s); s.addEventListener("change", () => draw(s)); });
@@ -168,9 +236,8 @@ function scansOfImport(archives) {
   const reading = readScanArchives(archives, (text) => { box.textContent = text; });
   reading.then((r) => {
     read = r;
-    box.innerHTML = `${scanSummaryHtml(r)}${r.groups.map((g) => `<div class="scan-block">${r.reader.group} <b>${g}</b>
-      <div class="scan-thumbs">${r.samples.get(g).parts.map((src, i) => scanFigure(src, `${r.reader.part} ${i + 1}`)).join("")}</div></div>`).join("")}
-      <div class="scan-only"></div>`;
+    box.innerHTML = `${scanSummaryHtml(r)}<div><button type="button" class="btn small" id="scanList">See all ${r.scans.length.toLocaleString("en")} scans</button></div><div class="scan-only"></div>`;
+    box.querySelector("#scanList").addEventListener("click", () => openScansWindow(r));
     offer();
   }, (err) => { box.innerHTML = `<div class="import-warning">The scans can't be read: ${escapeHtml(err.message)}</div>`; });
 

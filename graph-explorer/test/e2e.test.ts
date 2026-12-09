@@ -4671,6 +4671,73 @@ test("e2e: the device list under Measured with closes without picking anything: 
   });
 });
 
+test("e2e: the review's editors search PHIS: experiments, germplasm; the factor editor groups each factor with its levels", async () => {
+  await withServerAndBrowser(async (base, page) => {
+    await setupStubs(page);
+    const plan = { instrument: "TraitFinder (PlantEye)", experiment: { name: "Barley 24", startDate: "2025-10-22", exists: false },
+      germplasm: { existing: [], missing: ["Bean"], ambiguous: [], codes: [] }, speciesOptions: [], factors: [{ name: "Treatment", exists: false, levels: ["15C", "18C"] }], vocabulary: [],
+      variables: { existing: [], missing: [], parts: [] }, objects: { count: 1, kinds: [{ type: "plant", count: 1 }], sample: [] }, warnings: [],
+      original: { experiment: { name: "Barley 24", startDate: "2025-10-22" }, germplasm: ["Bean"], codes: {}, factors: [{ name: "Treatment", levels: ["15C", "18C"] }], variables: [] }, edits: {} };
+    await page.route("**/api/import/plan", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(plan) }));
+    await page.route("**/api/import/experiments", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify([{ name: "Barley 2024", type: "" }, { name: "Wheat 2023", type: "" }]) }));
+    await page.route("**/api/import/germplasm", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify([{ name: "Pinto bean", type: "Variety" }, { name: "Oat", type: "Species" }]) }));
+    await page.route("**/api/import/factors", (r) => r.fulfill({ status: 200, contentType: "application/json", body: "[]" }));
+    await page.route("**/api/import/units", (r) => r.fulfill({ status: 200, contentType: "application/json", body: "[]" }));
+    await page.goto(base + "/#import");
+    await page.locator("#importFile").setInputFiles({ name: "x.csv", mimeType: "text/csv", buffer: Buffer.from("a,b\n1,2\n") });
+    await page.locator("#importRunBtn").waitFor();
+    await tab(page, "experiment");
+    await page.locator('.import-edit[data-edit="experiment"]').click();
+    const name = page.locator('input[data-k="name"]');
+    await name.fill("barley");
+    await page.locator('.import-suggest div[data-name="Barley 2024"]').click();
+    assert.equal(await name.inputValue(), "Barley 2024");
+    assert.match(await page.locator(".import-hint").innerText(), /Already in PHIS: the import fills in what it lacks/);
+    await name.fill("Something else");
+    assert.match(await page.locator(".import-hint").innerText(), /Not in PHIS: a new experiment/);
+    await page.locator('[data-act="cancel"]').click();
+    await tab(page, "germplasm");
+    await page.locator('.import-edit[data-edit="germplasm"]').click();
+    await page.locator('input[data-orig="Bean"]').fill("bean");
+    await page.locator('.import-suggest div[data-name="Pinto bean"]').click();
+    assert.match(await page.locator(".import-hint").innerText(), /Already in PHIS: it is reused/);
+    await page.locator('[data-act="cancel"]').click();
+    await tab(page, "factors");
+    await page.locator('.import-edit[data-edit="factors"]').click();
+    assert.match(await page.locator(".import-sub").innerText(), /Treatment/);
+    assert.deepEqual(await page.locator("label.import-level").allInnerTexts(), ["15C", "18C"], "the levels are listed under their factor, by the file's own names");
+  });
+});
+
+test("e2e: a photo in the raw files window opens full screen; the arrows go to the next photo; Close leaves the list as it was", async () => {
+  await withServerAndBrowser(async (base, page) => {
+    await setupStubs(page);
+    const plan = { instrument: "Boxeed", experiment: { name: "Seeds", startDate: "2025-10-22", exists: false },
+      germplasm: { existing: [], missing: [], ambiguous: [], codes: [] }, speciesOptions: [], factors: [], vocabulary: [],
+      variables: { existing: [], missing: [], parts: [] }, objects: { count: 2, kinds: [{ type: "plant", count: 2 }], sample: [] }, warnings: [],
+      rawFiles: { count: 2, photos: true } };
+    await page.route("**/api/import/plan", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(plan) }));
+    await page.route("**/api/import/inspect*", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ kind: "rawfiles", total: 2, page: 0, size: 200, rows: [
+      { kind: "photo", filename: "a.jpg", path: "a.jpg", object: "S1", status: "new", size: 2048 }, { kind: "photo", filename: "b.jpg", path: "b.jpg", object: "S2", status: "new", size: 2048 }] }) }));
+    await page.goto(base + "/#import");
+    await page.locator("#importFile").setInputFiles({ name: "x.csv", mimeType: "text/csv", buffer: Buffer.from("a,b\n1,2\n") });
+    await page.locator("#importRunBtn").waitFor();
+    await tab(page, "raw");
+    await page.locator('.import-section[data-section="raw"] .import-inspect').click();
+    const win = page.locator("dialog.inspect-window");
+    await win.locator("figure.zoomable").first().click();
+    const box = win.locator(".photo-fs");
+    await box.waitFor();
+    assert.match(await box.locator(".photo-cap").innerText(), /a\.jpg/);
+    await box.locator(".photo-nav.next").click();
+    assert.match(await box.locator(".photo-cap").innerText(), /b\.jpg/);
+    assert.equal(await box.locator(".photo-nav.next").isHidden(), true, "no next after the last photo");
+    await box.locator(".photo-close").click();
+    await box.waitFor({ state: "detached" });
+    assert.equal(await win.locator("figure").count(), 2);
+  });
+});
+
 test("e2e: the Overview import card opens the Import page (not a pop-up)", async () => {
   await withServerAndBrowser(async (base, page) => {
     await page.goto(base);
@@ -5861,8 +5928,17 @@ test("e2e: one drop of the instrument's ZIP: the review shows its 3D scans, the 
     await page.setInputFiles("#importFile", { name: "export.zip", mimeType: "application/zip", buffer: upload });
     await page.locator("#importRunBtn").waitFor();
     await tab(page, "scans");
-    await page.locator("#importScans figcaption").first().waitFor();
-    assert.deepEqual(await page.locator("#importScans figcaption").allInnerTexts(), ["plant 1", "plant 2"]);
+    await page.locator("#scanList").waitFor();
+    assert.equal(await page.locator("#importScans canvas").count(), 0, "no 3D viewer in the review itself");
+    await page.locator("#scanList").click();
+    const scansWin = page.locator("dialog.inspect-window");
+    await scansWin.locator("figure").first().waitFor();
+    assert.equal(await scansWin.locator("figure").count(), 1, "one scan, listed once");
+    await scansWin.locator("figure").first().click();
+    await page.locator(".scan-fs canvas").waitFor(); // the viewer exists only in full screen
+    await page.locator(".scan-fs .scan-fs-close").click();
+    await page.locator(".scan-fs").waitFor({ state: "detached" });
+    await scansWin.locator("#scClose").click();
     assert.ok(bodies[0].includes("sheet.csv") && !bodies[0].includes("3D.tar.gz"), "only the sheet goes to the server");
     assert.equal(sent.length, 0, "nothing is stored before the import");
     assert.equal(await page.locator("#importScans ~ #importFooter").count(), 1, "the scans are seen before the button that confirms");
