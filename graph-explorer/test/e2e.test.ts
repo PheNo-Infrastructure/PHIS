@@ -4445,11 +4445,11 @@ test("e2e: the import page is the import itself: a drop area with the past impor
     await page.locator("#pastImports .row[data-id]").first().waitFor();
     assert.equal(await page.locator("#importPick").isVisible(), true, "one visible button; the file inputs are behind it");
     assert.deepEqual(await page.locator("#pastImports .row .row-label").allTextContents(), ["Trial 2", "Trial 1"], "the experiment each import wrote to, newest first");
-    const first = await page.locator("#pastImports .past-import").first().innerText();
+    const first = (await page.locator("#pastImports .past-import").first().getAttribute("title")) ?? "";
     assert.match(first, /2026-12-02 10:00/);
     assert.match(first, /5 measured values/);
     assert.match(first, /PlantEye_Parameters/);
-    assert.match(await page.locator("#pastImports .past-import").nth(1).innerText(), /1 measured value\b/, "singular for one");
+    assert.match((await page.locator("#pastImports .past-import").nth(1).getAttribute("title")) ?? "", /1 measured value\b/, "singular for one");
     assert.equal(await page.locator("#pastImports button:has-text('Undo')").count(), 0, "read-only: undoing is offered only right after an import");
     assert.equal(await page.locator("#importOverlay.open").count(), 0);
   });

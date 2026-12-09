@@ -584,7 +584,7 @@ body.own-login .phis-link { display: inline; }
 .pv-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 10px; font-size: 12.5px; }
 .pv-import { padding-left: 18px; color: var(--ink-faint); }
 .pv-note { font-size: 12.5px; color: var(--ink-faint); }
-.past-import { margin-bottom: 8px; }
+.past-import { margin-bottom: 2px; }
 .unlink-intro {
   display: flex;
   align-items: center;
@@ -2199,10 +2199,7 @@ function drawPastImports(box, list) {
     const row = rowEl({ id: i.experiment.id, type: "experiment", label: i.experiment.name });
     row.addEventListener("click", () => openRelatedNode({ id: i.experiment.id, type: "experiment", label: i.experiment.name }));
     item.appendChild(row);
-    const line = document.createElement("div");
-    line.className = "pv-row";
-    line.innerHTML = `<span>${escapeHtml(importDate(i))} \u00b7 ${valuesText(i.count)} \u00b7 <span class="pv-note">${escapeHtml(i.provenance.name)}</span></span>`;
-    item.appendChild(line);
+    item.title = `${importDate(i)} · ${valuesText(i.count)} · ${i.provenance.name}`; // the details show on hover
     box.appendChild(item);
   });
   if (folded.length) {
