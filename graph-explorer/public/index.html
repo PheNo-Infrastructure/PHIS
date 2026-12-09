@@ -203,7 +203,7 @@ body[data-view="browse"].graph-open #graphPane { visibility: visible; }
 #graphPane .graph-info .gtoggle { min-width: 0; gap: 8px; }
 #graphClose { margin-left: auto; }
 #graphButton { align-self: center; white-space: nowrap; }
-.tip { display: inline-grid; place-items: center; width: 16px; height: 16px; border: 1px solid currentColor; border-radius: 50%; font-size: 11px; font-weight: 600; cursor: help; color: var(--ink-faint); vertical-align: -3px; text-decoration: none; }
+.tip { display: inline-grid; place-items: center; width: 16px; height: 16px; border: 1px solid currentColor; border-radius: 50%; font-size: 11px; font-weight: 600; cursor: help; color: var(--ink-faint); vertical-align: middle; text-decoration: none; }
 #selButton { position: fixed; right: 20px; bottom: 18px; z-index: 16; padding: 9px 16px; border-radius: 99px; border: 1px solid var(--accent); background: var(--accent); color: var(--accent-ink); font: inherit; font-weight: 600; cursor: pointer; box-shadow: 0 4px 14px rgba(0,0,0,.2); }
 /* Browse: the graph sits under the list and detail. The selection is a window over the page, opened by the button at the
    bottom right that appears when there is a selection (or a question), so nothing on the page moves.
@@ -696,6 +696,7 @@ label[data-tip]:hover::after { content: attr(data-tip); position: absolute; left
 .import-drop { border: 2px dashed var(--border); border-radius: var(--radius); padding: 14px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; color: var(--ink-muted); }
 .import-drop.drag-over { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
 .import-drop .import-or { color: var(--ink-faint); }
+.import-link { font: inherit; color: var(--ink-muted); background: none; border: 0; padding: 0; text-decoration: underline; cursor: pointer; }
 .d-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; margin: 4px 0 8px; color: var(--ink-muted); }
 .d-legend i { display: inline-block; width: 11px; height: 11px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
 .d-legend .d-note { margin-left: auto; color: var(--ink-faint); }
@@ -2179,7 +2180,7 @@ function renderImportPage(body) {
     <div class="page-head"><h3 class="overview-h">Import from an instrument</h3></div>
     <p class="page-note">Nothing is written until you confirm. <span class="tip" tabindex="0" title="Drop the file your instrument produced (a ZIP or the CSV, with its 3D scans if it has them). You see what it would create first." aria-label="Drop the file your instrument produced (a ZIP or the CSV, with its 3D scans if it has them). You see what it would create first.">?</span></p>
     ${opts.into ? `<p class="page-note">Importing into <b>${escapeHtml(opts.into.label)}</b>: the file's experiment is named after it, so what the file holds is added to this experiment.</p>` : ""}
-    <div class="import-drop" id="importDrop"><span>Drop the export here: a file, several files or a folder</span> <span class="import-or">or</span> <input type="file" id="importFile" multiple> <label class="import-or">or a folder <input type="file" id="importFolder" webkitdirectory></label></div>
+    <div class="import-drop" id="importDrop"><span>Drop the export here: a file, several files or a folder</span> <span class="import-or">or</span> <button type="button" class="btn small" id="importPick">Choose files</button> <button type="button" class="import-link" id="importPickFolder">or a folder</button><input type="file" id="importFile" multiple hidden><input type="file" id="importFolder" webkitdirectory hidden></div>
     <p class="ranking-hint" id="importFrom" hidden></p>
     <div id="importPlan"></div>
     <h4 class="adding-h" style="margin-top:22px">Past imports</h4>
@@ -6080,6 +6081,8 @@ function wireImportPage(opts) {
       out.innerHTML = `<div class="import-warning">Couldn't read the file: ${escapeHtml(String(err))}</div>${steps}`;
     }
   };
+  document.getElementById("importPick")?.addEventListener("click", () => document.getElementById("importFile").click());
+  document.getElementById("importPickFolder")?.addEventListener("click", () => document.getElementById("importFolder").click());
   for (const id of ["importFile", "importFolder"]) document.getElementById(id)?.addEventListener("change", (e) => readDropped([...e.target.files].map((file) => ({ path: file.webkitRelativePath || file.name, file }))));
   const drop = document.getElementById("importDrop");
   drop?.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("drag-over"); });
