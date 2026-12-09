@@ -4443,7 +4443,7 @@ test("e2e: the import page is the import itself: a drop area with the past impor
     ]) }));
     await page.goto(base + "/#import");
     await page.locator("#pageBody .row[data-id]").first().waitFor();
-    assert.equal(await page.locator("#importFile").isVisible(), true);
+    assert.equal(await page.locator("#importPick").isVisible(), true, "one visible button; the file inputs are behind it");
     assert.deepEqual(await page.locator("#pastImports .row .row-label").allTextContents(), ["TraitFinder export 21 Oct", "PBar1x4"]);
     assert.equal(await page.locator("#importOverlay.open").count(), 0);
   });
@@ -4454,7 +4454,7 @@ test("e2e: the Overview import card opens the Import page (not a pop-up)", async
     await page.goto(base);
     await page.locator("#importBtn").click();
     await page.waitForFunction(() => document.body.dataset.view === "import");
-    assert.equal(await page.locator("#importFile").isVisible(), true);
+    assert.equal(await page.locator("#importPick").isVisible(), true, "one visible button; the file inputs are behind it");
     assert.equal(await page.locator("#importOverlay.open").count(), 0);
   });
 });
@@ -4500,11 +4500,33 @@ test("e2e: a provenance lists its values per experiment and import, and deleting
   });
 });
 
+test("e2e: the import page has one Or choose button; its menu offers files or a folder, each opening the browser picker; Escape closes it", async () => {
+  await withServerAndBrowser(async (base, page) => {
+    await page.route("**/api/provenances", (r) => r.fulfill({ status: 200, contentType: "application/json", body: "[]" }));
+    await page.goto(base + "/#import");
+    await page.locator("#importPick").waitFor();
+    assert.equal(await page.locator("#importDrop button:visible").count(), 1, "one control until it is opened");
+    assert.equal(await page.locator("#importMenu").isVisible(), false);
+    await page.locator("#importPick").click();
+    assert.deepEqual((await page.locator("#importMenu [data-pick]").allInnerTexts()).map((x) => x.split("\n")[0]), ["Files", "A folder"]);
+    await page.keyboard.press("Escape");
+    assert.equal(await page.locator("#importMenu").isVisible(), false, "Escape closes it");
+    await page.locator("#importPick").click();
+    const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.locator('#importMenu [data-pick="importFolder"]').click()]);
+    assert.equal(await chooser.element().evaluate((el) => el.id), "importFolder", "the folder entry opens the folder picker");
+    assert.equal(await page.locator("#importMenu").isVisible(), false, "choosing closes the menu");
+    await page.locator("#importPick").click();
+    const [files] = await Promise.all([page.waitForEvent("filechooser"), page.locator('#importMenu [data-pick="importFile"]').click()]);
+    assert.equal(await files.element().evaluate((el) => el.id), "importFile", "the files entry opens the files picker");
+    assert.equal(files.isMultiple(), true, "several files allowed");
+  });
+});
+
 test("e2e: import page with no past imports says so", async () => {
   await withServerAndBrowser(async (base, page) => {
     await page.route("**/api/provenances", (r) => r.fulfill({ status: 200, contentType: "application/json", body: "[]" }));
     await page.goto(base + "/#import");
-    await page.locator("#importFile").waitFor();
+    await page.locator("#importPick").waitFor();
     assert.match(await page.locator("#pageBody .empty-hint").textContent() ?? "", /No imports yet/);
   });
 });

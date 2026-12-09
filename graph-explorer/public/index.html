@@ -693,9 +693,16 @@ label[data-tip]:hover::after { content: attr(data-tip); position: absolute; left
 .g-head { display: flex; gap: 10px; align-items: flex-start; margin-bottom: 10px; font-size: 12.5px; }
 .g-head-main { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .g-title { font-size: 16px; font-weight: 600; }
-.import-drop { border: 2px dashed var(--border); border-radius: var(--radius); padding: 14px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; color: var(--ink-muted); }
+.import-drop { border: 2px dashed var(--border-strong); border-radius: var(--radius); padding: 26px 14px; display: flex; flex-direction: column; align-items: center; gap: 2px; text-align: center; color: var(--ink-muted); }
+.import-drop b { color: var(--ink); font-size: 15px; }
+.import-choose { position: relative; margin-top: 10px; }
+.import-menu { position: absolute; left: 50%; transform: translateX(-50%); top: calc(100% + 4px); z-index: 20; width: 230px; padding: 4px; text-align: left; background: #fff; border: 1px solid var(--border-strong); border-radius: var(--radius); box-shadow: var(--shadow-2); }
+.import-menu[hidden] { display: none; }
+.import-menu button { display: block; width: 100%; text-align: left; font: inherit; color: var(--ink); background: none; border: 0; border-radius: 4px; padding: 4px 10px; cursor: pointer; }
+.import-menu button:hover, .import-menu button:focus-visible { background: var(--accent-soft); }
+.import-menu small { display: block; color: var(--ink-faint); font-size: 11.5px; }
 .import-drop.drag-over { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
-.import-drop .import-or { color: var(--ink-faint); }
+/* (the old "or" text style is gone with the old row) */
 .d-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; margin: 4px 0 8px; color: var(--ink-muted); }
 .d-legend i { display: inline-block; width: 11px; height: 11px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
 .d-legend .d-note { margin-left: auto; color: var(--ink-faint); }
@@ -2179,7 +2186,10 @@ function renderImportPage(body) {
     <div class="page-head"><h3 class="overview-h">Import from an instrument</h3></div>
     <p class="page-note">Nothing is written until you confirm. <span class="tip" tabindex="0" title="Drop the file your instrument produced (a ZIP or the CSV, with its 3D scans if it has them). You see what it would create first." aria-label="Drop the file your instrument produced (a ZIP or the CSV, with its 3D scans if it has them). You see what it would create first.">?</span></p>
     ${opts.into ? `<p class="page-note">Importing into <b>${escapeHtml(opts.into.label)}</b>: the file's experiment is named after it, so what the file holds is added to this experiment.</p>` : ""}
-    <div class="import-drop" id="importDrop"><span>Drop the export here: a file, several files or a folder</span> <span class="import-or">or</span> <input type="file" id="importFile" multiple> <label class="import-or">or a folder <input type="file" id="importFolder" webkitdirectory></label></div>
+    <div class="import-drop" id="importDrop"><b>Drop the export here</b><span>a file, several files or a folder</span>
+      <div class="import-choose"><button type="button" class="btn primary small" id="importPick" aria-haspopup="menu" aria-expanded="false">Or choose &#9662;</button>
+        <div class="import-menu" id="importMenu" role="menu" hidden><button type="button" role="menuitem" data-pick="importFile">Files<small>one file or several, a ZIP too</small></button><button type="button" role="menuitem" data-pick="importFolder">A folder<small>everything inside it</small></button></div></div>
+      <input type="file" id="importFile" multiple hidden><input type="file" id="importFolder" webkitdirectory hidden></div>
     <p class="ranking-hint" id="importFrom" hidden></p>
     <div id="importPlan"></div>
     <h4 class="adding-h" style="margin-top:22px">Past imports</h4>
@@ -6362,6 +6372,16 @@ function importPlanHtml(p) {
 
 // Who made the data and who can see it — all optional. The device is only PRE-selected when its name holds the instrument's
 // own name (and says so); a new experiment stays public unless another choice is made.
+// The one "Or choose" button on the import page opens a menu of the two native pickers (a browser dialog picks files or a folder, never both).
+document.addEventListener("click", ev => {
+  const menu = document.getElementById("importMenu");
+  if (!menu) return;
+  const item = ev.target.closest("#importMenu [data-pick]");
+  if (item) document.getElementById(item.dataset.pick).click();
+  menu.hidden = ev.target.closest("#importPick") ? !menu.hidden : true;
+  document.getElementById("importPick").setAttribute("aria-expanded", String(!menu.hidden));
+});
+document.addEventListener("keydown", ev => { const menu = document.getElementById("importMenu"); if (ev.key === "Escape" && menu && !menu.hidden) { menu.hidden = true; document.getElementById("importPick").setAttribute("aria-expanded", "false"); } });
 let importPickedDevices = null; // device uris kept across a re-render of the plan; null = start from the preselected ones
 const startDevices = (o) => importPickedDevices ?? o?.usedDevices ?? (o?.matchedDevice ? [o.matchedDevice] : []);
 const deviceChipHtml = (id, devices) => `<span class="import-chip" data-id="${escapeHtml(id)}">${escapeHtml(devices.find(d => d.id === id)?.label ?? id)}<button type="button" aria-label="Remove">×</button></span>`;
