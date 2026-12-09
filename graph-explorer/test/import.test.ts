@@ -263,10 +263,10 @@ test("POST /api/import/cancel: the run stops after the write in progress, writes
     const inner = globalThis.fetch;
     globalThis.fetch = (async (url: string, init?: RequestInit) => {
       const res = await inner(url, init);
-      if (init?.method === "POST" && url.includes("/core/scientific_objects")) await realFetch(`${base}/api/import/cancel?runId=r1`, { method: "POST" });
+      if (init?.method === "POST" && url.includes("/core/scientific_objects")) await realFetch(`${base}/api/import/cancel?runId=run-0001`, { method: "POST" });
       return res;
     }) as typeof fetch;
-    const res = await realFetch(`${base}/api/import/run?species=agrovoc%3Abarley&runId=r1`, { method: "POST", body: EXPORT() });
+    const res = await realFetch(`${base}/api/import/run?species=agrovoc%3Abarley&runId=run-0001`, { method: "POST", body: EXPORT() });
     const result = (await res.text()).trim().split("\n").map((l) => JSON.parse(l)).at(-1).result;
     assert.equal(result.stopped, true);
     assert.ok(result.created.objects >= 1, "what was written before the stop is reported");

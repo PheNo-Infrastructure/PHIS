@@ -1,5 +1,5 @@
 import { respondOpenSilexErrors } from "../opensilex.ts";
-import { currentSession } from "../session.ts";
+import { accountKey, currentSession } from "../session.ts";
 import type { RouteHandler } from "../http.ts";
 import { readZip } from "../import/files.ts";
 import { buildPlan } from "../import/plan.ts";
@@ -11,7 +11,10 @@ import { factorCatalogue, unitList } from "../import/factors.ts";
 // multi-GB scan archive is refused instead of exhausting the server. Raw files that come in the upload (a seed sort's photos)
 // count too: about 5,000 of them; more than that has to be read in the browser (plugins.ts).
 const MAX_UPLOAD = 100 * 1024 * 1024;
-const stops = new Set<string>(); // runs the user pressed Stop on (the run checks after each write)
+// Runs in progress, keyed by account and run id (a run id means nothing to another account), true once Stop was pressed. Only a run that
+// started can be stopped, and it leaves the map when it ends, so a made-up id keeps nothing.
+const runs = new Map<string, boolean>();
+const RUN_ID = /^[\w-]{8,64}$/;
 
 // Both take the instrument's ZIP (or its CSV, with X-File-Name) as-is as the body, and optionally X-Import-Edits (the review's edits).
 //   POST /api/import/plan[?sensorDevice=<sensor>=<device uri>…] -> what would be created or reused; writes nothing
@@ -31,8 +34,8 @@ export const handleImport: RouteHandler = async (req, res, { pathname, searchPar
     return true;
   }
   if (pathname === "/api/import/cancel" && req.method === "POST") {
-    const id = searchParams.get("runId");
-    if (id) stops.add(id);
+    const key = accountKey(searchParams.get("runId") ?? "");
+    if (runs.has(key)) runs.set(key, true);
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end("{}");
     return true;
@@ -90,7 +93,8 @@ export const handleImport: RouteHandler = async (req, res, { pathname, searchPar
   // The run answers as NDJSON, one line per write ({"progress": …}), then {"result": …} or
   // {"error": …}. A refusal before the first write is still a plain error status. Closing the page
   // doesn't stop the run: the server finishes it.
-  const runId = searchParams.get("runId");
+  const runId = RUN_ID.test(searchParams.get("runId") ?? "") ? accountKey(searchParams.get("runId")!) : null;
+  if (runId) runs.set(runId, false);
   let streaming = false;
   const line = (o: unknown) => res.write(JSON.stringify(o) + "\n");
   try {
@@ -98,7 +102,7 @@ export const handleImport: RouteHandler = async (req, res, { pathname, searchPar
       species: searchParams.get("species") || undefined, newSpecies: searchParams.get("newSpecies") ?? undefined, devices: searchParams.getAll("device").filter(Boolean),
       share: searchParams.get("share") || undefined, note: searchParams.get("note") === "1", edits,
       provenance: searchParams.get("provenance") || undefined, newProvenance: searchParams.get("newProvenance") ?? undefined,
-      sensorDevices, stop: () => !!runId && stops.has(runId),
+      sensorDevices, stop: () => !!runId && runs.get(runId) === true,
     }, (p) => {
       if (!streaming) { res.writeHead(200, { "Content-Type": "application/x-ndjson" }); streaming = true; }
       line({ progress: p });
@@ -114,6 +118,6 @@ export const handleImport: RouteHandler = async (req, res, { pathname, searchPar
     line({ error: err instanceof Error ? err.message : String(err) });
     res.end();
   }
-  finally { if (runId) stops.delete(runId); }
+  finally { if (runId) runs.delete(runId); }
   return true;
 };
