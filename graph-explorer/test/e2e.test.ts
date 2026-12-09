@@ -39,6 +39,7 @@ const COUNT_PENDING = () => {
   (window as any).clearTimeout = (id: number) => { if (live.delete(id)) (window as any).__busy--; ct(id); };
 };
 // Resolves once nothing has been in flight for a few frames in a row (replaces waitForTimeout).
+const tab = (page: import("playwright").Page, key: string) => page.locator(`.import-tab[data-tab="${key}"]`).click(); // the import review shows one step at a time
 async function idle(page: import("playwright").Page) {
   await page.evaluate(() => new Promise<void>((resolve) => {
     let calm = 0;
@@ -898,6 +899,7 @@ test("e2e: import review — the factor row says what is reused and which levels
     await page.locator("#importFile").setInputFiles({ name: "export.zip", mimeType: "application/zip", buffer: Buffer.from("PK") });
     await page.locator("#importRunBtn").waitFor();
 
+    await tab(page, "factors");
     await page.locator('.import-edit[data-edit="factors"]').click();
     await page.locator('.import-editor[data-ready]').waitFor({ state: "attached" });
     const box = page.locator('input[data-factor="Treatment"]:not([data-level])');
@@ -1981,9 +1983,9 @@ test("e2e: 'Import from an instrument…' uploads the ZIP as-is and shows the pl
     await idle(page);
     await page.locator("#importBtn").click();
     await page.locator("#importFile").setInputFiles({ name: "export.zip", mimeType: "application/zip", buffer: Buffer.from("PK-fake-zip") });
-    await page.locator(".import-section").first().waitFor();
+    await page.locator(".import-tab").first().waitFor();
     assert.equal(uploaded, 11, "the file goes up unchanged");
-    const text = (await page.locator("#importPlan").innerText()).replace(/\s+/g, " ");
+    const text = (await page.locator("#importPlan").evaluate((el) => { el.classList.remove("import-tabbed"); const t = (el as HTMLElement).innerText; el.classList.add("import-tabbed"); return t; })).replace(/\s+/g, " "); // every step at once: the tabs only hide
     assert.match(text, /Recognised as TraitFinder \(PlantEye\)\. On 2025-10-29 the sheet disagrees\. Vocabulary/, "the warning comes before the plan");
     assert.match(text, /Adds the object type Tray and the plant property Position in tray\. Done once; later imports reuse them\./);
     assert.match(text, /Codes set: 1 \(Olve = G5\)/);
@@ -2159,9 +2161,11 @@ test("e2e: import review (Marius 2026-11-15) — the objects tile says what it c
     await idle(page);
     await page.locator("#importBtn").click();
     await page.locator("#importFile").setInputFiles({ name: "export.zip", mimeType: "application/zip", buffer: Buffer.from("PK") });
-    await page.locator(".import-section").first().waitFor();
-    const tile = (await page.locator(".import-tile").first().innerText()).replace(/\s+/g, " ");
-    assert.match(tile, /^36 scientific objects \(4 plots and 32 plants\)$/, "32 plants + 4 blocks, not a bare 36");
+    await page.locator(".import-tab").first().waitFor();
+    await tab(page, "objects");
+    const objects = (await page.locator('[data-section="objects"]').innerText()).replace(/\s+/g, " ");
+    assert.match(objects, /New: 36 \(4 plots and 32 plants/, "32 plants + 4 blocks, not a bare 36");
+    await tab(page, "factors");
     const factors = (await page.locator('[data-section="factors"]').innerText()).replace(/\s+/g, " ");
     assert.match(factors, /A level of Treatment standard-fertilizer can't be created: PHIS doesn't accept - \+ = < > \? \/ \* & in a name\. Use ✎ Edit to change it, for example to standard_fertilizer\./);
     assert.match(await page.locator("#importFooter").innerText(), /Can't import this yet: a factor or level name has a character PHIS doesn't accept \(see Factors\)\. Nothing has been written to PHIS\./);
@@ -2193,7 +2197,7 @@ test("e2e: a file dropped on the import dialog is read like a chosen one — a C
       zone.dispatchEvent(new DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true }));
     }, { name, type, text });
     await drop("Trial_TraitFinder_20260108_PlantEye.csv", "text/csv", "unit,timestamp\n");
-    await page.locator(".import-section").first().waitFor();
+    await page.locator(".import-tab").first().waitFor();
     await drop("export.zip", "application/zip", "PK-fake");
     await idle(page);
     assert.deepEqual(seen, [
@@ -2216,10 +2220,10 @@ test("e2e: the review of an import into an existing experiment names what it fil
     await idle(page);
     await page.locator("#importBtn").click();
     await page.locator("#importFile").setInputFiles({ name: "x.csv", mimeType: "text/csv", buffer: Buffer.from("unit\n") });
-    await page.locator(".import-section").first().waitFor();
+    await page.locator(".import-tab").first().waitFor();
+    await tab(page, "objects");
     const text = (await page.locator("#importPlan").innerText()).replace(/\s+/g, " ");
     assert.match(text, /fills in what 2 of them lack: block \(2\), germplasm \(1\) and factor levels \(2\)/);
-    assert.match(await page.locator(".import-unchanged > summary").innerText(), /^Nothing to change in germplasm and factors/);
     assert.deepEqual([await page.locator('.import-section[data-section="germplasm"]').isVisible(), await page.locator('.import-section[data-section="objects"]').isVisible()], [false, true]);
   });
 });
@@ -2238,9 +2242,11 @@ test("e2e: import review — where the objects stand follows the device: recorde
     await idle(page);
     await page.locator("#importBtn").click();
     await page.locator("#importFile").setInputFiles({ name: "x.csv", mimeType: "text/csv", buffer: Buffer.from("unit\n") });
+    await tab(page, "objects");
     await page.locator("#importPlaces p").waitFor();
     const places = async () => (await page.locator("#importPlaces").innerText()).replace(/\s+/g, " ");
     assert.match(await places(), /Where they stand: 3 objects are recorded in HOLT_PT_G, the facility the device stands in/);
+    await tab(page, "choices");
     await page.locator("#importDevice .import-chip button").click();
     await idle(page); // the page re-renders from the change; reading at once sometimes saw the old text (flaked in CI)
     assert.match(await places(), /won't be recorded: no device is chosen/);
@@ -2275,6 +2281,7 @@ test("e2e: import review — objects that already stand in the same place are re
     await idle(page);
     await page.locator("#importBtn").click();
     await page.locator("#importFile").setInputFiles({ name: "x.csv", mimeType: "text/csv", buffer: Buffer.from("unit\n") });
+    await tab(page, "objects");
     await page.locator("#importReuseBox").waitFor();
     const box = async () => (await page.locator("#importReuseBox").innerText()).replace(/\s+/g, " ");
     assert.match(await box(), /Already in PHIS, standing in the same place: 2 \(1 plot and 1 plant\)\. They join this experiment as the same objects/);
@@ -2286,6 +2293,7 @@ test("e2e: import review — objects that already stand in the same place are re
     assert.deepEqual(seen.at(-1), { reuseObjects: false });
     assert.match(await page.locator('[data-section="objects"]').innerText(), /New: 5/);
     assert.equal(await page.locator("#importReuse").isChecked(), false, "still offered, so it can be switched back on");
+    await tab(page, "choices");
     await page.locator("#importDevice .import-chip button").click();
     await page.waitForFunction(() => document.querySelector("#importPlaces")?.textContent?.includes("no device is chosen"));
     await idle(page);
@@ -2347,6 +2355,7 @@ test("e2e: the import review preselects the general provenance, can name a new o
     assert.equal(await provenance.inputValue(), "prov:pe", "the matched one is preselected");
     assert.equal(await page.locator("select[data-sensor]").count(), 0, "one sensor: nothing to ask");
     assert.equal(await name.isVisible(), false);
+    await tab(page, "choices");
     const choices = (await page.locator('[data-section="choices"]').innerText()).replace(/\s+/g, " ");
     assert.match(choices, /Record this import as an annotation on the experiment \(files, what was written, what was left out, warnings\) PHIS records your account on it \?/);
     await provenance.selectOption({ label: "New..." });
@@ -2441,6 +2450,7 @@ test("e2e: the import review preselects the general provenance, can name a new o
     await a.selectOption("");
     assert.equal(await why.innerText(), "Updating the counts…");
     hold = null;
+    await tab(page, "experiment");
     await page.locator('.import-edit[data-edit="experiment"]').click();
     await page.locator('input[data-k="name"]').fill("Renamed");
     await page.locator('.import-editor [data-act="save"]').click();
@@ -2449,6 +2459,7 @@ test("e2e: the import review preselects the general provenance, can name a new o
     letGo();
     await idle(page);
     assert.equal(await page.locator(".import-edited").count(), 1, "the older answer is not shown");
+    await tab(page, "choices");
     await a.selectOption("d1");
     await idle(page);
     assert.deepEqual(planEdits.at(-1), { experiment: { name: "Renamed" } });
@@ -2478,11 +2489,13 @@ test("e2e: the import review preselects the general provenance, can name a new o
     cfg = { count: 12, sensors: ["A"], matched: "prov:pe", reuse: true };
     await upload();
     fail = { status: 500, contentType: "application/json", body: JSON.stringify({ error: "PHIS is down" }) };
+    await tab(page, "objects");
     await page.locator("#importReuse").uncheck();
     await problem.waitFor();
     await idle(page);
     assert.equal(await run.isEnabled(), true);
     // While a pencil Save is on its way Run is held (names become permanent URIs): refused or accepted, it is released after.
+    await tab(page, "experiment");
     await page.locator('.import-edit[data-edit="experiment"]').click();
     await page.locator('input[data-k="name"]').fill("Late");
     for (const refusing of [true, false]) {
@@ -2500,10 +2513,12 @@ test("e2e: the import review preselects the general provenance, can name a new o
     }
     // A run with an editor open and a failed re-plan beside it: both go, and the section shows its text again.
     fail = { status: 500, contentType: "application/json", body: JSON.stringify({ error: "PHIS is down" }) };
+    await tab(page, "objects");
     await page.locator("#importReuse").click();
     await problem.waitFor();
     await idle(page);
     fail = null;
+    await tab(page, "experiment");
     await page.locator('.import-edit[data-edit="experiment"]').click();
     runHold = new Promise<void>((r) => { finish = r; });
     await run.click();
@@ -4365,9 +4380,11 @@ test("e2e: import review — factor levels and new variables are editable by the
     await page.locator("#importFile").setInputFiles({ name: "export.zip", mimeType: "application/zip", buffer: Buffer.from("PK") });
     await page.locator("#importRunBtn").waitFor();
     assert.equal(await page.locator('.import-edit[data-edit="germplasm"]').count(), 0, "no germplasm in the file, nothing to edit");
+    await tab(page, "variables");
     await page.locator('.import-edit[data-edit="variables"]').click();
     assert.deepEqual(await page.locator('.import-editor input[data-orig]').evaluateAll((els) => els.map((e) => (e as HTMLInputElement).dataset.orig)), ["Height"], "only the new variable");
     await page.locator('.import-editor [data-act="cancel"]').click();
+    await tab(page, "factors");
     await page.locator('.import-edit[data-edit="factors"]').click();
     await page.locator('input[data-factor="Treatment"][data-level="15C"]').fill("15 °C");
     await page.locator('.import-editor [data-act="save"]').click();
@@ -4533,6 +4550,50 @@ test("e2e: Stop import during a run tells the server, says it is stopping, then 
     assert.ok(ran && cancelled === ran, "the same run id is sent to the run and to Stop");
     assert.match(await page.locator("#importFooter").innerText(), /^Stopped\./);
     assert.match(await page.locator("#importFooter").innerText(), /Nothing after that was written/);
+  });
+});
+
+test("e2e: the review's Measurements tab opens a window with the values a page at a time; filter, chips and column choice ask the server again; Close leaves the review as it was", async () => {
+  await withServerAndBrowser(async (base, page) => {
+    await setupStubs(page);
+    const plan = { instrument: "TraitFinder (PlantEye)", experiment: { name: "Barley 2024", startDate: "2025-10-22", exists: false },
+      germplasm: { existing: [], missing: [], ambiguous: [], codes: [] }, speciesOptions: [], factors: [], vocabulary: [],
+      variables: { existing: [], missing: [], parts: [] }, objects: { count: 1, kinds: [{ type: "plant", count: 1 }], sample: [] }, warnings: [],
+      measurements: { count: 4, objects: 1, variables: 3, days: 1, first: "2025-11-25T08:42:00", last: "2025-11-25T08:42:00", skipped: { empty: 1, notNumbers: { count: 0, examples: [] }, contradictions: { count: 0, examples: [] } }, timezone: "UTC" } };
+    await page.route("**/api/import/plan", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(plan) }));
+    const asked: string[] = [];
+    await page.route("**/api/import/inspect*", (r) => {
+      const u = new URL(r.request().url()).searchParams;
+      asked.push([u.get("kind"), u.get("flag"), u.get("q")].join("|"));
+      const left = u.get("flag") === "leftout";
+      return r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(left
+        ? { kind: "leftout", counts: { values: 4, leftOut: 1, outliers: 1 }, days: [], total: 1, page: 0, rows: [{ object: "B1-C1", variable: "Hue", date: "2025-11-25T08:42:00", reason: "empty", text: "" }] }
+        : { kind: "measurements", counts: { values: 4, leftOut: 1, outliers: 1 }, days: [], columns: ["Height", "NDVI", "Hue"], total: 2, page: 0, rows: [
+          { object: "B1-C1", date: "2025-11-25T08:42:00", sensor: "", cells: { Height: 10, NDVI: 0.5, Hue: 71 }, flags: [] },
+          { object: "B1-C2", date: "2025-11-25T08:42:00", sensor: "", cells: { Height: 950, NDVI: 0.4, Hue: 70 }, flags: ["Height"] }] }) });
+    });
+    await page.goto(base + "/#import");
+    await page.locator("#importFile").setInputFiles({ name: "x.csv", mimeType: "text/csv", buffer: Buffer.from("a,b\n1,2\n") });
+    await page.locator("#importRunBtn").waitFor();
+    await page.locator('.import-tab[data-tab="measurements"]').click();
+    await page.locator('.import-section[data-section="measurements"] .import-inspect').click();
+    const win = page.locator("dialog.inspect-window");
+    await win.locator("table").waitFor();
+    assert.deepEqual(await win.locator("th").allInnerTexts(), ["Object", "Scan time", "Height", "NDVI", "Hue"]);
+    assert.equal(await win.locator("td.out").innerText(), "950", "a value far from the rest is marked");
+    assert.match(await win.locator("#inspCount").innerText(), /Showing 1\u20132 of 2/);
+    await win.locator("#inspChips [data-flag=leftout]").click();
+    await win.locator("th", { hasText: "Why it is left out" }).waitFor();
+    assert.match(await win.locator("td").nth(3).innerText(), /empty/);
+    await win.locator("#inspChips [data-flag=all]").click();
+    await win.locator("#inspQ").fill("C2");
+    await win.locator("th", { hasText: "NDVI" }).waitFor();
+    await page.waitForFunction(() => document.querySelector("#inspQ") && true);
+    await idle(page);
+    assert.ok(asked.some((x) => x === "measurements||C2"), "the filter goes to the server: " + asked.join(" "));
+    await win.locator("#inspClose").click();
+    await win.waitFor({ state: "detached" });
+    assert.equal(await page.locator("#importRunBtn").isVisible(), true, "the review is as it was");
   });
 });
 
@@ -5725,6 +5786,7 @@ test("e2e: one drop of the instrument's ZIP: the review shows its 3D scans, the 
     await idle(page);
     await page.setInputFiles("#importFile", { name: "export.zip", mimeType: "application/zip", buffer: upload });
     await page.locator("#importRunBtn").waitFor();
+    await tab(page, "scans");
     await page.locator("#importScans figcaption").first().waitFor();
     assert.deepEqual(await page.locator("#importScans figcaption").allInnerTexts(), ["plant 1", "plant 2"]);
     assert.ok(bodies[0].includes("sheet.csv") && !bodies[0].includes("3D.tar.gz"), "only the sheet goes to the server");

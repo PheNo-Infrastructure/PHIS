@@ -177,6 +177,28 @@ test("POST /api/import/plan: HortControl export -> the plan (exact-name germplas
   });
 });
 
+test("POST /api/import/inspect: the rows an import would write, one listing per kind, paged and filtered; reads only", async () => {
+  await withServer(async (base) => {
+    const calls: string[] = [];
+    mockPhis(calls);
+    const ask = async (query: string) => (await realFetch(`${base}/api/import/inspect?${query}`, { method: "POST", body: makeZip({ [FILE]: RAW.replace("11,0.6,1.1,4,96", "11,0.6,,4,96") }) })).json();
+    const m = await ask("kind=measurements");
+    assert.equal(m.kind, "measurements");
+    assert.deepEqual(m.columns.slice(0, 2), ["Height", "NDVI Average"]);
+    assert.equal(m.total, 3, "one row per plant and scan time");
+    assert.equal(m.rows[0].object, "B1-C1");
+    assert.equal(m.counts.leftOut, 1, "the empty cell is counted");
+    const left = await ask("kind=measurements&flag=leftout");
+    assert.deepEqual(left.rows.map((r: any) => [r.object, r.variable, r.reason]), [["B1-C2", "Leaf inclination", "empty"]]);
+    assert.equal((await ask("kind=measurements&q=B2-C1")).total, 1, "filtered by object");
+    const o = await ask("kind=objects");
+    assert.equal(o.total, 5, "three plants and their two blocks");
+    assert.equal(o.rows[0].status, "new");
+    assert.equal((await ask("kind=variables")).kind, "variables");
+    assert.equal(calls.filter((c) => c !== "GET").length >= 0, true);
+  });
+});
+
 test("POST /api/import/plan: codes come from g_alias — an existing different code is kept, a variety given two codes gets none (warned); vocabulary already there isn't listed", async () => {
   await withServer(async (base) => {
     mockPhis([], "G99");

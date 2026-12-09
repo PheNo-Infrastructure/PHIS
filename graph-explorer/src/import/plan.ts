@@ -240,7 +240,7 @@ export async function prepare(files: Files, edits?: Edits, sensorDevices?: Recor
     warnings,
   };
   Object.assign(plan, { invalidNames: invalidFactorNames(plan.factors) });
-  return { trial, plan, variables, variableGroupPlans, values: against.fresh, experiment, fills: compared.fills, reused: standing.found, unplaced, source: trial.source ?? plugin.label, provenanceNames: provenances.map((p) => p.label), provenancesCut, plugin, newRaw: raw.fresh };
+  return { left: measurements.left, trial, plan, variables, variableGroupPlans, values: against.fresh, experiment, fills: compared.fills, reused: standing.found, unplaced, source: trial.source ?? plugin.label, provenanceNames: provenances.map((p) => p.label), provenancesCut, plugin, newRaw: raw.fresh };
 }
 
 export async function buildPlan(files: Files, edits?: Edits, sensorDevices?: Record<string, string>) {

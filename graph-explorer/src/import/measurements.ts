@@ -14,12 +14,13 @@ const EXAMPLES = 3;
 export function checkMeasurements(raw: Raw[]) {
   let empty = 0;
   const notNumbers: string[] = [];
+  const left: { object: string; variable: string; date: string; reason: string; text: string }[] = []; // every row not written, for the review's window
   const byKey = new Map<string, Value[]>();
   for (const m of raw) {
     const text = m.value.trim();
-    if (!text) { empty++; continue; }
+    if (!text) { empty++; left.push({ object: m.object, variable: m.variable, date: m.date, reason: "empty", text: "" }); continue; }
     const value = Number(text);
-    if (!Number.isFinite(value)) { notNumbers.push(`${m.object}, ${m.variable}, ${m.date.replace("T", " ")}: "${text}"`); continue; }
+    if (!Number.isFinite(value)) { left.push({ object: m.object, variable: m.variable, date: m.date, reason: "not a number", text }); notNumbers.push(`${m.object}, ${m.variable}, ${m.date.replace("T", " ")}: "${text}"`); continue; }
     const key = `${m.object}|${m.variable}|${m.date}|${m.metadata?.sensor ?? ""}`; // two sensors measuring the same plant are two values
     (byKey.get(key) ?? byKey.set(key, []).get(key)!).push({ ...m, value });
   }
@@ -30,11 +31,11 @@ export function checkMeasurements(raw: Raw[]) {
   for (const list of byKey.values()) {
     const distinct = [...new Set(list.map((v) => v.value))];
     if (distinct.length === 1) values.push(list[0]);
-    else contradictions.push(`${list[0].object}, ${list[0].variable}, ${list[0].date.replace("T", " ")}: ${distinct.join(" or ")}`);
+    else { for (const v of list) left.push({ object: v.object, variable: v.variable, date: v.date, reason: "the file gives two different values", text: String(v.value) }); contradictions.push(`${list[0].object}, ${list[0].variable}, ${list[0].date.replace("T", " ")}: ${distinct.join(" or ")}`); }
   }
   const dates = values.map((v) => v.date).sort();
   return {
-    values,
+    values, left,
     summary: {
       count: values.length,
       objects: new Set(values.map((v) => v.object)).size,

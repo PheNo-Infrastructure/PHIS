@@ -4,6 +4,7 @@ import type { RouteHandler } from "../http.ts";
 import { readZip } from "../import/files.ts";
 import { buildPlan } from "../import/plan.ts";
 import { runImport } from "../import/run.ts";
+import { inspect } from "../import/inspect.ts";
 import { parseEdits } from "../import/edits.ts";
 import { factorCatalogue, unitList } from "../import/factors.ts";
 
@@ -40,7 +41,7 @@ export const handleImport: RouteHandler = async (req, res, { pathname, searchPar
     res.end("{}");
     return true;
   }
-  const route = { "/api/import/plan": "plan", "/api/import/run": "run" }[pathname];
+  const route = { "/api/import/plan": "plan", "/api/import/run": "run", "/api/import/inspect": "inspect" }[pathname];
   if (!route || req.method !== "POST") return false;
   const reply = (status: number, body: unknown) => {
     res.writeHead(status, { "Content-Type": "application/json" });
@@ -86,6 +87,12 @@ export const handleImport: RouteHandler = async (req, res, { pathname, searchPar
   // sensorDevice=<sensor>=<device uri>: the sensor is everything before the first "=". The plan takes them too, so it counts
   // the values already in PHIS as the run will.
   const sensorDevices = Object.fromEntries(searchParams.getAll("sensorDevice").filter((p) => p.includes("=")).map((p) => [p.slice(0, p.indexOf("=")), p.slice(p.indexOf("=") + 1)]).filter(([s, d]) => s && d));
+  if (route === "inspect") {
+    await respondOpenSilexErrors(res, async () => reply(200, await inspect(files, edits, sensorDevices, {
+      kind: searchParams.get("kind") ?? "", q: searchParams.get("q") ?? "", flag: searchParams.get("flag") ?? "", day: searchParams.get("day") ?? "", page: Math.max(0, Number(searchParams.get("page")) || 0),
+    })));
+    return true;
+  }
   if (route === "plan") {
     await respondOpenSilexErrors(res, async () => reply(200, await buildPlan(files, edits, sensorDevices)));
     return true;
