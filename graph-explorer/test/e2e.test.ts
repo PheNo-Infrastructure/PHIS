@@ -4581,7 +4581,7 @@ test("e2e: the review's Measurements tab opens a window with the values a page a
     await win.locator("table").waitFor();
     assert.deepEqual(await win.locator("th").allInnerTexts(), ["Object", "Scan time", "Height", "NDVI", "Hue"]);
     assert.equal(await win.locator("td.out").innerText(), "950", "a value far from the rest is marked");
-    assert.match(await win.locator("#inspCount").innerText(), /Showing 1\u20132 of 2/);
+    assert.match(await win.locator("#inspCount").innerText(), /Showing 2 of 2/);
     await win.locator("#inspChips [data-flag=leftout]").click();
     await win.locator("th", { hasText: "Why it is left out" }).waitFor();
     assert.match(await win.locator("td").nth(3).innerText(), /empty/);
@@ -4594,6 +4594,80 @@ test("e2e: the review's Measurements tab opens a window with the values a page a
     await win.locator("#inspClose").click();
     await win.waitFor({ state: "detached" });
     assert.equal(await page.locator("#importRunBtn").isVisible(), true, "the review is as it was");
+  });
+});
+
+test("e2e: the inspect window is one long list: the next chunk loads while you scroll, and the count says how many are in", async () => {
+  await withServerAndBrowser(async (base, page) => {
+    await setupStubs(page);
+    const plan = { instrument: "TraitFinder (PlantEye)", experiment: { name: "Barley 2024", startDate: "2025-10-22", exists: false },
+      germplasm: { existing: [], missing: [], ambiguous: [], codes: [] }, speciesOptions: [], factors: [], vocabulary: [],
+      variables: { existing: [], missing: [], parts: [] }, objects: { count: 450, kinds: [{ type: "plant", count: 450 }], sample: [] }, warnings: [] };
+    await page.route("**/api/import/plan", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(plan) }));
+    const pages: string[] = [];
+    await page.route("**/api/import/inspect*", (r) => {
+      const n = Number(new URL(r.request().url()).searchParams.get("page"));
+      pages.push(String(n));
+      const rows = Array.from({ length: Math.max(0, Math.min(200, 450 - n * 200)) }, (_, i) => ({ name: "P" + (n * 200 + i), type: "plant", parent: "", germplasm: "", factors: "", place: "", status: "new" }));
+      return r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ kind: "objects", total: 450, page: n, size: 200, rows }) });
+    });
+    await page.goto(base + "/#import");
+    await page.locator("#importFile").setInputFiles({ name: "x.csv", mimeType: "text/csv", buffer: Buffer.from("a,b\n1,2\n") });
+    await page.locator("#importRunBtn").waitFor();
+    await page.locator('.import-tab[data-tab="objects"]').click();
+    await page.locator('.import-section[data-section="objects"] .import-inspect').click();
+    const win = page.locator("dialog.inspect-window");
+    await win.locator("tbody tr").first().waitFor();
+    assert.equal(await win.locator("#inspPrev, #inspNext").count(), 0, "no page buttons");
+    await page.waitForFunction(() => { const el = document.querySelector("#inspBody"); el.scrollTop = el.scrollHeight; return el.querySelectorAll("tbody tr").length === 450; }, null, { timeout: 15000 }); // keeps scrolling to the end, as a reader would
+    assert.match(await win.locator("#inspCount").innerText(), /Showing 450 of 450$/);
+    assert.deepEqual([...new Set(pages)].sort(), ["0", "1", "2"]);
+  });
+});
+
+test("e2e: opening a past import and coming back (Back) gives the import review again, with the same file", async () => {
+  await withServerAndBrowser(async (base, page) => {
+    await setupStubs(page);
+    const plan = { instrument: "TraitFinder (PlantEye)", experiment: { name: "Barley 2024", startDate: "2025-10-22", exists: false },
+      germplasm: { existing: [], missing: [], ambiguous: [], codes: [] }, speciesOptions: [], factors: [], vocabulary: [],
+      variables: { existing: [], missing: [], parts: [] }, objects: { count: 1, kinds: [{ type: "plant", count: 1 }], sample: [] }, warnings: [] };
+    await page.route("**/api/import/plan", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(plan) }));
+    await page.goto(base + "/#import");
+    await page.locator("#importFile").setInputFiles({ name: "x.csv", mimeType: "text/csv", buffer: Buffer.from("a,b\n1,2\n") });
+    await page.locator("#importRunBtn").waitFor();
+    await page.evaluate(() => { location.hash = "overview"; });
+    await page.waitForFunction(() => document.body.dataset.view === "overview");
+    await page.goBack();
+    await page.locator("#importRunBtn").waitFor();
+    assert.match(await page.locator("#importPlan").innerText(), /Barley 2024/);
+  });
+});
+
+test("e2e: the device list under Measured with closes without picking anything: Escape, a click elsewhere", async () => {
+  await withServerAndBrowser(async (base, page) => {
+    await setupStubs(page);
+    const plan = { instrument: "TraitFinder (PlantEye)", experiment: { name: "Barley 2024", startDate: "2025-10-22", exists: false },
+      germplasm: { existing: [], missing: [], ambiguous: [], codes: [] }, speciesOptions: [], factors: [], vocabulary: [],
+      variables: { existing: [], missing: [], parts: [] }, objects: { count: 1, kinds: [{ type: "plant", count: 1 }], sample: [] }, warnings: [],
+      options: { devices: [{ id: "d1", label: "UiT-TraitFinder" }, { id: "d2", label: "Nikon Z6III" }], persons: [], groups: [] } };
+    await page.route("**/api/import/plan", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(plan) }));
+    await page.goto(base + "/#import");
+    await page.locator("#importFile").setInputFiles({ name: "x.csv", mimeType: "text/csv", buffer: Buffer.from("a,b\n1,2\n") });
+    await tab(page, "choices");
+    const menu = page.locator("#importDeviceMenu");
+    await page.locator("#importDeviceAdd").click();
+    await menu.waitFor();
+    assert.equal(await menu.locator("button").count(), 2);
+    await page.keyboard.press("Escape");
+    await menu.waitFor({ state: "hidden" });
+    await page.locator("#importDeviceAdd").click();
+    await menu.waitFor();
+    await page.locator("h3", { hasText: "Made by" }).click();
+    await menu.waitFor({ state: "hidden" });
+    assert.equal(await page.locator("#importDevice .import-chip").count(), 0, "nothing was picked");
+    await page.locator("#importDeviceAdd").click();
+    await menu.locator("button", { hasText: "Nikon" }).click();
+    assert.equal(await page.locator("#importDevice .import-chip").count(), 1);
   });
 });
 

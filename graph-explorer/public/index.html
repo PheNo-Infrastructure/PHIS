@@ -299,6 +299,11 @@ body:not([data-view="browse"]) #graphPane { display: none; }
 .import-hint { font-size: 12px; color: var(--ink-soft, var(--ink)); min-height: 1em; }
 .import-form .import-devices { display: flex; flex-wrap: wrap; gap: 4px; max-width: 380px; }
 .import-form .import-devices input { flex: 1 1 140px; }
+.import-devices-wrap { position: relative; max-width: 380px; }
+.import-device-menu { position: absolute; z-index: 20; left: 0; right: 0; top: 100%; max-height: 220px; overflow: auto; background: var(--bg); border: 1px solid var(--border-strong); border-radius: 6px; box-shadow: 0 4px 14px rgba(0,0,0,.12); }
+.import-device-menu button { display: block; width: 100%; text-align: left; border: 0; background: transparent; font: inherit; font-size: 13px; padding: 5px 10px; cursor: pointer; }
+.import-device-menu button:hover { background: var(--accent-soft, #e6efdc); }
+.import-device-menu span { display: block; padding: 5px 10px; font-size: 13px; color: var(--ink-faint); }
 .import-form .import-chip { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; padding: 2px 4px 2px 8px; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--type-device-soft); }
 .import-form .import-chip button { border: 0; background: none; color: inherit; cursor: pointer; font-size: 14px; line-height: 1; padding: 0 3px; }
 .import-form .import-note { margin: -4px 0 0; font-size: 12px; color: var(--ink-faint); }
@@ -1871,9 +1876,14 @@ const VIEWS = ["overview", "setup", "import", "browse"];
 const PAGE_VIEWS = new Set(["overview", "setup", "import", "adding"]); // "adding" has no hash: Set up locks you into it
 let view = "overview";
 const viewFromHash = () => { const h = location.hash.slice(1).split("&")[0]; return VIEWS.includes(h) ? h : "overview"; };
+let parkedImport = null; // the file of an import review that was left (a click on a past import, say); Back or the Import tab reads it again
 function applyView(next) {
   if (next !== "adding" && adding) { selection = adding.selection; adding = null; } // left by the back button
-  if (importSession && next !== "adding" && next !== (importSession.inSetup ? "setup" : "import")) importSession = null; // leaving the page ends an import session (a run in progress keeps going on the server)
+  if (importSession && next !== "adding" && next !== (importSession.inSetup ? "setup" : "import")) {
+    if (!importSession.inSetup && importSession.file && !importSession.ran) parkedImport = importSession.file; // a file under review is read again on the way back
+    importSession = null; // leaving the page ends an import session (a run in progress keeps going on the server)
+  }
+  if (next === "import" && !importSession && parkedImport) { importSession = { file: parkedImport, resume: true }; parkedImport = null; }
   view = next;
   document.body.dataset.view = next;
   document.querySelectorAll("#mainnav a").forEach(a => a.getAttribute("href") === "#" + next ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
@@ -6153,6 +6163,7 @@ function wireImportPage(opts) {
     };
     // A run starts: no old problem or "Try again" stays beside it, nothing can ask for a new plan, and an answer still on its way is not drawn.
     const started = () => {
+      if (importSession) importSession.ran = true; // a file that was run is not offered again on the way back
       asked++; pending = false;
       out.querySelectorAll(".import-problem, .import-editor").forEach((el) => el.remove());
       out.querySelectorAll(".import-section.editing").forEach((el) => el.classList.remove("editing"));
@@ -6190,15 +6201,17 @@ function wireImportPage(opts) {
       await readFile(file);
     } catch (err) { document.getElementById("importPlan").innerHTML = `<div class="import-warning">Couldn't read what was dropped: ${escapeHtml(String(err))}</div>`; }
   };
+  let resume = !!opts.resume;
   const readFile = async (f) => {
     const out = document.getElementById("importPlan");
     asked++; askedPatch = {}; pending = false; refusal = ""; // a re-plan of the file before this one is not shown
-    if (!opts.resume) importEdits = opts.into ? { experiment: { name: opts.into.label } } : {};
+    if (!resume) importEdits = opts.into ? { experiment: { name: opts.into.label } } : {};
+    resume = false; // only the file that came back keeps its edits; a new file starts clean
     if (!f) { out.innerHTML = ""; return; }
     if (scanSection?.dataset.busy) { showToast("Scans are still uploading. Drop the next file when they are done.", 8000); return; }
     scanSection?.remove();
     importScans = null;
-    importSession = { ...opts, live: true }; // from now on the page keeps what it shows
+    importSession = { ...opts, live: true, file: f }; // from now on the page keeps what it shows
     importTab = ""; // a new file starts on the tab that needs attention
     if (/\.(tar\.gz|tgz)$/i.test(f.name)) {
       out.innerHTML = "";
@@ -6404,17 +6417,22 @@ function openInspect(kind, title, file) {
   dlg.className = "inspect-window";
   dlg.innerHTML = `<div class="inspect-head"><b id="inspTitle">${escapeHtml(title)}</b><button type="button" class="btn small" id="inspClose">Close</button></div>
     <div class="inspect-tools"><input type="search" id="inspQ" placeholder="Filter"><span id="inspChips"></span><select id="inspDay" hidden></select><span id="inspCols" hidden></span></div>
-    <div class="inspect-body" id="inspBody">Reading\u2026</div>
-    <div class="inspect-foot"><span id="inspCount"></span><span><button type="button" class="btn small" id="inspPrev">Previous</button> <button type="button" class="btn small" id="inspNext">Next</button></span></div>`;
+    <div class="inspect-body" id="inspBody">Reading…</div>
+    <div class="inspect-foot"><span id="inspCount"></span></div>`;
   document.body.appendChild(dlg);
   const q = id => dlg.querySelector("#" + id);
-  const st = { q: "", flag: "all", day: "", page: 0, shown: null, urls: [], token: inspectToken };
+  const st = { q: "", flag: "all", day: "", rows: [], total: 0, size: 0, meta: null, urls: [], token: inspectToken, busy: false, zip: null, cols: null };
   const fmt = n => Number(n).toLocaleString("en", { maximumFractionDigits: 3 });
+  const e = escapeHtml;
   const CHIPS = { measurements: [["all", "All"], ["leftout", "Left out"], ["outliers", "Outside the usual range"]], objects: [["all", "All"], ["new", "New"], ["already in PHIS", "Already in PHIS"], ["in this experiment", "In this experiment"]], variables: [["all", "All"], ["new", "New"], ["already in PHIS", "Already in PHIS"]], rawfiles: [["all", "All"], ["new", "New"], ["already in PHIS", "Already in PHIS"]] }[kind];
-  let timer = 0, token = 0;
-  const load = async () => {
-    const mine = ++token;
-    const params = new URLSearchParams({ kind, q: st.q, flag: st.flag === "all" ? "" : st.flag, day: st.day, page: String(st.page) });
+  let timer = 0, gen = 0, io = null;
+  // One long list: the server hands the rows over in chunks, and the next chunk is fetched while you are still a screen away from the end.
+  const load = async (reset) => {
+    if (reset) { gen++; st.rows = []; st.total = 0; st.meta = null; st.busy = false; st.urls.splice(0).forEach(u => URL.revokeObjectURL(u)); io?.disconnect(); q("inspBody").innerHTML = "Reading…"; q("inspBody").scrollTop = 0; }
+    else if (st.busy || st.rows.length >= st.total) return;
+    const mine = gen;
+    st.busy = true;
+    const params = new URLSearchParams({ kind, q: st.q, flag: st.flag === "all" ? "" : st.flag, day: st.day, page: String(st.size ? st.rows.length / st.size : 0) });
     for (const c of sensorChoices()) params.append("sensorDevice", c);
     let body;
     try {
@@ -6425,64 +6443,97 @@ function openInspect(kind, title, file) {
       body = await res.json();
       if (res.ok) st.token = body.token;
       if (!res.ok) throw new Error(body.error || String(res.status));
-    } catch (err) { if (mine === token) q("inspBody").innerHTML = `<div class="import-warning">${escapeHtml(err.message || String(err))}</div>`; return; }
-    if (mine !== token) return;
-    st.shown = body;
-    draw();
+    } catch (err) { if (mine === gen) { st.busy = false; q("inspBody").innerHTML = `<div class="import-warning">${e(err.message || String(err))}</div>`; } return; }
+    if (mine !== gen) return;
+    st.busy = false;
+    st.size = body.size;
+    st.total = body.total;
+    if (!st.meta) { st.meta = body; shell(); }
+    const first = st.rows.length;
+    st.rows.push(...body.rows);
+    add(body.rows, first);
+    count();
+    fill();
   };
-  const draw = () => {
-    const b = st.shown, e = escapeHtml;
-    st.urls.splice(0).forEach(u => URL.revokeObjectURL(u));
+  const count = () => { q("inspCount").textContent = st.total ? `Showing ${st.rows.length.toLocaleString("en")} of ${st.total.toLocaleString("en")}${st.rows.length < st.total ? " – more load as you scroll" : ""}` : "Nothing matches"; };
+  const fill = () => { const b = q("inspBody"); if (b.scrollTop + b.clientHeight >= b.scrollHeight - 800) load(false); };
+  // The frame of the list (head row, chips, filters); the rows are added to it chunk by chunk.
+  const shell = () => {
+    const b = st.meta, body = q("inspBody");
     const counts = b.counts;
     q("inspChips").innerHTML = CHIPS.map(([k, label]) => `<button type="button" class="chip${st.flag === k ? " on" : ""}" data-flag="${e(k)}">${e(label)}${counts ? ` <b>${k === "leftout" ? counts.leftOut : k === "outliers" ? counts.outliers : counts.values}</b>` : ""}</button>`).join("");
     if (b.days && b.days.length > 1) { q("inspDay").hidden = false; q("inspDay").innerHTML = `<option value="">All scan days</option>${b.days.map(d => `<option${d === st.day ? " selected" : ""}>${e(d)}</option>`).join("")}`; }
-    const from = b.total ? b.page * 50 + 1 : 0;
-    q("inspCount").textContent = `${b.total ? `Showing ${from}\u2013${from + b.rows.length - 1} of ${b.total.toLocaleString("en")}` : "Nothing matches"}`;
-    q("inspPrev").disabled = b.page === 0;
-    q("inspNext").disabled = (b.page + 1) * 50 >= b.total;
-    const body = q("inspBody");
+    let head;
     if (b.kind === "measurements") {
       st.cols ??= b.columns.slice(0, 6);
       q("inspCols").hidden = false;
       q("inspCols").innerHTML = `<details class="inspect-cols"><summary>Columns (${st.cols.length} of ${b.columns.length})</summary><div>${b.columns.map(c => `<label><input type="checkbox" data-col="${e(c)}"${st.cols.includes(c) ? " checked" : ""}> ${e(c)}</label>`).join("")}</div></details>`;
-      body.innerHTML = `<table><tr><th>Object</th><th>Scan time</th>${st.cols.map(c => `<th>${e(c)}</th>`).join("")}</tr>${b.rows.map(r => `<tr><td>${e(r.object)}</td><td>${e(r.date.replace("T", " ").slice(0, 16))}</td>${st.cols.map(c => r.cells[c] === undefined ? `<td class="dim">\u2013</td>` : `<td class="${r.flags.includes(c) ? "out" : ""}">${fmt(r.cells[c])}</td>`).join("")}</tr>`).join("")}</table>`;
-    } else if (b.kind === "leftout") {
-      body.innerHTML = `<table><tr><th>Object</th><th>Variable</th><th>Scan time</th><th>Why it is left out</th><th>In the file</th></tr>${b.rows.map(r => `<tr><td>${e(r.object)}</td><td>${e(r.variable)}</td><td>${e(r.date.replace("T", " ").slice(0, 16))}</td><td>${e(r.reason)}</td><td>${e(r.text)}</td></tr>`).join("")}</table>`;
-    } else if (b.kind === "objects") {
-      body.innerHTML = `<table><tr><th>Name</th><th>Type</th><th>Part of</th><th>Germplasm</th><th>Factors</th><th>Where</th><th>Status</th></tr>${b.rows.map(r => `<tr><td>${e(r.name)}</td><td>${e(r.type)}</td><td>${e(r.parent)}</td><td>${e(r.germplasm)}</td><td>${e(r.factors)}</td><td>${e(r.place)}</td><td><span class="pill ${r.status === "new" ? "new" : "old"}">${e(r.status)}</span></td></tr>`).join("")}</table><p class="page-note">The names become permanent URIs. Rename in the review's Edit.</p>`;
-    } else if (b.kind === "variables") {
-      body.innerHTML = `<table><tr><th>Name</th><th>Entity</th><th>Characteristic</th><th>Method</th><th>Unit</th><th>Status</th></tr>${b.rows.map(r => `<tr><td>${e(r.name)}</td><td>${e(r.entity)}</td><td>${e(r.characteristic)}</td><td>${e(r.method)}</td><td>${e(r.unit)}</td><td><span class="pill ${r.status === "new" ? "new" : "old"}">${e(r.status)}</span></td></tr>`).join("")}</table>`;
-    } else {
-      body.innerHTML = `<div class="inspect-grid">${b.rows.map((r, i) => `<figure data-i="${i}"><div class="inspect-thumb">${r.kind === "photo" ? "" : e(r.filename.split(".").pop())}</div><figcaption>${e(r.filename)}<br>${r.object ? `goes to ${e(r.object)}` : "no object"}<br><span class="pill ${r.status === "new" ? "new" : "old"}">${e(r.status)}</span> ${fmt(r.size / 1024)} KB</figcaption></figure>`).join("")}</div>`;
-      zipEntries(file).then(async entries => {
-        const byName = new Map((entries ?? []).map(x => [x.name, x]));
-        const queue = [...b.rows.entries()].filter(([, r]) => r.kind === "photo");
-        const worker = async () => {
-          for (let next; (next = queue.shift()) && body.isConnected && st.shown === b;) {
-            const [i, r] = next, entry = byName.get(r.path);
-            if (!entry) continue;
-            const bytes = await entry.data(), blob = entry.method === 8 ? await new Response(unpacked(bytes, entry.method)).blob() : bytes;
-            if (st.shown !== b) return; // paged on: the urls of this page are already let go
-            const url = URL.createObjectURL(blob);
-            st.urls.push(url);
-            const box = body.querySelector(`figure[data-i="${i}"] .inspect-thumb`);
-            if (box) box.innerHTML = `<img src="${url}" alt="${e(r.filename)}">`;
-          }
-        };
-        await Promise.all([worker(), worker(), worker(), worker(), worker(), worker()]);
-      }).catch(() => {});
+      head = `<th>Object</th><th>Scan time</th>${st.cols.map(c => `<th>${e(c)}</th>`).join("")}`;
+    } else if (b.kind === "leftout") head = `<th>Object</th><th>Variable</th><th>Scan time</th><th>Why it is left out</th><th>In the file</th>`;
+    else if (b.kind === "objects") head = `<th>Name</th><th>Type</th><th>Part of</th><th>Germplasm</th><th>Factors</th><th>Where</th><th>Status</th>`;
+    else if (b.kind === "variables") head = `<th>Name</th><th>Entity</th><th>Characteristic</th><th>Method</th><th>Unit</th><th>Status</th>`;
+    if (head) body.innerHTML = `<table><thead><tr>${head}</tr></thead><tbody></tbody></table>${b.kind === "objects" ? `<p class="page-note">The names become permanent URIs. Rename in the review's Edit.</p>` : ""}`;
+    else {
+      body.innerHTML = `<div class="inspect-grid"></div>`;
+      io = new IntersectionObserver(es => es.forEach(en => { if (en.isIntersecting) { io.unobserve(en.target); thumb(en.target); } }), { root: body, rootMargin: "400px" });
     }
   };
-  q("inspChips").addEventListener("click", ev => { const c = ev.target.closest("[data-flag]"); if (c) { st.flag = c.dataset.flag; st.page = 0; load(); } });
-  q("inspDay").addEventListener("change", ev => { st.day = ev.target.value; st.page = 0; load(); });
-  q("inspQ").addEventListener("input", ev => { clearTimeout(timer); timer = setTimeout(() => { st.q = ev.target.value; st.page = 0; load(); }, 250); });
-  q("inspCols").addEventListener("change", ev => { const c = ev.target.closest("[data-col]"); if (c) { st.cols = [...q("inspCols").querySelectorAll("[data-col]:checked")].map(x => x.dataset.col); draw(); } });
-  q("inspPrev").addEventListener("click", () => { st.page--; load(); });
-  q("inspNext").addEventListener("click", () => { st.page++; load(); });
+  const rowHtml = (r, i) => {
+    const b = st.meta;
+    if (b.kind === "measurements") return `<tr><td>${e(r.object)}</td><td>${e(r.date.replace("T", " ").slice(0, 16))}</td>${st.cols.map(c => r.cells[c] === undefined ? `<td class="dim">–</td>` : `<td class="${r.flags.includes(c) ? "out" : ""}">${fmt(r.cells[c])}</td>`).join("")}</tr>`;
+    if (b.kind === "leftout") return `<tr><td>${e(r.object)}</td><td>${e(r.variable)}</td><td>${e(r.date.replace("T", " ").slice(0, 16))}</td><td>${e(r.reason)}</td><td>${e(r.text)}</td></tr>`;
+    if (b.kind === "objects") return `<tr><td>${e(r.name)}</td><td>${e(r.type)}</td><td>${e(r.parent)}</td><td>${e(r.germplasm)}</td><td>${e(r.factors)}</td><td>${e(r.place)}</td><td><span class="pill ${r.status === "new" ? "new" : "old"}">${e(r.status)}</span></td></tr>`;
+    if (b.kind === "variables") return `<tr><td>${e(r.name)}</td><td>${e(r.entity)}</td><td>${e(r.characteristic)}</td><td>${e(r.method)}</td><td>${e(r.unit)}</td><td><span class="pill ${r.status === "new" ? "new" : "old"}">${e(r.status)}</span></td></tr>`;
+    return `<figure data-i="${i}"><div class="inspect-thumb">${r.kind === "photo" ? "" : e(r.filename.split(".").pop())}</div><figcaption>${e(r.filename)}<br>${r.object ? `goes to ${e(r.object)}` : "no object"}<br><span class="pill ${r.status === "new" ? "new" : "old"}">${e(r.status)}</span> ${fmt(r.size / 1024)} KB</figcaption></figure>`;
+  };
+  const add = (rows, first) => {
+    const html = rows.map((r, i) => rowHtml(r, first + i)).join("");
+    const body = q("inspBody");
+    if (st.meta.kind === "rawfiles") {
+      const grid = body.querySelector(".inspect-grid");
+      grid.insertAdjacentHTML("beforeend", html);
+      grid.querySelectorAll("figure").forEach((f, i) => { if (i >= first) io.observe(f); });
+    } else body.querySelector("tbody").insertAdjacentHTML("beforeend", html);
+  };
+  // Photo thumbnails: only for the ones near the screen, six at a time, read out of the ZIP the file came in.
+  let active = 0; const waiting = [];
+  const pump = () => { while (active < 6 && waiting.length) { active++; waiting.shift()().finally(() => { active--; pump(); }); } };
+  const thumb = fig => {
+    const mine = gen;
+    waiting.push(async () => {
+      const r = st.rows[Number(fig.dataset.i)];
+      if (!r || r.kind !== "photo" || mine !== gen || !fig.isConnected) return;
+      try {
+        st.zip ??= zipEntries(file).then(es => new Map((es ?? []).map(x => [x.name, x])));
+        const entry = (await st.zip).get(r.path);
+        if (!entry) return;
+        const bytes = await entry.data(), blob = entry.method === 8 ? await new Response(unpacked(bytes, entry.method)).blob() : bytes;
+        if (mine !== gen || !fig.isConnected) return;
+        const url = URL.createObjectURL(blob);
+        st.urls.push(url);
+        fig.querySelector(".inspect-thumb").innerHTML = `<img src="${url}" alt="${e(r.filename)}">`;
+      } catch {}
+    });
+    pump();
+  };
+  q("inspChips").addEventListener("click", ev => { const c = ev.target.closest("[data-flag]"); if (c) { st.flag = c.dataset.flag; load(true); } });
+  q("inspDay").addEventListener("change", ev => { st.day = ev.target.value; load(true); });
+  q("inspQ").addEventListener("input", ev => { clearTimeout(timer); timer = setTimeout(() => { st.q = ev.target.value; load(true); }, 250); });
+  q("inspCols").addEventListener("change", ev => {
+    const c = ev.target.closest("[data-col]");
+    if (!c) return;
+    st.cols = [...q("inspCols").querySelectorAll("[data-col]:checked")].map(x => x.dataset.col);
+    const body = q("inspBody"), top = body.scrollTop;
+    q("inspCols").querySelector("summary").textContent = `Columns (${st.cols.length} of ${st.meta.columns.length})`;
+    body.querySelector("thead tr").innerHTML = `<th>Object</th><th>Scan time</th>${st.cols.map(c => `<th>${e(c)}</th>`).join("")}`;
+    body.querySelector("tbody").innerHTML = st.rows.map((r, i) => rowHtml(r, i)).join("");
+    body.scrollTop = top;
+  });
+  q("inspBody").addEventListener("scroll", fill);
   q("inspClose").addEventListener("click", () => dlg.close());
-  dlg.addEventListener("close", () => { st.urls.forEach(u => URL.revokeObjectURL(u)); dlg.remove(); });
+  dlg.addEventListener("close", () => { gen++; io?.disconnect(); st.urls.forEach(u => URL.revokeObjectURL(u)); dlg.remove(); });
   dlg.showModal();
-  load();
+  load(true);
 }
 let importTab = "";
 const INSPECTABLE = { measurements: ["measurements", "Measurements", "value"], objects: ["objects", "Scientific objects", "object"], variables: ["variables", "Variables", "variable"], raw: ["rawfiles", "Raw files", "file"] };
@@ -6650,7 +6701,7 @@ function importChoicesHtml(p) {
     <h3><span class="h-title">Made by${p.experiment.exists ? "" : " and visible to"}<small>so the data can be traced${p.experiment.exists ? "" : " and shared"}</small></span></h3>
     <div class="import-form">
       <span class="import-field-name">Measured with</span>
-      <div class="import-devices" id="importDevice">${startDevices(o).map(id => deviceChipHtml(id, o.devices)).join("")}<input id="importDeviceAdd" list="importDeviceList" placeholder="Type to find a device…" autocomplete="off"><datalist id="importDeviceList">${o.devices.map(d => `<option value="${escapeHtml(d.label)}">`).join("")}</datalist></div>
+      <div class="import-devices-wrap"><div class="import-devices" id="importDevice">${startDevices(o).map(id => deviceChipHtml(id, o.devices)).join("")}<input id="importDeviceAdd" placeholder="Type to find a device…" autocomplete="off"></div><div class="import-device-menu" id="importDeviceMenu" hidden></div></div>
       <p class="import-note">Add every device that made the data <span class="tip" tabindex="0" title="For example the scanner and its software. None added = no device." aria-label="For example the scanner and its software. None added = no device.">?</span></p>
       ${o.usedDevices ? `<p class="import-note">pre-selected: this experiment's values were stored with it</p>` : o.matchedDevice ? `<p class="import-note">pre-selected because its name holds "${escapeHtml(o.matchedBecause)}", the instrument named in the file</p>` : ""}
       ${p.experiment.exists ? "" : `<label for="importShare">Who can see the new experiment</label>
@@ -6770,10 +6821,34 @@ function wireImportRun(file, plan, close, onDevices, onStart, onRefused) {
   const species = document.getElementById("importSpecies");
   const newSpecies = document.getElementById("importNewSpecies");
   const deviceBox = document.getElementById("importDevice"), deviceAdd = document.getElementById("importDeviceAdd");
+  // The list under the box opens on a click and closes on Escape, a click anywhere else or leaving the box: nothing has to be picked to get out.
+  const deviceMenu = document.getElementById("importDeviceMenu");
+  const openDeviceMenu = () => {
+    const typed = deviceAdd.value.trim().toLowerCase(), have = new Set([...deviceBox.querySelectorAll("[data-id]")].map(c => c.dataset.id));
+    const list = plan.options.devices.filter(d => !have.has(d.id) && d.label.toLowerCase().includes(typed));
+    deviceMenu.innerHTML = list.length ? list.map(d => `<button type="button" data-id="${escapeHtml(d.id)}">${escapeHtml(d.label)}</button>`).join("") : `<span>No device matches</span>`;
+    deviceMenu.hidden = false;
+  };
+  if (deviceAdd && deviceMenu) {
+    for (const ev of ["focus", "click", "input"]) deviceAdd.addEventListener(ev, openDeviceMenu);
+    deviceAdd.addEventListener("blur", () => { deviceMenu.hidden = true; });
+    const away = ev => { if (!deviceMenu.isConnected) document.removeEventListener("pointerdown", away); else if (!ev.target.closest?.(".import-devices-wrap")) deviceMenu.hidden = true; };
+    document.addEventListener("pointerdown", away);
+    deviceAdd.addEventListener("keydown", ev => { if (ev.key === "Escape") { deviceMenu.hidden = true; deviceAdd.blur(); } });
+    deviceMenu.addEventListener("mousedown", ev => { // before the box loses focus, so the click lands
+      ev.preventDefault();
+      const b = ev.target.closest("button[data-id]");
+      if (!b) return;
+      deviceAdd.insertAdjacentHTML("beforebegin", deviceChipHtml(b.dataset.id, plan.options.devices));
+      deviceAdd.value = ""; deviceMenu.hidden = true;
+      refreshPlaces();
+    });
+  }
   deviceAdd?.addEventListener("change", () => {
     const d = plan.options.devices.find(x => x.label === deviceAdd.value.trim() && !deviceBox.querySelector(`[data-id="${CSS.escape(x.id)}"]`));
     if (d) deviceAdd.insertAdjacentHTML("beforebegin", deviceChipHtml(d.id, plan.options.devices));
     if (d || !deviceAdd.value.trim()) deviceAdd.value = "";
+    if (d) deviceMenu.hidden = true;
     refreshPlaces();
   });
   const refreshPlaces = () => {

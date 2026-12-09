@@ -4,11 +4,11 @@ import type { Files } from "./plugins.ts";
 import type { Edits } from "./edits.ts";
 import { prepare } from "./plan.ts";
 
-const PAGE = 50;
+const PAGE = 200;
 export type InspectQuery = { kind: string; q: string; page: number; flag: string; day: string };
 
 const median = (xs: number[]) => { const s = [...xs].sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
-const page = <T>(rows: T[], n: number) => ({ total: rows.length, page: n, rows: rows.slice(n * PAGE, (n + 1) * PAGE) });
+const page = <T>(rows: T[], n: number) => ({ total: rows.length, page: n, size: PAGE, rows: rows.slice(n * PAGE, (n + 1) * PAGE) });
 const matches = (q: string, ...texts: (string | undefined)[]) => !q || texts.some((t) => t?.toLowerCase().includes(q));
 
 // What the windows page through: prepared once per upload (the plan's own work, PHIS lookups and all), then kept for a few minutes.
