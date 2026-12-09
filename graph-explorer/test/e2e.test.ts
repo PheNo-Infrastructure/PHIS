@@ -4443,7 +4443,7 @@ test("e2e: the import page is the import itself: a drop area with the past impor
     ]) }));
     await page.goto(base + "/#import");
     await page.locator("#pageBody .row[data-id]").first().waitFor();
-    assert.equal(await page.locator("#importPick").isVisible(), true, "one visible button; the file inputs are behind it");
+    assert.equal(await page.locator("#importFile").isVisible(), true);
     assert.deepEqual(await page.locator("#pastImports .row .row-label").allTextContents(), ["TraitFinder export 21 Oct", "PBar1x4"]);
     assert.equal(await page.locator("#importOverlay.open").count(), 0);
   });
@@ -4454,7 +4454,7 @@ test("e2e: the Overview import card opens the Import page (not a pop-up)", async
     await page.goto(base);
     await page.locator("#importBtn").click();
     await page.waitForFunction(() => document.body.dataset.view === "import");
-    assert.equal(await page.locator("#importPick").isVisible(), true, "one visible button; the file inputs are behind it");
+    assert.equal(await page.locator("#importFile").isVisible(), true);
     assert.equal(await page.locator("#importOverlay.open").count(), 0);
   });
 });
@@ -4504,7 +4504,7 @@ test("e2e: import page with no past imports says so", async () => {
   await withServerAndBrowser(async (base, page) => {
     await page.route("**/api/provenances", (r) => r.fulfill({ status: 200, contentType: "application/json", body: "[]" }));
     await page.goto(base + "/#import");
-    await page.locator("#importPick").waitFor();
+    await page.locator("#importFile").waitFor();
     assert.match(await page.locator("#pageBody .empty-hint").textContent() ?? "", /No imports yet/);
   });
 });
