@@ -11,8 +11,11 @@ const median = (xs: number[]) => { const s = [...xs].sort((a, b) => a - b), m = 
 const page = <T>(rows: T[], n: number) => ({ total: rows.length, page: n, rows: rows.slice(n * PAGE, (n + 1) * PAGE) });
 const matches = (q: string, ...texts: (string | undefined)[]) => !q || texts.some((t) => t?.toLowerCase().includes(q));
 
-export async function inspect(files: Files, edits: Edits | undefined, sensorDevices: Record<string, string> | undefined, query: InspectQuery) {
-  const prep = await prepare(files, edits, sensorDevices);
+// What the windows page through: prepared once per upload (the plan's own work, PHIS lookups and all), then kept for a few minutes.
+export type Prepared = { prep: Awaited<ReturnType<typeof prepare>>; files: Files };
+export const prepareForInspect = async (files: Files, edits: Edits | undefined, sensorDevices: Record<string, string> | undefined): Promise<Prepared> => ({ prep: await prepare(files, edits, sensorDevices), files });
+
+export function inspect({ prep, files }: Prepared, query: InspectQuery) {
   const q = query.q.trim().toLowerCase();
   if (query.kind === "measurements") {
     // A value far from the others of its variable (more than 8 median deviations): a likely sensor error, shown, never removed.

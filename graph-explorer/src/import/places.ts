@@ -20,10 +20,9 @@ export async function deviceFacility(deviceId: string): Promise<Facility | null>
 
 export async function deviceFacilities(devices: { id: string }[]) {
   const out = new Map<string, Facility>();
-  for (const d of devices) { // in turn: each is a couple of small reads, and most devices have no move at all
-    const f = await deviceFacility(d.id).catch(() => null);
-    if (f) out.set(d.id, f);
-  }
+  // together: each device is a few small reads in a row, and one device after another made 10 devices take ~2 s
+  const found = await Promise.all(devices.map((d) => deviceFacility(d.id).catch(() => null)));
+  devices.forEach((d, i) => { if (found[i]) out.set(d.id, found[i]!); });
   return out;
 }
 

@@ -2,9 +2,9 @@ import { respondOpenSilexErrors } from "../opensilex.ts";
 import { accountKey, currentSession } from "../session.ts";
 import type { RouteHandler } from "../http.ts";
 import { readZip } from "../import/files.ts";
-import { buildPlan } from "../import/plan.ts";
 import { runImport } from "../import/run.ts";
-import { inspect } from "../import/inspect.ts";
+import { createHash } from "node:crypto";
+import { inspect, prepareForInspect, type Prepared } from "../import/inspect.ts";
 import { parseEdits } from "../import/edits.ts";
 import { factorCatalogue, unitList } from "../import/factors.ts";
 
@@ -16,6 +16,10 @@ const MAX_UPLOAD = 100 * 1024 * 1024;
 // started can be stopped, and it leaves the map when it ends, so a made-up id keeps nothing.
 const runs = new Map<string, boolean>();
 const RUN_ID = /^[\w-]{8,64}$/;
+// The windows of the review ask many times about one upload (a page, a filter): it is prepared once and kept five minutes, per
+// account, and the page asks again with the token instead of the file. At most two uploads are kept.
+const inspected = new Map<string, { at: number; made: Prepared }>();
+const KEEP = 5 * 60 * 1000;
 
 // Both take the instrument's ZIP (or its CSV, with X-File-Name) as-is as the body, and optionally X-Import-Edits (the review's edits).
 //   POST /api/import/plan[?sensorDevice=<sensor>=<device uri>…] -> what would be created or reused; writes nothing
@@ -63,6 +67,18 @@ export const handleImport: RouteHandler = async (req, res, { pathname, searchPar
     }
     chunks.push(chunk as Buffer);
   }
+  const tokenOf = () => createHash("sha256").update(Buffer.concat(chunks)).update(String(req.headers["x-import-edits"] ?? "")).update(searchParams.getAll("sensorDevice").join("\n")).digest("hex");
+  const remember = (token: string, made: Prepared) => {
+    inspected.set(accountKey(token), { at: Date.now(), made });
+    for (const old of [...inspected.keys()].slice(0, Math.max(0, inspected.size - 2))) inspected.delete(old);
+  };
+  const kept = (token: string) => { const k = inspected.get(accountKey(token)); return k && Date.now() - k.at < KEEP ? k : undefined; };
+  if (route === "inspect" && searchParams.get("token")) { // asked again about an upload already prepared: no file, no new plan
+    const k = kept(searchParams.get("token")!);
+    if (!k) reply(410, { error: "The review was forgotten; reading the file again.", gone: true });
+    else await respondOpenSilexErrors(res, async () => reply(200, { ...inspect(k.made, { kind: searchParams.get("kind") ?? "", q: searchParams.get("q") ?? "", flag: searchParams.get("flag") ?? "", day: searchParams.get("day") ?? "", page: Math.max(0, Number(searchParams.get("page")) || 0) }), token: searchParams.get("token") }));
+    return true;
+  }
   let files;
   try {
     const body = Buffer.concat(chunks);
@@ -88,13 +104,17 @@ export const handleImport: RouteHandler = async (req, res, { pathname, searchPar
   // the values already in PHIS as the run will.
   const sensorDevices = Object.fromEntries(searchParams.getAll("sensorDevice").filter((p) => p.includes("=")).map((p) => [p.slice(0, p.indexOf("=")), p.slice(p.indexOf("=") + 1)]).filter(([s, d]) => s && d));
   if (route === "inspect") {
-    await respondOpenSilexErrors(res, async () => reply(200, await inspect(files, edits, sensorDevices, {
-      kind: searchParams.get("kind") ?? "", q: searchParams.get("q") ?? "", flag: searchParams.get("flag") ?? "", day: searchParams.get("day") ?? "", page: Math.max(0, Number(searchParams.get("page")) || 0),
-    })));
+    await respondOpenSilexErrors(res, async () => {
+      const token = tokenOf();
+      let k = kept(token);
+      if (!k) { k = { at: Date.now(), made: await prepareForInspect(files, edits, sensorDevices) }; remember(token, k.made); }
+      reply(200, { ...inspect(k.made, { kind: searchParams.get("kind") ?? "", q: searchParams.get("q") ?? "", flag: searchParams.get("flag") ?? "", day: searchParams.get("day") ?? "", page: Math.max(0, Number(searchParams.get("page")) || 0) }), token });
+    });
     return true;
   }
   if (route === "plan") {
-    await respondOpenSilexErrors(res, async () => reply(200, await buildPlan(files, edits, sensorDevices)));
+    // The plan's own preparation is kept, so the review's windows open without doing it again (inspectToken).
+    await respondOpenSilexErrors(res, async () => { const made = await prepareForInspect(files, edits, sensorDevices), token = tokenOf(); remember(token, made); reply(200, { ...made.prep.plan, inspectToken: token }); });
     return true;
   }
   // The run answers as NDJSON, one line per write ({"progress": …}), then {"result": …} or

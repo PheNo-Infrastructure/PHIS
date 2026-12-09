@@ -6124,7 +6124,7 @@ function wireImportPage(opts) {
     const kept = Object.fromEntries(ids.map((id) => [id, document.getElementById(id)?.value]));
     const note = document.getElementById("importNote")?.checked;
     importPickedDevices = document.getElementById("importDevice") ? [...document.querySelectorAll("#importDevice [data-id]")].map((c) => c.dataset.id) : null;
-    inspectFile = f;
+    inspectFile = f; inspectToken = plan.inspectToken ?? "";
     if (opts.inSetup) paintSetupPlan(out, plan, opts.into); else {
       out.innerHTML = importPlanHtml(plan);
       if (importScans) { importScans.section.dataset.section = "scans"; importScans.section.dataset.tabLabel = "3D scans"; document.getElementById("importFooter")?.before(importScans.section); } // its own tab, there only when the drop brought scans
@@ -6408,7 +6408,7 @@ function openInspect(kind, title, file) {
     <div class="inspect-foot"><span id="inspCount"></span><span><button type="button" class="btn small" id="inspPrev">Previous</button> <button type="button" class="btn small" id="inspNext">Next</button></span></div>`;
   document.body.appendChild(dlg);
   const q = id => dlg.querySelector("#" + id);
-  const st = { q: "", flag: "all", day: "", page: 0, shown: null, urls: [] };
+  const st = { q: "", flag: "all", day: "", page: 0, shown: null, urls: [], token: inspectToken };
   const fmt = n => Number(n).toLocaleString("en", { maximumFractionDigits: 3 });
   const CHIPS = { measurements: [["all", "All"], ["leftout", "Left out"], ["outliers", "Outside the usual range"]], objects: [["all", "All"], ["new", "New"], ["already in PHIS", "Already in PHIS"], ["in this experiment", "In this experiment"]], variables: [["all", "All"], ["new", "New"], ["already in PHIS", "Already in PHIS"]], rawfiles: [["all", "All"], ["new", "New"], ["already in PHIS", "Already in PHIS"]] }[kind];
   let timer = 0, token = 0;
@@ -6418,8 +6418,12 @@ function openInspect(kind, title, file) {
     for (const c of sensorChoices()) params.append("sensorDevice", c);
     let body;
     try {
-      const res = await fetch(`api/import/inspect?${params}`, { method: "POST", headers: importHeaders(file), body: file });
+      // The first ask sends the file; the server keeps what it prepared and answers the rest by token (a forgotten one: the file again).
+      const ask = (token) => fetch(`api/import/inspect?${params}${token ? `&token=${token}` : ""}`, token ? { method: "POST" } : { method: "POST", headers: importHeaders(file), body: file });
+      let res = await ask(st.token);
+      if (res.status === 410) res = await ask("");
       body = await res.json();
+      if (res.ok) st.token = body.token;
       if (!res.ok) throw new Error(body.error || String(res.status));
     } catch (err) { if (mine === token) q("inspBody").innerHTML = `<div class="import-warning">${escapeHtml(err.message || String(err))}</div>`; return; }
     if (mine !== token) return;
@@ -6451,16 +6455,21 @@ function openInspect(kind, title, file) {
     } else {
       body.innerHTML = `<div class="inspect-grid">${b.rows.map((r, i) => `<figure data-i="${i}"><div class="inspect-thumb">${r.kind === "photo" ? "" : e(r.filename.split(".").pop())}</div><figcaption>${e(r.filename)}<br>${r.object ? `goes to ${e(r.object)}` : "no object"}<br><span class="pill ${r.status === "new" ? "new" : "old"}">${e(r.status)}</span> ${fmt(r.size / 1024)} KB</figcaption></figure>`).join("")}</div>`;
       zipEntries(file).then(async entries => {
-        for (const [i, r] of b.rows.entries()) {
-          if (r.kind !== "photo" || !body.isConnected || st.shown !== b) continue;
-          const entry = entries?.find(x => x.name === r.path);
-          if (!entry) continue;
-          const bytes = await entry.data(), blob = entry.method === 8 ? await new Response(unpacked(bytes, entry.method)).blob() : bytes;
-          const url = URL.createObjectURL(blob);
-          st.urls.push(url);
-          const box = body.querySelector(`figure[data-i="${i}"] .inspect-thumb`);
-          if (box) box.innerHTML = `<img src="${url}" alt="${e(r.filename)}">`;
-        }
+        const byName = new Map((entries ?? []).map(x => [x.name, x]));
+        const queue = [...b.rows.entries()].filter(([, r]) => r.kind === "photo");
+        const worker = async () => {
+          for (let next; (next = queue.shift()) && body.isConnected && st.shown === b;) {
+            const [i, r] = next, entry = byName.get(r.path);
+            if (!entry) continue;
+            const bytes = await entry.data(), blob = entry.method === 8 ? await new Response(unpacked(bytes, entry.method)).blob() : bytes;
+            if (st.shown !== b) return; // paged on: the urls of this page are already let go
+            const url = URL.createObjectURL(blob);
+            st.urls.push(url);
+            const box = body.querySelector(`figure[data-i="${i}"] .inspect-thumb`);
+            if (box) box.innerHTML = `<img src="${url}" alt="${e(r.filename)}">`;
+          }
+        };
+        await Promise.all([worker(), worker(), worker(), worker(), worker(), worker()]);
       }).catch(() => {});
     }
   };
@@ -6476,7 +6485,8 @@ function openInspect(kind, title, file) {
   load();
 }
 let importTab = "";
-const INSPECTABLE = { measurements: ["measurements", "Measurements"], objects: ["objects", "Scientific objects"], variables: ["variables", "Variables"], raw: ["rawfiles", "Raw files"] };
+const INSPECTABLE = { measurements: ["measurements", "Measurements", "value"], objects: ["objects", "Scientific objects", "object"], variables: ["variables", "Variables", "variable"], raw: ["rawfiles", "Raw files", "file"] };
+let inspectToken = ""; // what the server kept of this plan: the windows ask with it instead of sending the file again
 let inspectFile = null; // the file the review is of: the windows ask the server about it again, with the same edits
 function tabifyPlan(out, p) {
   const secs = [...out.querySelectorAll(":scope > [data-section]")];
@@ -6498,7 +6508,7 @@ function tabifyPlan(out, p) {
   secs[0].before(bar);
   for (const sec of secs) {
     const kind = INSPECTABLE[keyOf(sec)];
-    if (kind && !sec.querySelector(".import-inspect")) sec.insertAdjacentHTML("beforeend", `<div><button type="button" class="btn small import-inspect" data-kind="${kind[0]}" data-title="${kind[1]}">Inspect all of it</button></div>`);
+    if (kind && !sec.querySelector(".import-inspect")) sec.insertAdjacentHTML("beforeend", `<div><button type="button" class="btn small import-inspect" data-kind="${kind[0]}" data-title="${kind[1]}">${counts[keyOf(sec)] ? `See all ${Number(counts[keyOf(sec)]).toLocaleString("en")} ${p.rawFiles?.photos && keyOf(sec) === "raw" ? "photo" : kind[2]}${counts[keyOf(sec)] === 1 ? "" : "s"}` : "See them"}</button></div>`);
   }
   out.classList.add("import-tabbed");
   const show = key => {

@@ -21,17 +21,31 @@ const same = (a: unknown, b: string) => String(a ?? "").toLowerCase() === b.toLo
 const byName = async (kind: string, name: string) =>
   (await authedGet(`/core/${kind}?name=${enc(escapeRegex(name))}&page_size=50`)).result.find((x) => same(x.name, name))?.uri;
 
+// Many names at once (a file's 60 variables, its characteristics): one list read from PHIS and matched here, not a request per name
+// (63 requests took 4 s of a 5 s plan, probed on phis-test 2026-12-09). A list at the page size may be cut, so then it is asked by name.
+const LIST = 2000;
+async function lookup(kind: string, names: string[]): Promise<Map<string, string | undefined>> {
+  const out = new Map<string, string | undefined>();
+  if (names.length > 5) {
+    const all = (await authedGet(`/core/${kind}?page_size=${LIST}`)).result;
+    if (all.length < LIST) { for (const n of names) out.set(n, all.find((x) => same(x.name, n))?.uri); return out; }
+  }
+  await Promise.all(names.map(async (n) => out.set(n, await byName(kind, n))));
+  return out;
+}
+
 // What exists and what must be created. `ids` maps "kind|name" (units: "units|symbol") to a uri.
 export async function resolveVariables(variables: Variable[]) {
   const ids = new Map<string, string>();
-  const found = await Promise.all(variables.map((v) => byName("variables", v.name)));
-  const existing = variables.flatMap((v, i) => (found[i] ? [{ name: v.name, id: found[i]! }] : []));
-  const missing = variables.filter((_, i) => !found[i]); // in the file's order
+  const found = await lookup("variables", variables.map((v) => v.name));
+  const existing = variables.flatMap((v) => (found.get(v.name) ? [{ name: v.name, id: found.get(v.name)! }] : []));
+  const missing = variables.filter((v) => !found.get(v.name)); // in the file's order
 
   const create: { kind: PartKind; name: string; key: string; symbol?: string }[] = [];
   for (const kind of ["entities", "characteristics", "methods"] as const) {
-    for (const name of new Set(missing.map((v) => v[PART_OF[kind]]))) {
-      const id = await byName(kind, name);
+    const names = [...new Set(missing.map((v) => v[PART_OF[kind]]))], got = await lookup(kind, names);
+    for (const name of names) {
+      const id = got.get(name);
       if (id) ids.set(`${kind}|${name}`, id); else create.push({ kind, name, key: `${kind}|${name}` });
     }
   }
