@@ -584,6 +584,7 @@ body.own-login .phis-link { display: inline; }
 .pv-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 10px; font-size: 12.5px; }
 .pv-import { padding-left: 18px; color: var(--ink-faint); }
 .pv-note { font-size: 12.5px; color: var(--ink-faint); }
+.past-import { margin-bottom: 8px; }
 .unlink-intro {
   display: flex;
   align-items: center;
@@ -2178,10 +2179,74 @@ function renderAddingPage(body) {
    A file is dropped here, reviewed here, written from here; the past imports are listed under it. While a file is being
    handled the page must not be rebuilt by the refreshes that happen around it (lists reloading, a selection changing), so
    renderPage leaves it alone once importSession.live is set. */
+// The imports that wrote measured values, for the experiments this account can see (PHIS limits what a data search returns, and
+// api/imports reads each import through one). Undo goes through the same guarded delete as a provenance's page: that import's values
+// in that experiment only, and only if the count the user confirmed is still the count.
+async function fetchPastImports() {
+  const res = await fetch("api/imports");
+  if (!res.ok) throw new Error(String(res.status));
+  return res.json();
+}
+async function loadPastImports() {
+  const box = document.getElementById("pastImports");
+  if (!box) return;
+  box.innerHTML = `<span class="pv-note">Looking…</span>`;
+  let list;
+  try { list = await fetchPastImports(); }
+  catch {
+    if (!box.isConnected) return;
+    box.innerHTML = `<div class="import-warning">The past imports couldn't be loaded. <button class="btn ghost small" id="pastRetry">Retry</button></div>`;
+    box.querySelector("#pastRetry").addEventListener("click", loadPastImports);
+    return;
+  }
+  if (!box.isConnected) return;
+  box.innerHTML = "";
+  if (!list.length) { box.innerHTML = `<div class="empty-hint">No imports with measured values yet.</div>`; return; }
+  const SHOWN = 5, folded = []; // one upload is several batches, so the newest few are enough until asked
+  list.forEach((i, n) => {
+    const item = document.createElement("div");
+    item.className = "past-import";
+    if (n >= SHOWN) { item.hidden = true; folded.push(item); }
+    const row = rowEl({ id: i.experiment.id, type: "experiment", label: i.experiment.name });
+    row.addEventListener("click", () => openRelatedNode({ id: i.experiment.id, type: "experiment", label: i.experiment.name }));
+    item.appendChild(row);
+    const line = document.createElement("div");
+    line.className = "pv-row";
+    line.innerHTML = `<span>${escapeHtml(importDate(i))} · ${valuesText(i.count)} · <span class="pv-note">${escapeHtml(i.provenance.name)}</span></span><button type="button" class="btn ghost small" data-undo>Undo this import</button>`;
+    line.querySelector("[data-undo]").addEventListener("click", ev => undoPastImport(i, ev.currentTarget));
+    item.appendChild(line);
+    box.appendChild(item);
+  });
+  if (folded.length) {
+    const more = document.createElement("button");
+    more.type = "button"; more.className = "go-plants"; more.id = "pastMore";
+    more.textContent = `Show all ${list.length} ›`;
+    more.addEventListener("click", () => { folded.forEach(el => { el.hidden = false; }); more.remove(); });
+    box.appendChild(more);
+  }
+}
+async function undoPastImport(i, button) {
+  button.disabled = true;
+  try {
+    const now = (await fetchPastImports()).find(x => x.batch === i.batch); // counted again right now
+    if (!now) { showToast("That import is already gone.", 3000); return; }
+    if (!confirm(`Undo the import of ${importDate(now)} in ${now.experiment.name}? This deletes its ${valuesText(now.count)}. The scientific objects, factors and notes it made stay. Measured values are research data: they can't be recovered.`)) return;
+    const res = await fetch(`api/provenance-values?id=${encodeURIComponent(now.provenance.id)}&experiment=${encodeURIComponent(now.experiment.uri)}&batch=${encodeURIComponent(now.batch)}&expected=${now.count}`, { method: "DELETE" });
+    const body = await res.json().catch(() => ({}));
+    Object.keys(MEASUREMENTS).forEach(k => delete MEASUREMENTS[k]);
+    Object.keys(OVERVIEW).forEach(k => delete OVERVIEW[k]);
+    delete NODE_DETAIL[now.provenance.id]; delete NODE_DETAIL[now.experiment.id];
+    showToast(res.ok ? `Deleted ${valuesText(body.deleted)}.` : (body.error || `It didn't work (${res.status}).`), res.ok ? 3000 : 6000);
+  } catch (err) {
+    showToast(`It didn't work: ${err.message || err}`, 6000);
+  } finally {
+    loadPastImports(); // redrawn from what PHIS holds now
+  }
+}
 let importSession = null; // { into?: trial, file?: File, live?: boolean }
 function renderImportPage(body) {
   const opts = importSession ?? {};
-  const past = (Array.isArray(CATEGORY_ITEMS["cat-provenances"]) ? CATEGORY_ITEMS["cat-provenances"] : []).filter(p => p && p.type === "provenance");
+
   body.innerHTML = `
     <div class="page-head"><h3 class="overview-h">Import from an instrument</h3></div>
     <p class="page-note">Nothing is written until you confirm. <span class="tip" tabindex="0" title="Drop the file your instrument produced (a ZIP or the CSV, with its 3D scans if it has them). You see what it would create first." aria-label="Drop the file your instrument produced (a ZIP or the CSV, with its 3D scans if it has them). You see what it would create first.">?</span></p>
@@ -2192,9 +2257,9 @@ function renderImportPage(body) {
       <input type="file" id="importFile" multiple hidden><input type="file" id="importFolder" webkitdirectory hidden></div>
     <p class="ranking-hint" id="importFrom" hidden></p>
     <div id="importPlan"></div>
-    <h4 class="adding-h" style="margin-top:22px">Past imports</h4>
+    <h4 class="adding-h" style="margin-top:22px">Past imports <span class="tip" tabindex="0" title="Imports that wrote measured values, newest first, for the experiments you can see.&#10;Undoing one deletes only its measured values: the objects, factors and notes it made stay." aria-label="Imports that wrote measured values, newest first, for the experiments you can see. Undoing one deletes only its measured values: the objects, factors and notes it made stay.">?</span></h4>
     <div class="rowlist" id="pastImports"></div>`;
-  pageRows(document.getElementById("pastImports"), past, "No imports yet.");
+  loadPastImports();
   if (scanSection?.dataset.busy) document.getElementById("importPlan").after(scanSection); // an upload still running
   wireImportPage(opts);
 }

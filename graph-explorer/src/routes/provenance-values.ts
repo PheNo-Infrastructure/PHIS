@@ -8,7 +8,7 @@ import { countValues } from "./experiment-delete.ts";
 const enc = encodeURIComponent;
 type History = { uri: string; issued?: string; documentUri?: string };
 
-async function inFours<T, R>(items: T[], fn: (item: T) => Promise<R>): Promise<R[]> {
+export async function inFours<T, R>(items: T[], fn: (item: T) => Promise<R>): Promise<R[]> {
   const out: R[] = [];
   for (let i = 0; i < items.length; i += 4) out.push(...(await Promise.all(items.slice(i, i + 4).map(fn))));
   return out;
@@ -26,7 +26,7 @@ async function importsOf(prov: string) {
   return found.filter((f) => f !== null);
 }
 
-const inExperiment = (prov: string, experiment: string, batch?: string) =>
+export const inExperiment = (prov: string, experiment: string, batch?: string) =>
   countValues(`provenances=${enc(prov)}&experiments=${enc(experiment)}${batch ? `&batch_uri=${enc(batch)}` : ""}`);
 
 async function list(prov: string) {

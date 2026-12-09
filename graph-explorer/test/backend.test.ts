@@ -2957,6 +2957,37 @@ test("provenance values: listed per experiment and import; deleting one leaves t
   });
 });
 
+test("past imports: newest first, only those whose values this account can see, each with what is needed to undo it", async () => {
+  await withServer(async (base) => {
+    // PHIS hands them over in no reliable order.
+    const histories = [{ uri: "b-1", issued: "2026-12-01T10:00:00Z" }, { uri: "b-gone", issued: "2026-11-01T10:00:00Z" }, { uri: "b-3", issued: "2026-12-03T10:00:00Z" }, { uri: "b-2", issued: "2026-12-02T10:00:00Z" }];
+    // b-3 wrote to e-9, an experiment this account cannot see: PHIS answers its data search with nothing.
+    const data = [{ experiment: "e-1", batch: "b-1", n: 10 }, { experiment: "e-2", batch: "b-2", n: 5 }];
+    const asked: string[] = [];
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      if (url.includes("/security/authenticate")) return jsonResponse(200, { result: { token: "tok" } });
+      if (url.includes("/ontology/name_space")) return jsonResponse(200, { result: {} });
+      const path = url.replace(/^.*\/rest/, "");
+      const q = new URL(url).searchParams;
+      asked.push(method + " " + path);
+      if (method !== "GET" && !path.startsWith("/core/data/search") && !path.startsWith("/core/data/count")) throw new Error(`a write: ${method} ${url}`);
+      const rows = data.filter((d) => d.batch === q.get("batch_uri"));
+      if (path.startsWith("/core/data/search")) return jsonResponse(200, { result: rows.slice(0, 1).map((d) => ({ provenance: { uri: "prov-1", experiments: [d.experiment] } })) });
+      if (path.startsWith("/core/data/count")) return jsonResponse(200, { result: data.filter((d) => d.batch === q.get("batch_uri") && d.experiment === q.get("experiments")).reduce((n, d) => n + d.n, 0) });
+      if (path.startsWith("/core/data/batch_history?")) return jsonResponse(200, { result: histories });
+      if (path.startsWith("/core/provenances?")) return jsonResponse(200, { result: [{ uri: "prov-1", name: "PlantEye_Parameters" }] });
+      if (path.startsWith("/core/experiments?")) return jsonResponse(200, { result: ["1", "2"].map((i) => ({ uri: `e-${i}`, name: `Trial ${i}` })) });
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    }) as typeof fetch;
+    const list = await (await realFetch(`${base}/api/imports`)).json();
+    assert.deepEqual(list.map((i: any) => [i.batch, i.experiment.name, i.count]), [["b-2", "Trial 2", 5], ["b-1", "Trial 1", 10]], "newest first; the import this account cannot see is not there");
+    assert.deepEqual(list[0], { batch: "b-2", issued: "2026-12-02T10:00:00Z", count: 5, provenance: { uri: "prov-1", id: "prov-1", name: "PlantEye_Parameters" }, experiment: { uri: "e-2", id: "e-2", name: "Trial 2" } });
+    assert.ok(asked.every((a) => !a.startsWith("DELETE") && !a.startsWith("PUT")), "reading the list writes nothing");
+    assert.equal((await realFetch(`${base}/api/imports`, { method: "DELETE" })).status, 404, "only a read is offered; an undo goes through provenance-values");
+  });
+});
+
 // ---------- people in an experiment or project, in a role the user picks ----------
 function roleStub(log: { puts: any[] }, dtos: Record<string, any>) {
   return (async (url: string, init?: RequestInit) => {
