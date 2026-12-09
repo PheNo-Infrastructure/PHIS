@@ -256,6 +256,24 @@ test("POST /api/import/run refuses before writing anything when a choice is miss
   });
 });
 
+test("POST /api/import/cancel: the run stops after the write in progress, writes no values, and answers with what it did (stopped)", async () => {
+  await withServer(async (base) => {
+    const writes: { method: string; path: string; body: any }[] = [];
+    mockPhisForRun(writes);
+    const inner = globalThis.fetch;
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      const res = await inner(url, init);
+      if (init?.method === "POST" && url.includes("/core/scientific_objects")) await realFetch(`${base}/api/import/cancel?runId=r1`, { method: "POST" });
+      return res;
+    }) as typeof fetch;
+    const res = await realFetch(`${base}/api/import/run?species=agrovoc%3Abarley&runId=r1`, { method: "POST", body: EXPORT() });
+    const result = (await res.text()).trim().split("\n").map((l) => JSON.parse(l)).at(-1).result;
+    assert.equal(result.stopped, true);
+    assert.ok(result.created.objects >= 1, "what was written before the stop is reported");
+    assert.equal(writes.some((w) => w.path.startsWith("/core/data/import?")), false, "no values after the stop");
+  });
+});
+
 test("POST /api/import/run reports the batches of its own values (not another import's) so the finished screen can offer an undo", async () => {
   await withServer(async (base) => {
     const writes: { method: string; path: string; body: any }[] = [];

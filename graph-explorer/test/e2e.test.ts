@@ -2036,7 +2036,7 @@ test("e2e: import confirm — the button names what it creates, waits for a spec
     await page.locator("#importSpecies").selectOption("agrovoc:barley");
     await btn.click();
     await page.locator("#importOpenBtn").waitFor();
-    assert.match(runUrl, /\/api\/import\/run\?species=agrovoc%3Abarley$/);
+    assert.match(runUrl, /\/api\/import\/run\?species=agrovoc%3Abarley&runId=[\w-]+$/);
     assert.match((await page.locator("#importFooter").innerText()).replace(/\s+/g, " "), /Created PBar1x4 – TraitFinder – 2025-10-22 with 3 scientific objects, 1 factor and 1 new germplasm; it also created 1 variable and wrote 1,200 measured values\./);
     await page.evaluate(() => { document.body.style.minHeight = "4000px"; window.scrollTo(0, 1500); }); // a long review leaves the page scrolled down
     await page.locator("#importOpenBtn").click();
@@ -2080,7 +2080,7 @@ test("e2e: import review — a species PHIS lacks can be added by name: the opti
     assert.equal(await btn.isDisabled(), false);
     await btn.click();
     await page.locator("#importOpenBtn").waitFor();
-    assert.match(runUrl, /\/api\/import\/run\?newSpecies=Bean$/, "trimmed, and no species uri");
+    assert.match(runUrl, /\/api\/import\/run\?newSpecies=Bean&runId=[\w-]+$/, "trimmed, and no species uri");
     assert.deepEqual(errors, []);
   });
 });
@@ -4487,17 +4487,52 @@ test("e2e: right after an import its measured values can be undone, once, with t
     await page.locator("#importFile").setInputFiles({ name: "x.csv", mimeType: "text/csv", buffer: Buffer.from("a,b\n1,2\n") });
     await page.locator("#importRunBtn").click();
     await page.locator("#importUndoBtn").waitFor();
-    const messages: string[] = [];
-    page.once("dialog", (d) => { messages.push(d.message()); void d.dismiss(); });
+    const dlg = page.locator("dialog.create-dialog");
     await page.locator("#importUndoBtn").click();
-    await idle(page);
-    assert.match(messages[0], /This deletes the 7 measured values it just wrote in Barley 2024./);
-    assert.match(messages[0], /objects, factors and notes it made stay/);
+    await dlg.waitFor();
+    const text = await dlg.innerText();
+    assert.match(text, /Undo this import\?/);
+    assert.match(text, /Deletes the 7 measured values it wrote in Barley 2024./);
+    assert.match(text, /objects, factors and notes it created stay/);
+    await dlg.getByRole("button", { name: "Cancel" }).click();
+    await dlg.waitFor({ state: "detached" });
     assert.deepEqual(deletes, [], "declining deletes nothing");
-    page.once("dialog", (d) => { void d.accept(); });
     await page.locator("#importUndoBtn").click();
+    await dlg.getByRole("button", { name: "Delete values" }).click();
     await page.locator("#importUndoBtn").waitFor({ state: "detached" });
+    const concluded = await page.locator("#importFooter .import-undone").innerText();
+    assert.match(concluded, /Import undone/);
+    assert.match(concluded, /Deleted 7 measured values from Barley 2024/);
+    assert.match(concluded, /Still in PHIS: 3 scientific objects/);
     assert.deepEqual(deletes, ["DELETE ?id=prov-full&experiment=e-full&batch=b-1&expected=4", "DELETE ?id=prov-full&experiment=e-full&batch=b-2&expected=3"], "each batch, with the count that was confirmed");
+  });
+});
+
+test("e2e: Stop import during a run tells the server, says it is stopping, then the finished screen says it stopped and still offers Undo for the values already written", async () => {
+  await withServerAndBrowser(async (base, page) => {
+    await setupStubs(page);
+    const plan = { instrument: "TraitFinder (PlantEye)", experiment: { name: "Barley 2024", startDate: "2025-10-22", exists: false },
+      germplasm: { existing: [], missing: [], ambiguous: [], codes: [] }, speciesOptions: [], factors: [], vocabulary: [],
+      variables: { existing: [], missing: [], parts: [] }, objects: { count: 3, kinds: [{ type: "plant", count: 3 }], sample: [] }, warnings: [] };
+    await page.route("**/api/import/plan", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(plan) }));
+    let cancelled = "";
+    let release: () => void = () => {};
+    const stopped = new Promise<void>((resolve) => { release = resolve; });
+    await page.route("**/api/import/cancel*", (r) => { cancelled = new URL(r.request().url()).searchParams.get("runId") ?? ""; release(); return r.fulfill({ status: 200, contentType: "application/json", body: "{}" }); });
+    let ran = "";
+    await page.route("**/api/import/run**", async (r) => {
+      ran = new URL(r.request().url()).searchParams.get("runId") ?? "";
+      await stopped;
+      await r.fulfill({ status: 200, contentType: "application/x-ndjson", body: JSON.stringify({ result: { stopped: true, experiment: { id: "phis:id/experiment/e1", type: "experiment", label: "Barley 2024" }, created: { objects: 3, factors: 0, germplasm: 0, values: 4 }, undo: { provenance: "p", experiment: "e", batches: [{ batch: "b", count: 4 }] } } }) + "\n" });
+    });
+    await page.goto(base + "/#import");
+    await page.locator("#importFile").setInputFiles({ name: "x.csv", mimeType: "text/csv", buffer: Buffer.from("a,b\n1,2\n") });
+    await page.locator("#importRunBtn").click();
+    await page.locator("#importStop").click();
+    await page.locator("#importUndoBtn").waitFor();
+    assert.ok(ran && cancelled === ran, "the same run id is sent to the run and to Stop");
+    assert.match(await page.locator("#importFooter").innerText(), /^Stopped\./);
+    assert.match(await page.locator("#importFooter").innerText(), /Nothing after that was written/);
   });
 });
 

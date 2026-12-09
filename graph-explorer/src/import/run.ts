@@ -34,7 +34,7 @@ export type Progress = { step: string; done: number; total: number };
 // default, as before), "private", or a group's uri. note: keep a note of the import (on by default in the page).
 // provenance: one of plan.provenance.options, or newProvenance: a name for a new one; neither = the matched one, else a new
 // one named plan.provenance.defaultName. sensorDevices: sensor -> device uri, needed when the values have 2+ sensors.
-export type Choices = { species?: string; newSpecies?: string; devices?: string[]; share?: string; note?: boolean; edits?: Edits; provenance?: string; newProvenance?: string; sensorDevices?: Record<string, string> };
+export type Choices = { stop?: () => boolean; species?: string; newSpecies?: string; devices?: string[]; share?: string; note?: boolean; edits?: Edits; provenance?: string; newProvenance?: string; sensorDevices?: Record<string, string> };
 // PHIS writes one file as one transaction. phis-test's database (256 MB cache) cancelled one at about 3000 values, and PHIS's
 // own retry then crashes, so the files stay well under that.
 const VALUES_PER_FILE = 2000;
@@ -49,6 +49,8 @@ export function inFiles<T extends unknown[]>(rows: T[]): T[][] {
   return files;
 }
 const MOTIVATION_DESCRIBING = "http://www.w3.org/ns/oa#describing";
+// Thrown by the step counter when the user pressed Stop: what is already in PHIS stays, the rest is not written.
+class Stopped extends Error {}
 export async function runImport(files: Files, choices: Choices, progress: (p: Progress) => void = () => {}) {
   // The devices picked in the dialog are also the ones whose facility places the objects (the page sends them as an edit once they change).
   const edits = choices.devices && !choices.edits?.devices ? { ...choices.edits, devices: choices.devices } : choices.edits;
@@ -134,7 +136,8 @@ export async function runImport(files: Files, choices: Choices, progress: (p: Pr
     + newFactors.length + grownFactors.length + newObjects.length + joining.length + fills.length + placeBatches(placeCount)
     + (makesProvenance ? 1 : 0) + fileCount + newRaw.length;
   let steps = 0;
-  const tick = (step: string) => progress({ step, done: ++steps, total });
+  let stopped = false, batchesBefore: Set<string> | undefined;
+  const tick = (step: string) => { progress({ step, done: ++steps, total }); if (choices.stop?.()) throw new Stopped(); };
   try {
     for (const term of plan.vocabulary) {
       await addTerm(term.uri);
@@ -267,7 +270,6 @@ export async function runImport(files: Files, choices: Choices, progress: (p: Pr
     }
 
     // The measured values, under the general provenance, through PHIS's CSV import: one file (one batch) at a time.
-    let batchesBefore: Set<string> | undefined;
     if (values.length) {
       const tz = trial.timezone ?? "UTC";
       if (makesProvenance) {
@@ -294,7 +296,6 @@ export async function runImport(files: Files, choices: Choices, progress: (p: Pr
         tick(`Writing measurements: ${done.values} of ${values.length}`);
       }
     }
-    if (batchesBefore) done.batches = await newBatches(batchesBefore, done.provenance, done.experiment).catch(() => []); // what "Undo this import" can take back
     // The raw files that came in the upload, each on its object. A repeat stores only what is missing.
     if (newRaw.length) {
       const prov = (await rawProvenance(plugin, true))!;
@@ -333,6 +334,8 @@ export async function runImport(files: Files, choices: Choices, progress: (p: Pr
       }
     }
   } catch (err) {
+    if (err instanceof Stopped) stopped = true;
+    else {
     // Whatever it got to, importing the same files again finishes the job: the experiment then exists
     // and is filled in, so nothing is written twice.
     const wrote = [
@@ -357,9 +360,12 @@ export async function runImport(files: Files, choices: Choices, progress: (p: Pr
       : madeProvenance ? `${kept ? `${kept} ` : ""}${madeProvenance.trim()} Import the same files again to finish.`
       : kept || "Nothing was written.";
     throw new OpenSilexError(err instanceof OpenSilexError ? err.status : 502, `The import stopped part-way: ${(err instanceof Error ? err.message : String(err)).replace(/\.$/, "")}. ${what}`);
+    }
   }
+  if (batchesBefore) done.batches = await newBatches(batchesBefore, done.provenance, done.experiment).catch(() => []); // what "Undo this import" can take back
   return {
     experiment: { id: done.experiment, type: "experiment", label: plan.experiment.name },
+    ...(stopped ? { stopped: true } : {}),
     created: { species: done.species, germplasm: done.germplasm, codes: done.codes, factors: done.factors, objects: done.objects, reused: done.reused, filled: done.filled, placed: done.placed, levels: done.levels, vocabulary: done.vocabulary, variables: done.variables, variableGroups: done.groups, values: done.values, ...(done.raw ? { raw: done.raw } : {}), ...(done.note !== undefined ? { note: done.note } : {}) },
     // Only the measured values of this run can be undone (shown on the finished screen, never from a list): what the delete route needs.
     ...(done.batches.length ? { undo: { provenance: done.provenance, experiment: await expandUri(done.experiment), batches: done.batches } } : {}),

@@ -585,6 +585,9 @@ body.own-login .phis-link { display: inline; }
 .pv-import { padding-left: 18px; color: var(--ink-faint); }
 .pv-note { font-size: 12.5px; color: var(--ink-faint); }
 .past-import { margin-bottom: 2px; }
+.import-undone { flex-basis: 100%; border-left: 4px solid var(--accent); background: #fff; padding: 8px 12px; margin-bottom: 6px; border-radius: 4px; }
+.import-undone b { display: block; font-size: 15px; }
+.import-was { opacity: .55; text-decoration: line-through; }
 .scan-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 3px 0; border-bottom: 1px dotted var(--border); }
 .scan-open { background: none; border: 0; padding: 4px 0; font: inherit; color: inherit; cursor: pointer; text-align: left; }
 .scan-open:hover { text-decoration: underline; }
@@ -2233,9 +2236,9 @@ async function loadPastImports() {
   if (!shown || JSON.stringify(shown) !== JSON.stringify(list)) drawPastImports(box, list);
 }
 // Only right after the run that wrote them: the batches the run reported, each counted again by the server (expected=) before it deletes.
-async function undoImportRun(undo, label, button) {
+async function undoImportRun(undo, label, button, created) {
   const total = undo.batches.reduce((n, b) => n + b.count, 0);
-  if (!confirm(`Undo this import? This deletes the ${valuesText(total)} it just wrote in ${label}. The scientific objects, factors and notes it made stay. Measured values are research data: they can't be recovered.`)) return;
+  if (!await confirmDialog("Undo this import?", [`Deletes the ${valuesText(total)} it wrote in ${label}.`, "The scientific objects, factors and notes it created stay.", "Deleted values cannot be recovered."], "Delete values")) return;
   button.disabled = true;
   let deleted = 0;
   try {
@@ -2245,7 +2248,16 @@ async function undoImportRun(undo, label, button) {
       if (!res.ok) throw new Error(body.error || String(res.status));
       deleted += body.deleted;
     }
+    const footer = button.closest("#importFooter");
     button.remove();
+    // The conclusion stays on the page: what went, and what the import made that is still in PHIS.
+    const stay = [[created.objects, "scientific object"], [created.germplasm, "new germplasm"], [created.factors, "factor"], [created.variables, "variable"]]
+      .filter(([n]) => n).map(([n, w]) => `${n} ${w}${n === 1 || w === "new germplasm" ? "" : "s"}`);
+    const done = document.createElement("div");
+    done.className = "import-undone";
+    done.innerHTML = `<b>Import undone</b><div>Deleted ${valuesText(deleted)} from ${escapeHtml(label)}.</div>${stay.length ? `<div class="pv-note">Still in PHIS: ${escapeHtml(stay.join(", "))}, and the note about the import.</div>` : ""}`;
+    footer?.prepend(done);
+    footer?.querySelector(":scope > span")?.classList.add("import-was");
     showToast(`Deleted ${valuesText(deleted)}.`, 3000);
   } catch (err) {
     button.disabled = false;
@@ -6637,7 +6649,7 @@ function wireImportRun(file, plan, close, onDevices, onStart, onRefused) {
     if (newSpecies) newSpecies.disabled = true;
     // The server streams one line per write (NDJSON), so the bar shows real progress; closing the
     // dialog or the page doesn't stop the import on the server.
-    footer.innerHTML = `<div class="import-progress"><span id="importStep">Starting…</span><progress id="importBar" max="1" value="0"></progress><span class="import-names">It keeps going on the server even if you close this.</span></div>`;
+    footer.innerHTML = `<div class="import-progress"><span id="importStep">Starting…</span><progress id="importBar" max="1" value="0"></progress><span class="import-names">It keeps going on the server even if you close this page. Stop keeps what is already written.</span><button type="button" class="btn ghost small" id="importStop">Stop import</button></div>`;
     try {
       const q = new URLSearchParams();
       if (species) { if (species.value === "__new__") q.set("newSpecies", newSpecies.value.trim()); else q.set("species", species.value); }
@@ -6652,6 +6664,13 @@ function wireImportRun(file, plan, close, onDevices, onStart, onRefused) {
       const noteBox = document.getElementById("importNote");
       if (noteBox?.checked) q.set("note", "1");
       if (noteBox) noteBox.disabled = true;
+      const runId = crypto.randomUUID();
+      q.set("runId", runId);
+      document.getElementById("importStop")?.addEventListener("click", ev => {
+        ev.currentTarget.disabled = true;
+        document.getElementById("importStep").textContent = "Stopping after the step in progress…";
+        fetch(`api/import/cancel?runId=${runId}`, { method: "POST" }).catch(() => {});
+      });
       const res = await fetch(`api/import/run${q.size ? `?${q}` : ""}`, { method: "POST", headers: importHeaders(file), body: file });
       if (!res.ok) {
         const b = await res.json().catch(() => ({}));
@@ -6677,7 +6696,7 @@ function wireImportRun(file, plan, close, onDevices, onStart, onRefused) {
       }
       if (failed || !body) { footer.innerHTML = `<div class="import-warning">${escapeHtml(failed || "The import ended without an answer.")}</div>`; return; }
       await afterImport(body);
-      const scansDone = await importScans?.imported(body.experiment.id); // the blocks and plants now exist
+      const scansDone = body.stopped ? "" : await importScans?.imported(body.experiment.id); // the blocks and plants now exist
       if (!footer.isConnected) return; // left the page while the scans uploaded
       const c = body.created;
       const into = importSession?.inSetup ? importSession.into : null;
@@ -6691,7 +6710,7 @@ function wireImportRun(file, plan, close, onDevices, onStart, onRefused) {
         ...(c.raw ? [`stored ${c.raw.toLocaleString("en")} ${rawWord(plan, c.raw)}`] : []),
         ...(c.note === true ? ["recorded an annotation about the import"] : c.note === false ? ["could not save the annotation about the import (the data is in PHIS)"] : []),
       ];
-      footer.innerHTML = `<span>${plan.experiment.exists ? "Filled in" : "Created"} <b>${escapeHtml(body.experiment.label)}</b>${c.filled ? ` (${c.filled} existing ${typeName("scientific_object", c.filled)} filled in)` : ""} with ${c.objects} ${typeName("scientific_object", c.objects)}, ${c.factors} ${c.factors === 1 ? "factor" : "factors"} and ${c.germplasm} new germplasm${also.length ? `; it also ${escapeHtml(andList(also))}` : ""}.${scansDone ? ` <b>3D scans:</b> ${escapeHtml(scansDone)}` : ""}</span>${body.undo ? `<button class="btn ghost" id="importUndoBtn" title="Deletes the measured values this import just wrote. The objects, factors and notes it made stay.">Undo this import</button>` : ""}${renameRows(plan, importEdits).length ? `<button class="btn" id="importReceiptBtn" title="The old and the new name of everything you renamed in the review, as a CSV">Download the renamed names (CSV)</button>` : ""}<button class="btn" id="importSetupBtn">${importSession?.inSetup ? "Back to the steps" : "Set up this experiment"}</button><button class="btn primary" id="importOpenBtn">Open the experiment</button>`;
+      footer.innerHTML = `<span>${body.stopped ? "<b>Stopped.</b> " : ""}${plan.experiment.exists ? "Filled in" : "Created"} <b>${escapeHtml(body.experiment.label)}</b>${c.filled ? ` (${c.filled} existing ${typeName("scientific_object", c.filled)} filled in)` : ""} with ${c.objects} ${typeName("scientific_object", c.objects)}, ${c.factors} ${c.factors === 1 ? "factor" : "factors"} and ${c.germplasm} new germplasm${also.length ? `; it also ${escapeHtml(andList(also))}` : ""}.${scansDone ? ` <b>3D scans:</b> ${escapeHtml(scansDone)}` : ""}${body.stopped ? " Nothing after that was written. Import the same files again to finish: what is already in PHIS is skipped." : ""}</span>${body.undo ? `<button class="btn ghost" id="importUndoBtn" title="Deletes the measured values this import just wrote. The objects, factors and notes it made stay.">Undo this import</button>` : ""}${renameRows(plan, importEdits).length ? `<button class="btn" id="importReceiptBtn" title="The old and the new name of everything you renamed in the review, as a CSV">Download the renamed names (CSV)</button>` : ""}<button class="btn" id="importSetupBtn">${importSession?.inSetup ? "Back to the steps" : "Set up this experiment"}</button><button class="btn primary" id="importOpenBtn">Open the experiment</button>`;
       if (into && document.getElementById("importPlan")?.contains(document.getElementById("importFooter"))) {
         const out = document.getElementById("importPlan"), foot = document.getElementById("importFooter");
         const wasOpen = out.querySelector(".setup-optional-box")?.open;
@@ -6702,7 +6721,7 @@ function wireImportRun(file, plan, close, onDevices, onStart, onRefused) {
         wireSetupImport(into);
       }
       document.getElementById("importOpenBtn").addEventListener("click", () => { close(); openRelatedNode(body.experiment); });
-      document.getElementById("importUndoBtn")?.addEventListener("click", ev => undoImportRun(body.undo, body.experiment.label, ev.currentTarget));
+      document.getElementById("importUndoBtn")?.addEventListener("click", ev => undoImportRun(body.undo, body.experiment.label, ev.currentTarget, body.created));
       document.getElementById("importReceiptBtn")?.addEventListener("click", () => downloadRenames(renameRows(plan, importEdits), body.experiment.label));
       document.getElementById("importSetupBtn").addEventListener("click", () => { if (!importSession?.inSetup) setupTrial = { id: body.experiment.id, type: "experiment", label: body.experiment.label, isNew: !plan.experiment.exists }; importSession = null; showView("setup"); renderPage(); });
     } catch (err) {
