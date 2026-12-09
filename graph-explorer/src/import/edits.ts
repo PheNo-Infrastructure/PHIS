@@ -15,6 +15,7 @@ export type Edits = {
   // stands there can be reused. `reuseObjects: false` = make new objects even where one stands in the same place.
   devices?: string[];
   reuseObjects?: boolean;
+  objectLinks?: Record<string, string>; // file's object name -> uri of the PHIS object it is (matched by hand; links.ts checks them)
 };
 
 // A message meant for the person editing: the route answers it as a 400.
@@ -31,7 +32,7 @@ export function parseEdits(raw: string | undefined): Edits {
   try { e = JSON.parse(decodeURIComponent(raw)); } catch { throw unreadable(); }
   if (!e || typeof e !== "object" || Array.isArray(e)) throw unreadable();
   const factors = e.factors ?? {};
-  if ((e.germplasm !== undefined && !isStringMap(e.germplasm)) || (e.germplasmCodes !== undefined && !isStringMap(e.germplasmCodes)) || (e.variables !== undefined && !isStringMap(e.variables))
+  if ((e.objectLinks !== undefined && !isStringMap(e.objectLinks)) || (e.germplasm !== undefined && !isStringMap(e.germplasm)) || (e.germplasmCodes !== undefined && !isStringMap(e.germplasmCodes)) || (e.variables !== undefined && !isStringMap(e.variables))
     || (e.experiment !== undefined && (typeof e.experiment !== "object" || Object.values(e.experiment).some((v) => typeof v !== "string")))
     || (e.devices !== undefined && (!Array.isArray(e.devices) || e.devices.some((d: unknown) => typeof d !== "string"))) || (e.reuseObjects !== undefined && typeof e.reuseObjects !== "boolean")
     || typeof factors !== "object" || Object.values(factors).some((f: any) => !f || typeof f !== "object" || (f.name !== undefined && typeof f.name !== "string") || (f.levels !== undefined && !isStringMap(f.levels)) || (f.use !== undefined && typeof f.use !== "string") || (f.unit !== undefined && typeof f.unit !== "string") || (f.fresh !== undefined && typeof f.fresh !== "boolean"))) throw unreadable();

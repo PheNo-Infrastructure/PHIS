@@ -473,6 +473,49 @@ test("POST /api/import/plan: objects that already stand in the same place (same 
   });
 });
 
+// An object the user matched by hand: the file's "B2-C1" is a plant already made in PHIS under another name.
+function mockMine() {
+  const base = globalThis.fetch;
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    const path = url.replace(/^.*\/rest/, "");
+    if ((init?.method ?? "GET") === "GET" && path === "/core/scientific_objects/so%3Amine") return jsonResponse(200, { result: { uri: "so:mine", name: "My plant 7", rdf_type: "vocabulary:SubPlot" } });
+    if ((init?.method ?? "GET") === "GET" && path === "/core/scientific_objects/so%3Agone") return jsonResponse(404, { message: "not found" });
+    return base(url, init);
+  }) as typeof fetch;
+}
+const linksHeader = (objectLinks: Record<string, string>) => ({ "X-Import-Edits": encodeURIComponent(JSON.stringify({ objectLinks })) });
+
+test("POST /api/import/plan: an object matched by hand to one in PHIS is not new, and the plan says which; a stale or mistaken match is refused in plain words", async () => {
+  await withServer(async (base) => {
+    mockPhisForRun([]);
+    mockMine();
+    const plan = await (await realFetch(`${base}/api/import/plan`, { method: "POST", headers: linksHeader({ "B2-C1": "so:mine" }), body: EXPORT() })).json();
+    assert.equal(plan.objects.count, 4, "B2-C1 no longer counts as new");
+    assert.deepEqual(plan.objects.links, [{ name: "B2-C1", uri: "so:mine", label: "My plant 7", type: "SubPlot" }]);
+    const bad = await realFetch(`${base}/api/import/plan`, { method: "POST", headers: linksHeader({ "Nope": "so:mine" }), body: EXPORT() });
+    assert.equal(bad.status, 400);
+    assert.match((await bad.json()).error, /"Nope" can't be matched/);
+    const gone = await realFetch(`${base}/api/import/plan`, { method: "POST", headers: linksHeader({ "B2-C1": "so:gone" }), body: EXPORT() });
+    assert.match((await gone.json()).error, /isn't in PHIS any more/);
+    const twice = await realFetch(`${base}/api/import/plan`, { method: "POST", headers: linksHeader({ "B2-C1": "so:mine", "B1-C2": "so:mine" }), body: EXPORT() });
+    assert.match((await twice.json()).error, /matched to the same object/);
+  });
+});
+
+test("POST /api/import/run: a matched object joins the experiment under the PHIS object's own uri, and is not created again", async () => {
+  await withServer(async (base) => {
+    const writes: { method: string; path: string; body: any }[] = [];
+    mockPhisForRun(writes);
+    mockMine();
+    const res = await realFetch(`${base}/api/import/run?species=${encodeURIComponent("agrovoc:barley")}`, { method: "POST", headers: linksHeader({ "B2-C1": "so:mine" }), body: EXPORT() });
+    const lines = (await res.text()).trim().split("\n").map((l) => JSON.parse(l));
+    const created = lines.at(-1).result.created;
+    assert.deepEqual({ objects: created.objects, reused: created.reused }, { objects: 4, reused: 1 });
+    const joined = writes.filter((w) => w.path === "/core/scientific_objects").map((w) => w.body).filter((b) => b.uri);
+    assert.deepEqual(joined.map((b) => [b.uri, b.name]), [["so:mine", "B2-C1"]]);
+  });
+});
+
 test("POST /api/import/run: a reused object joins the new experiment under ITS OWN uri with this experiment's germplasm, level and parent; only the new ones are created and get a place", async () => {
   await withServer(async (base) => {
     const writes: { method: string; path: string; body: any }[] = [];

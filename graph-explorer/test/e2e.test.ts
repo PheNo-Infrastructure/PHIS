@@ -4334,7 +4334,7 @@ test("e2e: import review — the pencil on a row edits it in place, Save re-plan
     await page.locator("#importRunBtn").waitFor();
     assert.deepEqual(seen, [undefined], "the first plan has no edits");
     // The variables row offers an edit (a new variable), and so do the others.
-    assert.deepEqual(await page.locator(".import-edit").evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.edit)), ["experiment", "germplasm", "factors", "variables"]);
+    assert.deepEqual(await page.locator(".import-edit").evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.edit)), ["experiment", "germplasm", "factors", "objectLinks", "variables"]);
 
     // A refusal from the server is shown in the editor and nothing changes.
     await page.locator('.import-edit[data-edit="experiment"]').click();
@@ -4735,6 +4735,40 @@ test("e2e: a photo in the raw files window opens full screen; the arrows go to t
     await box.locator(".photo-close").click();
     await box.waitFor({ state: "detached" });
     assert.equal(await win.locator("figure").count(), 2);
+  });
+});
+
+test("e2e: Match to existing... pairs a file object with one already in PHIS: search both, pick, Save asks for a new plan with objectLinks; the match shows and can be taken back", async () => {
+  await withServerAndBrowser(async (base, page) => {
+    await setupStubs(page);
+    const seen: (string | undefined)[] = [];
+    const planFor = (edits: any) => ({ instrument: "TraitFinder (PlantEye)", experiment: { name: "Barley 24", startDate: "2025-10-22", exists: false },
+      germplasm: { existing: [], missing: [], ambiguous: [], codes: [] }, speciesOptions: [], factors: [], vocabulary: [],
+      variables: { existing: [], missing: [], parts: [] }, warnings: [],
+      objects: { count: edits.objectLinks ? 1 : 2, kinds: [{ type: "plant", count: 2 }], sample: [], links: edits.objectLinks ? [{ name: "P1", uri: "so:mine", label: "My plant 7", type: "Plant" }] : [] },
+      original: { experiment: { name: "Barley 24", startDate: "2025-10-22" }, germplasm: [], codes: {}, factors: [], variables: [] }, edits, inspectToken: "tok" });
+    await page.route("**/api/import/plan", (r) => { const h = r.request().headers()["x-import-edits"]; seen.push(h); return r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(planFor(h ? JSON.parse(decodeURIComponent(h)) : {})) }); });
+    await page.route("**/api/import/inspect*", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ kind: "objects", total: 2, page: 0, size: 200, token: "tok", rows: [
+      { name: "P1", type: "plant", parent: "", germplasm: "", factors: "", place: "", status: "new" }, { name: "P2", type: "plant", parent: "", germplasm: "", factors: "", place: "", status: "new" }] }) }));
+    await page.route("**/api/import/objects*", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify([{ id: "so:mine", name: "My plant 7", type: "Plant" }]) }));
+    await page.goto(base + "/#import");
+    await page.locator("#importFile").setInputFiles({ name: "x.csv", mimeType: "text/csv", buffer: Buffer.from("a,b\n1,2\n") });
+    await page.locator("#importRunBtn").waitFor();
+    await tab(page, "objects");
+    await page.locator('.import-edit[data-edit="objectLinks"]').click();
+    await page.locator(".obj-row").first().waitFor();
+    assert.equal(await page.locator(".obj-row").count(), 2);
+    await page.locator('input[data-objsearch]').first().fill("plant 7");
+    await page.locator('.import-suggest div[data-id="so:mine"]').click();
+    assert.match(await page.locator(".obj-count").innerText(), /1 matched/);
+    await page.locator('[data-act="save"]').click();
+    await page.locator(".import-edited").waitFor();
+    assert.deepEqual(JSON.parse(decodeURIComponent(seen.at(-1)!)), { objectLinks: { P1: "so:mine" } });
+    assert.match(await page.locator('[data-section="objects"]').innerText(), /Matched by you to objects already in PHIS: 1\s*\(P1 \u2192 My plant 7\)/);
+    await page.locator('.import-edit[data-edit="objectLinks"]').click();
+    await page.locator(".obj-row .import-chip button").click();
+    await page.locator('[data-act="save"]').click();
+    await page.waitForFunction(() => !/Matched by you/.test(document.querySelector('[data-section="objects"]')!.textContent!));
   });
 });
 

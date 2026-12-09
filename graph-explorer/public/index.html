@@ -288,6 +288,10 @@ body:not([data-view="browse"]) #graphPane { display: none; }
 .import-form .import-sub small { font-weight: 400; color: var(--ink-faint); }
 .import-form .import-sub:not(:first-child) { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--border); }
 .import-form label.import-level { padding-left: 14px; color: var(--ink-muted); }
+.obj-rows { display: flex; flex-direction: column; gap: 6px; }
+.obj-row { display: grid; grid-template-columns: minmax(120px, 1fr) minmax(160px, 1.4fr); gap: 8px; align-items: center; font-size: 12.5px; }
+.obj-name small { color: var(--ink-faint); }
+.obj-row .import-chip { justify-self: start; }
 .import-editor-actions { display: flex; gap: 8px; justify-content: flex-end; }
 .import-undo { background: none; border: none; padding: 0; color: var(--accent); font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }
 /* Label column + field column: every field in the dialog lines up the same way. */
@@ -6344,6 +6348,65 @@ async function fillFactorPickers(editor, had) {
   if (active?.matches?.("input[data-factor]:not([data-level])") && editor.contains(active)) active.dispatchEvent(new Event("focus"));
 }
 
+// "Match to existing objects": the file's objects (searched in the review's own list of them) each get a box that searches the objects in
+// PHIS; a pick is kept as editor._links (file name -> { id, label }) and goes with Save. Matching is by hand and never guessed.
+function fillObjectLinks(editor, plan, had) {
+  const e = escapeHtml;
+  const links = new Map(Object.entries(had.objectLinks ?? {}).map(([name, id]) => [name, { id, label: plan.objects.links?.find((l) => l.name === name)?.label ?? id }]));
+  editor._links = links;
+  const filter = editor.querySelector(".obj-filter"), rows = editor.querySelector(".obj-rows");
+  let shown = [], seq = 0, token = inspectToken, timer = 0, found = 0, stimer = 0;
+  const draw = () => {
+    editor.querySelector(".obj-count").textContent = links.size ? ` \u00b7 ${links.size} matched` : "";
+    rows.innerHTML = shown.map((o, i) => `<div class="obj-row" data-i="${i}"><span class="obj-name">${e(o.name)} <small>${e(o.type)}</small></span>${links.has(o.name)
+      ? `<span class="import-chip">${e(links.get(o.name).label)}<button type="button" aria-label="Remove the match">\u00d7</button></span>`
+      : `<div class="import-combo"><input type="text" placeholder="Search PHIS\u2026" autocomplete="off" data-objsearch aria-label="Object in PHIS for ${e(o.name)}"><div class="import-suggest" hidden></div></div>`}</div>`).join("") || `<p class="import-note">No object of the file matches.</p>`;
+  };
+  const load = async () => {
+    const mine = ++seq;
+    const params = new URLSearchParams({ kind: "objects", q: filter.value.trim().toLowerCase(), flag: "", day: "", page: "0" });
+    for (const c of sensorChoices()) params.append("sensorDevice", c);
+    const ask = (tok) => fetch(`api/import/inspect?${params}${tok ? `&token=${tok}` : ""}`, tok ? { method: "POST" } : { method: "POST", headers: importHeaders(inspectFile), body: inspectFile });
+    try {
+      let res = await ask(token);
+      if (res.status === 410) res = await ask("");
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.error || String(res.status));
+      token = body.token;
+      if (mine !== seq) return;
+      shown = body.rows.filter((r) => r.status !== "in this experiment").slice(0, 100); // an object already in this experiment is not added, so there is nothing to match
+      draw();
+    } catch (err) { if (mine === seq) rows.innerHTML = `<div class="import-warning">${e(err.message || String(err))}</div>`; }
+  };
+  filter.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(load, 250); });
+  rows.addEventListener("input", (ev) => {
+    const inp = ev.target.closest("input[data-objsearch]");
+    if (!inp) return;
+    clearTimeout(stimer);
+    stimer = setTimeout(async () => {
+      const mine = ++found, sug = inp.parentElement.querySelector(".import-suggest"), q = inp.value.trim();
+      if (!q) { sug.hidden = true; return; }
+      let list = [];
+      try { list = await (await fetch(`api/import/objects?q=${encodeURIComponent(q)}`)).json(); } catch {}
+      if (mine !== found || !inp.isConnected) return;
+      sug.innerHTML = list.length ? list.map((o) => `<div data-id="${e(o.id)}" data-label="${e(o.name)}">${e(o.name)} <small>${e(o.type)}</small></div>`).join("") : `<div>Nothing in PHIS has that name</div>`;
+      sug.hidden = false;
+    }, 200);
+  });
+  rows.addEventListener("mousedown", (ev) => { // before the box loses focus, so the pick lands
+    const pick = ev.target.closest(".import-suggest div[data-id]");
+    if (!pick) return;
+    ev.preventDefault();
+    links.set(shown[Number(pick.closest(".obj-row").dataset.i)].name, { id: pick.dataset.id, label: pick.dataset.label });
+    draw();
+  });
+  rows.addEventListener("click", (ev) => { const x = ev.target.closest(".import-chip button"); if (x) { links.delete(shown[Number(x.closest(".obj-row").dataset.i)].name); draw(); } });
+  rows.addEventListener("focusout", (ev) => { const s = ev.target.closest?.("input[data-objsearch]")?.parentElement.querySelector(".import-suggest"); if (s) s.hidden = true; });
+  editor.addEventListener("keydown", (ev) => { if (ev.key === "Enter" && ev.target.matches(".obj-filter, input[data-objsearch]")) { ev.preventDefault(); ev.stopPropagation(); } }, true); // Enter in a search box must not save
+  editor.dataset.ready = "1";
+  load();
+}
+
 // The search behind a name box: the names PHIS already has, matching what is typed anywhere in the name. Picking one fills the box; the
 // hint says whether the name is one PHIS has (the import then reuses it) or a new one.
 async function searchNames(editor, what) {
@@ -6367,6 +6430,8 @@ async function searchNames(editor, what) {
     inp.addEventListener("blur", () => { sug.hidden = true; });
     status();
   });
+  const active = document.activeElement; // typed before the list arrived: show its suggestions now
+  if (active?.matches?.("input[data-search]") && editor.contains(active)) active.dispatchEvent(new Event("focus"));
 }
 
 // The pencil on a review row turns its values into fields. Save asks the server for a new plan with the edit applied (apply
@@ -6386,6 +6451,10 @@ function wireImportEditing(plan, apply) {
     factors: () => plan.original.factors.map((f) => `<div class="import-sub">${e(f.name)}<small> in the file · ${f.levels.length} ${f.levels.length === 1 ? "level" : "levels"}</small></div><label>Factor in PHIS</label><div class="import-combo"><input type="text" data-factor="${e(f.name)}" autocomplete="off" value="${e(had.factors?.[f.name]?.name ?? f.name)}"><div class="import-suggest" hidden></div><div class="import-hint"></div>`
       + `<input type="text" data-unit-of="${e(f.name)}" list="importUnits" placeholder="Unit of the new factor (optional): its levels are then read as numbers" hidden></div>`
       + f.levels.map((l) => `<label class="import-level" title="${e(l)} in the file">${e(l)}</label><input type="text" data-factor="${e(f.name)}" data-level="${e(l)}" value="${e(had.factors?.[f.name]?.levels?.[l] ?? l)}" aria-label="${e(`${f.name}: level ${l}`)}">`).join("")).join(""),
+    objectLinks: () => `<div class="import-sub obj-sub">Which objects in the file are ones already in PHIS?<small class="obj-count"></small></div>
+      <input type="text" class="obj-filter" placeholder="Find an object of the file" autocomplete="off" aria-label="Find an object of the file" style="grid-column: 1 / -1; max-width: none">
+      <div class="obj-rows" style="grid-column: 1 / -1"></div>
+      <p class="import-note" style="grid-column: 1 / -1; margin: 0">A matched object joins this experiment as the one you pick, and the file's values go to it. Nothing else of it is changed.</p>`,
     variables: () => editableVariables(plan).map((o) => field(o, `data-orig="${e(o)}"`, had.variables?.[o] ?? o)).join("")
       + `<p class="import-note">Existing variables keep their names <span class="tip" tabindex="0" title="Give a new one the name of an existing variable to use that one instead." aria-label="Give a new one the name of an existing variable to use that one instead.">?</span></p>`,
   };
@@ -6397,6 +6466,9 @@ function wireImportEditing(plan, apply) {
       if (name !== o.name) x.name = name;
       if (date !== o.startDate) x.startDate = date;
       set("experiment", x);
+    } else if (kind === "objectLinks") {
+      const x = Object.fromEntries([...(editor._links ?? [])].map(([n, l]) => [n, l.id]));
+      if (Object.keys(x).length) next.objectLinks = x; else delete next.objectLinks;
     } else if (kind === "germplasm" || kind === "variables") {
       const x = {};
       for (const inp of editor.querySelectorAll("input[data-orig]")) if (val(inp) !== inp.dataset.orig) x[inp.dataset.orig] = val(inp);
@@ -6434,6 +6506,7 @@ function wireImportEditing(plan, apply) {
       <div class="import-editor-actions"><button type="button" class="btn small" data-act="cancel">Cancel</button><button type="button" class="btn small primary" data-act="save">Save</button></div>`;
     section.appendChild(editor);
     if (kind === "factors") fillFactorPickers(editor, had);
+    else if (kind === "objectLinks") fillObjectLinks(editor, plan, had);
     else if (kind !== "variables") searchNames(editor, kind === "experiment" ? "experiments" : "germplasm");
     const save = editor.querySelector('[data-act="save"]'), cancel = editor.querySelector('[data-act="cancel"]'), error = editor.querySelector(".import-warning");
     cancel.addEventListener("click", () => { editor.remove(); section.classList.remove("editing"); });
@@ -6686,7 +6759,7 @@ function importPlanHtml(p) {
   const skipped = m && (m.skipped.empty + m.skipped.notNumbers.count + m.skipped.contradictions.count);
   const nv = v.existing.length + v.missing.length;
   const ed = p.edits ?? {}, orig = p.original;
-  const editable = { experiment: !!orig, germplasm: !!orig?.germplasm.length, factors: !!orig?.factors.length, variables: !!orig && editableVariables(p).length > 0 };
+  const editable = { experiment: !!orig, germplasm: !!orig?.germplasm.length, factors: !!orig?.factors.length, variables: !!orig && editableVariables(p).length > 0, objectLinks: !!orig && (p.objects.count > 0 || !!p.objects.links?.length) };
   const editBtn = (kind) => editable[kind] ? `<button type="button" class="import-edit" data-edit="${kind}" title="Change this before importing">✎ Edit</button>${ed[kind] || (kind === "germplasm" && ed.germplasmCodes) ? `<span class="import-edited">edited</span>` : ""}` : "";
   const tiles = [
     // Blocks are scientific objects too, so 32 plants in 4 blocks is 36; the tile says what it counts (the Marius test, 2026-11-15).
@@ -6728,10 +6801,11 @@ function importPlanHtml(p) {
         : f.exists ? (f.newLevels.length ? `already in PHIS; adds ${f.newLevels.length === 1 ? "level" : "levels"} ${escapeHtml(andList(f.newLevels))}` : "already in PHIS, with all its levels") : `${f.levels.length} levels${f.unit ? `, unit ${escapeHtml(f.unit.name)}` : ""}`} <span class="import-names">(${list(f.levels, 12)})</span>${f.parsed?.length ? `<br><span class="import-names">read as numbers: ${list(f.parsed.map(([a, b]) => `${a} → ${b}`), 6)}</span>` : ""}${f.matches ? `<br><span class="import-warning">${f.matches.length} factors in PHIS are named ${escapeHtml(f.name)} (${escapeHtml(f.matches.map(m => m.unit ? m.unit.name : "no unit").join(", "))}): ✎ pick one, or make a new one.</span>` : ""}</p>`).join("") : "<p>None.</p>"}
     </div>
     <div data-section="objects" class="import-section${p.objects.count ? " is-new" : ""}">
-      <h3><span class="h-title">${escapeHtml(typeName("scientific_object", 2)[0].toUpperCase() + typeName("scientific_object", 2).slice(1))}<small>what you measure: plants, plots, pots, samples</small></span></h3>
+      <h3><span class="h-title">${escapeHtml(typeName("scientific_object", 2)[0].toUpperCase() + typeName("scientific_object", 2).slice(1))}<small>what you measure: plants, plots, pots, samples</small></span>${editable.objectLinks ? `<button type="button" class="import-edit" data-edit="objectLinks" title="Say which objects in the file are ones you already made in PHIS">Match to existing\u2026</button>${ed.objectLinks ? `<span class="import-edited">edited</span>` : ""}` : ""}</h3>
       <p>New: ${p.objects.count}${p.objects.kinds.length ? ` (${escapeHtml(andList(p.objects.kinds.map(k => `${k.count} ${k.type}${k.count === 1 ? "" : "s"}`)))})` : ""}${sample ? ` <span class="import-names">(e.g. ${escapeHtml(sample.name)}: ${[sample.germplasm, ...Object.entries(sample.factors).map(([k, v]) => `${k} ${v}`), sample.place ? `at ${sample.place}` : sample.parent && `in ${sample.parent}`].filter(Boolean).map(escapeHtml).join(", ")})</span>` : ""}</p>
       <div id="importPlaces">${placesHtml(p, startDevices(p.options))}</div>
       ${reuseHtml(p)}
+      ${p.objects.links?.length ? `<p>Matched by you to objects already in PHIS: <b>${p.objects.links.length}</b> <span class="import-names">(${list(p.objects.links.map(l => `${l.name} \u2192 ${l.label}`))})</span>. They join this experiment as those objects, and their values go to them.</p>` : ""}
       ${p.objects.existing ? `<p>Already in PHIS: ${p.objects.existing}${p.objects.fills.count ? `; fills in what ${p.objects.fills.count} of them lack: ${escapeHtml(andList(fillsText(p.objects.fills.what)))}` : ", nothing to fill in"}.</p>` : ""}
       ${p.objects.conflicts?.count ? `<div class="import-warning">PHIS and the file disagree in ${p.objects.conflicts.count} ${p.objects.conflicts.count === 1 ? "place" : "places"}; PHIS is kept (e.g. ${escapeHtml(p.objects.conflicts.examples.join("; "))}).</div>` : ""}
     </div>

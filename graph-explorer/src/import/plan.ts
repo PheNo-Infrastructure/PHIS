@@ -8,6 +8,7 @@ import { chooseFactors } from "./factors.ts";
 import { missingTerms } from "./ontology.ts";
 import { deviceFacilities, findStanding, withoutPlace } from "./places.ts";
 import { resolveVariables } from "./variables.ts";
+import { resolveLinks } from "./links.ts";
 import { groupSummary, resolveGroups } from "./variable-groups.ts";
 import { checkMeasurements, isPerImportProvenance } from "./measurements.ts";
 import { compareObjects, newValues, readExperiment, valuesIn, type Experiment } from "./existing.ts";
@@ -125,6 +126,8 @@ export async function prepare(files: Files, edits?: Edits, sensorDevices?: Recor
   const notThere = trial.objects.filter((o) => !experiment?.objects.has(o.name));
   // Objects already in PHIS that stand in the same place join this experiment instead of being made again.
   const standing = facility && edits?.reuseObjects !== false ? await findStanding(notThere, facility.id) : { found: new Map<string, string>(), ambiguous: new Set<string>() };
+  const autoFound = new Set(standing.found.keys()); // what reuse found by itself: the note about it leaves out what the user matched
+  const linked = await resolveLinks(edits?.objectLinks, notThere, standing.found); // matched by hand: join under the PHIS object's own uri
   const newObjects = notThere.filter((o) => !standing.found.has(o.name));
   const kindsOf = (objs: typeof newObjects) => {
     const k = new Map<string, number>();
@@ -218,7 +221,8 @@ export async function prepare(files: Files, edits?: Edits, sensorDevices?: Recor
       count: newObjects.length,
       kinds: kindsOf(newObjects),
       // Objects that already stand in the same place: they join this experiment under their own uri. Present when the facility is known.
-      ...(facility ? { reuse: { count: standing.found.size, kinds: kindsOf(notThere.filter((o) => standing.found.has(o.name))), ambiguous: [...standing.ambiguous], off: edits?.reuseObjects === false } } : {}),
+      links: linked,
+      ...(facility ? { reuse: { count: autoFound.size, kinds: kindsOf(notThere.filter((o) => autoFound.has(o.name))), ambiguous: [...standing.ambiguous], off: edits?.reuseObjects === false } } : {}),
       sample: newObjects.filter((o) => !parents.has(o.name)).slice(0, 5),
       ...(experiment ? {
         existing: trial.objects.length - newObjects.length,

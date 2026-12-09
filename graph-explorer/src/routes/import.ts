@@ -1,4 +1,4 @@
-import { authedGet, respondOpenSilexErrors } from "../opensilex.ts";
+import { authedGet, escapeRegex, respondOpenSilexErrors } from "../opensilex.ts";
 import { accountKey, currentSession } from "../session.ts";
 import type { RouteHandler } from "../http.ts";
 import { readZip } from "../import/files.ts";
@@ -30,6 +30,7 @@ const KEEP = 5 * 60 * 1000;
 //                                          provenance: the general one the values go under; sensorDevice: each sensor's device)
 //   GET  /api/import/factors            -> the factors in PHIS with their unit and levels (the review's factor chooser)
 //   GET  /api/import/units              -> the units in PHIS (for a new factor's unit)
+//   GET  /api/import/objects?q=<text>   -> scientific objects in PHIS whose name holds the text, at most 10 ({ id, name, type }[]; the review's "Match to existing objects")
 //   GET  /api/import/experiments | germplasm -> the names in PHIS, for the review's search boxes ({ name, type }[])
 export const handleImport: RouteHandler = async (req, res, { pathname, searchParams }) => {
   if (req.method === "GET" && (pathname === "/api/import/factors" || pathname === "/api/import/units")) {
@@ -45,6 +46,15 @@ export const handleImport: RouteHandler = async (req, res, { pathname, searchPar
       const names = rows.map((r) => ({ name: String(r.name ?? ""), type: String(r.rdf_type_name ?? "") })).filter((x) => x.name).sort((a, b) => a.name.localeCompare(b.name, "en", { numeric: true }));
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify(names));
+    });
+    return true;
+  }
+  if (req.method === "GET" && pathname === "/api/import/objects") {
+    await respondOpenSilexErrors(res, async () => {
+      const q = (searchParams.get("q") ?? "").trim().slice(0, 80);
+      const rows = q ? ((await authedGet(`/core/scientific_objects?name=${encodeURIComponent(escapeRegex(q))}&page_size=10`)).result as Record<string, unknown>[]) : [];
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(rows.map((r) => ({ id: String(r.uri), name: String(r.name ?? r.uri), type: String(r.rdf_type_name ?? "") }))));
     });
     return true;
   }
