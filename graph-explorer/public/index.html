@@ -2201,8 +2201,7 @@ function drawPastImports(box, list) {
     item.appendChild(row);
     const line = document.createElement("div");
     line.className = "pv-row";
-    line.innerHTML = `<span>${escapeHtml(importDate(i))} \u00b7 ${valuesText(i.count)} \u00b7 <span class="pv-note">${escapeHtml(i.provenance.name)}</span></span><button type="button" class="btn ghost small" data-undo>Undo this import</button>`;
-    line.querySelector("[data-undo]").addEventListener("click", ev => undoPastImport(i, ev.currentTarget));
+    line.innerHTML = `<span>${escapeHtml(importDate(i))} \u00b7 ${valuesText(i.count)} \u00b7 <span class="pv-note">${escapeHtml(i.provenance.name)}</span></span>`;
     item.appendChild(line);
     box.appendChild(item);
   });
@@ -2232,23 +2231,29 @@ async function loadPastImports() {
   if (!box.isConnected) return;
   if (!shown || JSON.stringify(shown) !== JSON.stringify(list)) drawPastImports(box, list);
 }
-async function undoPastImport(i, button) {
+// Only right after the run that wrote them: the batches the run reported, each counted again by the server (expected=) before it deletes.
+async function undoImportRun(undo, label, button) {
+  const total = undo.batches.reduce((n, b) => n + b.count, 0);
+  if (!confirm(`Undo this import? This deletes the ${valuesText(total)} it just wrote in ${label}. The scientific objects, factors and notes it made stay. Measured values are research data: they can't be recovered.`)) return;
   button.disabled = true;
+  let deleted = 0;
   try {
-    const now = (await fetchPastImports(true)).find(x => x.batch === i.batch); // counted again right now, never from memory
-    if (!now) { showToast("That import is already gone.", 3000); return; }
-    if (!confirm(`Undo the import of ${importDate(now)} in ${now.experiment.name}? This deletes its ${valuesText(now.count)}. The scientific objects, factors and notes it made stay. Measured values are research data: they can't be recovered.`)) return;
-    const res = await fetch(`api/provenance-values?id=${encodeURIComponent(now.provenance.id)}&experiment=${encodeURIComponent(now.experiment.uri)}&batch=${encodeURIComponent(now.batch)}&expected=${now.count}`, { method: "DELETE" });
-    const body = await res.json().catch(() => ({}));
+    for (const b of undo.batches) {
+      const res = await fetch(`api/provenance-values?id=${encodeURIComponent(undo.provenance)}&experiment=${encodeURIComponent(undo.experiment)}&batch=${encodeURIComponent(b.batch)}&expected=${b.count}`, { method: "DELETE" });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.error || String(res.status));
+      deleted += body.deleted;
+    }
+    button.remove();
+    showToast(`Deleted ${valuesText(deleted)}.`, 3000);
+  } catch (err) {
+    button.disabled = false;
+    showToast(`It didn't work${deleted ? ` after deleting ${valuesText(deleted)}` : ""}: ${err.message || err}`, 6000);
+  } finally {
     Object.keys(MEASUREMENTS).forEach(k => delete MEASUREMENTS[k]);
     Object.keys(OVERVIEW).forEach(k => delete OVERVIEW[k]);
-    delete NODE_DETAIL[now.provenance.id]; delete NODE_DETAIL[now.experiment.id];
-    showToast(res.ok ? `Deleted ${valuesText(body.deleted)}.` : (body.error || `It didn't work (${res.status}).`), res.ok ? 3000 : 6000);
-  } catch (err) {
-    showToast(`It didn't work: ${err.message || err}`, 6000);
-  } finally {
+    delete NODE_DETAIL[undo.provenance]; delete NODE_DETAIL[undo.experiment];
     pastImportsStale = true;
-    loadPastImports(); // redrawn from what PHIS holds now
   }
 }
 let importSession = null; // { into?: trial, file?: File, live?: boolean }
@@ -4061,8 +4066,7 @@ async function loadProvValues(item) {
   const row = (text, label, cls, e, i) => `<div class="pv-row${i ? " pv-import" : ""}"><span>${text}</span><button class="btn ${cls} small" data-exp="${escapeHtml(e.experiment)}"${i ? ` data-batch="${escapeHtml(i.batch)}"` : ""}>${label}</button></div>`;
   const elsewhere = v.total - v.experiments.reduce((n, e) => n + e.count, 0);
   box().innerHTML = `<div class="rel-label">Values</div>`
-    + v.experiments.map(e => row(`<b>${escapeHtml(e.name)}</b> ${valuesText(e.count)}`, "Delete these values", "warn", e)
-      + e.imports.map(i => row(`${escapeHtml(importDate(i))} ${valuesText(i.count)}`, "Undo this import", "ghost", e, i)).join("")).join("")
+    + v.experiments.map(e => row(`<b>${escapeHtml(e.name)}</b> ${valuesText(e.count)}`, "Delete these values", "warn", e)).join("")
     + (v.total ? "" : `<span class="pv-note">No measured values.</span>`)
     + (elsewhere > 0 ? `<span class="pv-note">${valuesText(elsewhere)} in no experiment listed here: delete them in PHIS.</span>` : "");
   box().querySelectorAll("button[data-exp]").forEach(b => b.addEventListener("click", () => deleteProvValues(item, b.dataset.exp, b.dataset.batch)));
@@ -6684,7 +6688,7 @@ function wireImportRun(file, plan, close, onDevices, onStart, onRefused) {
         ...(c.raw ? [`stored ${c.raw.toLocaleString("en")} ${rawWord(plan, c.raw)}`] : []),
         ...(c.note === true ? ["recorded an annotation about the import"] : c.note === false ? ["could not save the annotation about the import (the data is in PHIS)"] : []),
       ];
-      footer.innerHTML = `<span>${plan.experiment.exists ? "Filled in" : "Created"} <b>${escapeHtml(body.experiment.label)}</b>${c.filled ? ` (${c.filled} existing ${typeName("scientific_object", c.filled)} filled in)` : ""} with ${c.objects} ${typeName("scientific_object", c.objects)}, ${c.factors} ${c.factors === 1 ? "factor" : "factors"} and ${c.germplasm} new germplasm${also.length ? `; it also ${escapeHtml(andList(also))}` : ""}.${scansDone ? ` <b>3D scans:</b> ${escapeHtml(scansDone)}` : ""}</span>${renameRows(plan, importEdits).length ? `<button class="btn" id="importReceiptBtn" title="The old and the new name of everything you renamed in the review, as a CSV">Download the renamed names (CSV)</button>` : ""}<button class="btn" id="importSetupBtn">${importSession?.inSetup ? "Back to the steps" : "Set up this experiment"}</button><button class="btn primary" id="importOpenBtn">Open the experiment</button>`;
+      footer.innerHTML = `<span>${plan.experiment.exists ? "Filled in" : "Created"} <b>${escapeHtml(body.experiment.label)}</b>${c.filled ? ` (${c.filled} existing ${typeName("scientific_object", c.filled)} filled in)` : ""} with ${c.objects} ${typeName("scientific_object", c.objects)}, ${c.factors} ${c.factors === 1 ? "factor" : "factors"} and ${c.germplasm} new germplasm${also.length ? `; it also ${escapeHtml(andList(also))}` : ""}.${scansDone ? ` <b>3D scans:</b> ${escapeHtml(scansDone)}` : ""}</span>${body.undo ? `<button class="btn ghost" id="importUndoBtn" title="Deletes the measured values this import just wrote. The objects, factors and notes it made stay.">Undo this import</button>` : ""}${renameRows(plan, importEdits).length ? `<button class="btn" id="importReceiptBtn" title="The old and the new name of everything you renamed in the review, as a CSV">Download the renamed names (CSV)</button>` : ""}<button class="btn" id="importSetupBtn">${importSession?.inSetup ? "Back to the steps" : "Set up this experiment"}</button><button class="btn primary" id="importOpenBtn">Open the experiment</button>`;
       if (into && document.getElementById("importPlan")?.contains(document.getElementById("importFooter"))) {
         const out = document.getElementById("importPlan"), foot = document.getElementById("importFooter");
         const wasOpen = out.querySelector(".setup-optional-box")?.open;
@@ -6695,6 +6699,7 @@ function wireImportRun(file, plan, close, onDevices, onStart, onRefused) {
         wireSetupImport(into);
       }
       document.getElementById("importOpenBtn").addEventListener("click", () => { close(); openRelatedNode(body.experiment); });
+      document.getElementById("importUndoBtn")?.addEventListener("click", ev => undoImportRun(body.undo, body.experiment.label, ev.currentTarget));
       document.getElementById("importReceiptBtn")?.addEventListener("click", () => downloadRenames(renameRows(plan, importEdits), body.experiment.label));
       document.getElementById("importSetupBtn").addEventListener("click", () => { if (!importSession?.inSetup) setupTrial = { id: body.experiment.id, type: "experiment", label: body.experiment.label, isNew: !plan.experiment.exists }; importSession = null; showView("setup"); renderPage(); });
     } catch (err) {

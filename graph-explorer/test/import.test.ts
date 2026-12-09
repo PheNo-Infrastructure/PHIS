@@ -256,6 +256,25 @@ test("POST /api/import/run refuses before writing anything when a choice is miss
   });
 });
 
+test("POST /api/import/run reports the batches of its own values (not another import's) so the finished screen can offer an undo", async () => {
+  await withServer(async (base) => {
+    const writes: { method: string; path: string; body: any }[] = [];
+    mockPhisForRun(writes);
+    const inner = globalThis.fetch;
+    let imported = false;
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST" && url.includes("/core/data/import?")) imported = true;
+      if (url.includes("/core/data/batch_history")) return jsonResponse(200, { result: imported ? [{ uri: "b-new" }, { uri: "b-other" }, { uri: "b-old" }] : [{ uri: "b-old" }] });
+      if (url.includes("/core/data/count?")) return jsonResponse(200, { result: url.includes("batch_uri=b-new") ? 7 : 0 });
+      return inner(url, init);
+    }) as typeof fetch;
+    const res = await realFetch(`${base}/api/import/run?species=agrovoc%3Abarley`, { method: "POST", body: EXPORT() });
+    const result = (await res.text()).trim().split("\n").map((l) => JSON.parse(l)).at(-1).result;
+    assert.deepEqual(result.undo.batches, [{ batch: "b-new", count: 7 }]);
+    assert.equal(result.undo.experiment, "exp:new");
+  });
+});
+
 test("a factor or level name with a character PHIS refuses (- + = < > ? / * &) is flagged in the plan with a name that works, and the run stops before writing anything (Marius, 2026-11-15)", async () => {
   await withServer(async (base) => {
     const writes: any[] = [];

@@ -1,7 +1,8 @@
 // Measured values as PHIS's CSV import takes them (POST /core/data/import): unlike POST /core/data, it gives each file a
 // batch id, so one import can be undone on its own. Layout tested on phis-test: the header, two description rows PHIS
 // skips, then one row per object and time. PHIS skips empty cells.
-import { OpenSilexError, authedPostForm } from "../opensilex.ts";
+import { OpenSilexError, authedGet, authedPostForm } from "../opensilex.ts";
+import { countValues } from "../routes/experiment-delete.ts";
 
 // All URIs expanded; `values` is keyed by variable URI.
 export type Row = { object: string; date: string; devices: string[]; values: Map<string, number> };
@@ -56,4 +57,15 @@ export async function importDataCsv(csv: string, provenance: string, experiment:
   if (report.tooLargeDataset === true) problems.unshift("too many rows");
   if (report.validCSV === true && !problems.length) return;
   throw new OpenSilexError(409, `PHIS refused the data file (${problems.join("; ") || "no reason given"}).`);
+}
+
+// PHIS's CSV import does not say which batch it made, so a run compares the batch list before and after its files. A batch that
+// is new and holds values of this provenance in this experiment is the run's own; one an import by someone else made in the
+// meantime is not. The newest 500 batches are looked at.
+export const batchUris = async () => ((await authedGet("/core/data/batch_history?page_size=500")).result as unknown as { uri: string }[]).map((h) => String(h.uri));
+export async function newBatches(before: Set<string>, provenance: string, experiment: string) {
+  const enc = encodeURIComponent;
+  const fresh = (await batchUris()).filter((u) => !before.has(u));
+  const counted = await Promise.all(fresh.map(async (batch) => ({ batch, count: await countValues(`provenances=${enc(provenance)}&experiments=${enc(experiment)}&batch_uri=${enc(batch)}`) })));
+  return counted.filter((b) => b.count);
 }

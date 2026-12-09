@@ -4450,7 +4450,7 @@ test("e2e: the import page is the import itself: a drop area with the past impor
     assert.match(first, /5 measured values/);
     assert.match(first, /PlantEye_Parameters/);
     assert.match(await page.locator("#pastImports .past-import").nth(1).innerText(), /1 measured value\b/, "singular for one");
-    assert.equal(await page.locator("#pastImports [data-undo]").count(), 2);
+    assert.equal(await page.locator("#pastImports button:has-text('Undo')").count(), 0, "read-only: undoing is offered only right after an import");
     assert.equal(await page.locator("#importOverlay.open").count(), 0);
   });
 });
@@ -4469,36 +4469,35 @@ test("e2e: past imports show the newest five and fold the rest behind one button
   });
 });
 
-test("e2e: undoing a past import asks first with the count it will delete, deletes only that import, and shows what is left", async () => {
+test("e2e: right after an import its measured values can be undone, once, with the count in the confirm; the Past imports list has no undo", async () => {
   await withServerAndBrowser(async (base, page) => {
-    const json = (r: import("playwright").Route, body: unknown) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
-    const one = { batch: "b-1", issued: "2026-12-01T10:00:00Z", count: 4, provenance: { uri: "prov-full", id: "prov-1", name: "PlantEye_Parameters" }, experiment: { uri: "e-full-1", id: "e-1", name: "Trial 1" } };
-    let imports = [one], deleted = false;
+    await setupStubs(page);
+    const plan = { instrument: "TraitFinder (PlantEye)", experiment: { name: "Barley 2024", startDate: "2025-10-22", exists: false },
+      germplasm: { existing: [], missing: [], ambiguous: [], codes: [] }, speciesOptions: [], factors: [{ name: "Replicate", levels: ["1"] }], vocabulary: [],
+      variables: { existing: [], missing: ["NDVI Average"], parts: [] }, objects: { count: 3, kinds: [{ type: "plant", count: 3 }], sample: [] }, warnings: [] };
+    await page.route("**/api/import/plan", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(plan) }));
+    const undo = { provenance: "prov-full", experiment: "e-full", batches: [{ batch: "b-1", count: 4 }, { batch: "b-2", count: 3 }] };
+    await page.route("**/api/import/run**", (r) => r.fulfill({ status: 200, contentType: "application/x-ndjson", body: JSON.stringify({ result: { experiment: { id: "phis:id/experiment/e1", type: "experiment", label: "Barley 2024" }, created: { objects: 3, factors: 0, germplasm: 0, values: 7 }, undo } }) + "\n" }));
     const deletes: string[] = [];
-    const asks: string[] = [];
-    await page.route("**/api/imports*", (r) => { asks.push(new URL(r.request().url()).search); return json(r, imports); });
-    await page.route("**/api/provenance-values*", (r) => {
-      deletes.push(r.request().method() + " " + decodeURIComponent(new URL(r.request().url()).search));
-      imports = [];
-      deleted = true;
-      return json(r, { deleted: 4 });
-    });
+    await page.route("**/api/provenance-values*", (r) => { deletes.push(r.request().method() + " " + decodeURIComponent(new URL(r.request().url()).search)); return r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ deleted: deletes.length === 1 ? 4 : 3 }) }); });
+    await page.route("**/api/imports*", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify([
+      { batch: "b-1", issued: "2026-12-01T10:00:00Z", count: 4, provenance: { uri: "prov-full", id: "prov-1", name: "PlantEye_Parameters" }, experiment: { uri: "e-full", id: "e-1", name: "Trial 1" } }]) }));
     await page.goto(base + "/#import");
-    await page.locator("#pastImports [data-undo]").waitFor();
+    assert.equal(await page.locator("#pastImports [data-undo], #pastImports button:has-text('Undo')").count(), 0, "the list only informs");
+    await page.locator("#importFile").setInputFiles({ name: "x.csv", mimeType: "text/csv", buffer: Buffer.from("a,b\n1,2\n") });
+    await page.locator("#importRunBtn").click();
+    await page.locator("#importUndoBtn").waitFor();
     const messages: string[] = [];
     page.once("dialog", (d) => { messages.push(d.message()); void d.dismiss(); });
-    await page.locator("#pastImports [data-undo]").click();
+    await page.locator("#importUndoBtn").click();
     await idle(page);
-    assert.match(messages[0], /Undo the import of 2026-12-01 10:00 in Trial 1\? This deletes its 4 measured values\./);
+    assert.match(messages[0], /This deletes the 7 measured values it just wrote in Barley 2024./);
     assert.match(messages[0], /objects, factors and notes it made stay/);
     assert.deepEqual(deletes, [], "declining deletes nothing");
-    assert.equal(deleted, false);
     page.once("dialog", (d) => { void d.accept(); });
-    await page.locator("#pastImports [data-undo]").click();
-    await page.locator("#pastImports .empty-hint").waitFor();
-    assert.deepEqual(deletes, ["DELETE ?id=prov-1&experiment=e-full-1&batch=b-1&expected=4"], "that experiment, that import, and the count that was confirmed");
-    assert.match(await page.locator("#pastImports").innerText(), /No imports with measured values yet/);
-    assert.ok(asks.filter((q) => q === "?fresh=1").length >= 2, "counting before the confirm and redrawing after the delete never use the server's memory: " + asks.join(" "));
+    await page.locator("#importUndoBtn").click();
+    await page.locator("#importUndoBtn").waitFor({ state: "detached" });
+    assert.deepEqual(deletes, ["DELETE ?id=prov-full&experiment=e-full&batch=b-1&expected=4", "DELETE ?id=prov-full&experiment=e-full&batch=b-2&expected=3"], "each batch, with the count that was confirmed");
   });
 });
 
@@ -4512,7 +4511,7 @@ test("e2e: the Overview import card opens the Import page (not a pop-up)", async
   });
 });
 
-test("e2e: a provenance lists its values per experiment and import, and deleting asks first with the count", async () => {
+test("e2e: a provenance lists its values per experiment, and deleting asks first with the count", async () => {
   await withServerAndBrowser(async (base, page) => {
     const json = (r: import("playwright").Route, body: unknown) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
     const deletes: string[] = [], asked: string[] = [];
@@ -4534,8 +4533,8 @@ test("e2e: a provenance lists its values per experiment and import, and deleting
     await openRow(page, "PlantEye_Parameters");
     const box = page.locator("#provValues");
     assert.equal(await box.locator(".rel-label").textContent(), "Values");
-    assert.deepEqual(await box.locator(".pv-row span").allTextContents(), ["Trial 1 10 measured values", "2026-12-01 10:00 4 measured values", "Trial 2 5 measured values"]);
-    assert.deepEqual(await box.locator(".pv-row button").allTextContents(), ["Delete these values", "Undo this import", "Delete these values"]);
+    assert.deepEqual(await box.locator(".pv-row span").allTextContents(), ["Trial 1 10 measured values", "Trial 2 5 measured values"]);
+    assert.deepEqual(await box.locator(".pv-row button").allTextContents(), ["Delete these values", "Delete these values"]);
 
     const whole = box.getByRole("button", { name: "Delete these values" }).first();
     await whole.click();
@@ -4546,10 +4545,6 @@ test("e2e: a provenance lists its values per experiment and import, and deleting
     await whole.click();
     await idle(page);
     assert.deepEqual(deletes, ["?id=prov-1&experiment=e-1&expected=10"]);
-    await box.getByRole("button", { name: "Undo this import" }).click();
-    await idle(page);
-    assert.match(asked[2], /2026-12-01 10:00 in Trial 1\?.*4 measured values .*they can't be recovered\./);
-    assert.deepEqual(deletes[1], "?id=prov-1&experiment=e-1&batch=b-1&expected=4");
   });
 });
 

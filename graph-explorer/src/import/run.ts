@@ -11,7 +11,7 @@ import { placeBatches, recordPlaces, type Facility } from "./places.ts";
 import { prepare, NOT_ALLOWED_LIST, type InvalidName } from "./plan.ts";
 import { createPart, createVariable, type PartKind } from "./variables.ts";
 import { createGeneralProvenance } from "./measurements.ts";
-import { dataCsvFiles, importDataCsv, withOffset, type Row } from "./data-csv.ts";
+import { batchUris, dataCsvFiles, importDataCsv, newBatches, withOffset, type Row } from "./data-csv.ts";
 import { valuesUnder, writeFill } from "./existing.ts";
 import { writeGroup } from "./variable-groups.ts";
 import type { Files } from "./plugins.ts";
@@ -105,7 +105,7 @@ export async function runImport(files: Files, choices: Choices, progress: (p: Pr
   const valueFiles = inFiles(rowGroups);
   const fileCount = valueFiles.length;
 
-  const done = { vocabulary: 0, parts: 0, variables: 0, groups: 0, species: 0, experiment: experiment?.id ?? "", germplasm: 0, codes: 0, factors: 0, levels: 0, objects: 0, reused: 0, filled: 0, placed: 0, provenance: "", values: 0, raw: 0, note: undefined as boolean | undefined };
+  const done = { vocabulary: 0, parts: 0, variables: 0, groups: 0, species: 0, experiment: experiment?.id ?? "", germplasm: 0, codes: 0, factors: 0, levels: 0, objects: 0, reused: 0, filled: 0, placed: 0, provenance: "", values: 0, raw: 0, note: undefined as boolean | undefined, batches: [] as { batch: string; count: number }[] };
   const notThere = trial.objects.filter((o) => !experiment?.objects.has(o.name));
   const newObjects = notThere.filter((o) => !reused.has(o.name));
   const joining = notThere.filter((o) => reused.has(o.name)); // already in PHIS, in the same place: they join this experiment under their own uri
@@ -267,6 +267,7 @@ export async function runImport(files: Files, choices: Choices, progress: (p: Pr
     }
 
     // The measured values, under the general provenance, through PHIS's CSV import: one file (one batch) at a time.
+    let batchesBefore: Set<string> | undefined;
     if (values.length) {
       const tz = trial.timezone ?? "UTC";
       if (makesProvenance) {
@@ -277,6 +278,7 @@ export async function runImport(files: Files, choices: Choices, progress: (p: Pr
       const ofSensor = new Map(await Promise.all([...sensorDevice].map(async ([s, d]) => [s, await expandUri(d)] as const)));
       const sensorOwn = new Set(ofSensor.values()); // on a sensor's row, no sensor's device counts as picked (the review preselects one)
       const variableFull = new Map(await Promise.all([...variableUri].map(async ([n, u]) => [n, await expandUri(u)] as const)));
+      batchesBefore = await batchUris().then((u) => new Set(u), () => undefined); // only for the undo: never a reason to stop the import
       for (const part of valueFiles) {
         const rows: Row[] = await Promise.all(part.map(async (group) => {
           const own = ofSensor.get(group[0].metadata?.sensor ?? "");
@@ -292,6 +294,7 @@ export async function runImport(files: Files, choices: Choices, progress: (p: Pr
         tick(`Writing measurements: ${done.values} of ${values.length}`);
       }
     }
+    if (batchesBefore) done.batches = await newBatches(batchesBefore, done.provenance, done.experiment).catch(() => []); // what "Undo this import" can take back
     // The raw files that came in the upload, each on its object. A repeat stores only what is missing.
     if (newRaw.length) {
       const prov = (await rawProvenance(plugin, true))!;
@@ -358,5 +361,7 @@ export async function runImport(files: Files, choices: Choices, progress: (p: Pr
   return {
     experiment: { id: done.experiment, type: "experiment", label: plan.experiment.name },
     created: { species: done.species, germplasm: done.germplasm, codes: done.codes, factors: done.factors, objects: done.objects, reused: done.reused, filled: done.filled, placed: done.placed, levels: done.levels, vocabulary: done.vocabulary, variables: done.variables, variableGroups: done.groups, values: done.values, ...(done.raw ? { raw: done.raw } : {}), ...(done.note !== undefined ? { note: done.note } : {}) },
+    // Only the measured values of this run can be undone (shown on the finished screen, never from a list): what the delete route needs.
+    ...(done.batches.length ? { undo: { provenance: done.provenance, experiment: await expandUri(done.experiment), batches: done.batches } } : {}),
   };
 }
