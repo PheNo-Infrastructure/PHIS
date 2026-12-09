@@ -685,6 +685,8 @@ test("e2e: graph selection: a resource opened in Browse is brought into view whe
     const before = await camera(page);
     await openedInBrowse(page, "organization-0"); await settled(page);
     assert.ok(sameCamera(await camera(page), before), "already on screen: the camera does not move");
+    // the legend follows the open page: the first device changes it, and that refits the whole graph. From here on it is the same, so only the camera reacts
+    await openedInBrowse(page, "device-16"); await settled(page);
     // zoom in far on one node, so most of the graph is out of sight
     await page.evaluate(() => { const G = (window as any).__graph, f = G.sigma.viewportToFramedGraph(G.sigma.graphToViewport(G.g.getNodeAttributes("organization-0"))); G.sigma.getCamera().setState({ x: f.x, y: f.y, ratio: 0.12 }); });
     await settled(page);
