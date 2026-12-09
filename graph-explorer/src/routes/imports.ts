@@ -1,6 +1,7 @@
 import { authedGet, authedPost, compactUri, respondOpenSilexErrors } from "../opensilex.ts";
 import type { RouteHandler } from "../http.ts";
 import { inExperiment, inFours } from "./provenance-values.ts";
+import { accountKey } from "../session.ts";
 
 const enc = encodeURIComponent;
 type History = { uri: string; issued?: string };
@@ -28,12 +29,26 @@ async function recentImports() {
   return found.filter((f) => f !== null).sort((a, b) => b.issued.localeCompare(a.issued)).slice(0, SHOW);
 }
 
-// GET /api/imports -> [{ batch, issued, count, provenance: { uri, id, name }, experiment: { uri, id, name } }]
+// What one account was last told, kept a minute: the list costs about 45 PHIS calls and the page asks for it whenever it is drawn.
+// Per account (what an account sees differs). The page asks for a fresh one after its own writes; another session's changes show
+// within the minute.
+const KEEP_MS = 60_000;
+const kept = new Map<string, { at: number; list: ReturnType<typeof recentImports> }>();
+function importsFor(fresh: boolean) {
+  const key = accountKey("imports"), hit = kept.get(key);
+  if (!fresh && hit && Date.now() - hit.at < KEEP_MS) return hit.list;
+  const entry = { at: Date.now(), list: recentImports() };
+  kept.set(key, entry);
+  entry.list.catch(() => { if (kept.get(key) === entry) kept.delete(key); }); // a failure is not kept
+  return entry.list;
+}
+
+// GET /api/imports[?fresh=1] -> [{ batch, issued, count, provenance: { uri, id, name }, experiment: { uri, id, name } }]
 // An import is undone with DELETE /api/provenance-values (provenance, experiment, batch and the count the user was shown).
-export const handleImports: RouteHandler = async (req, res, { pathname }) => {
+export const handleImports: RouteHandler = async (req, res, { pathname, searchParams }) => {
   if (pathname !== "/api/imports" || req.method !== "GET") return false;
   await respondOpenSilexErrors(res, async () => {
-    const body = JSON.stringify(await recentImports());
+    const body = JSON.stringify(await importsFor(searchParams.get("fresh") === "1"));
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(body);
   });

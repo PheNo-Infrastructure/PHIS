@@ -4437,7 +4437,7 @@ test("e2e: overview with no trials, or a failing list, still shows search and th
 
 test("e2e: the import page is the import itself: a drop area with the past imports under it, no pop-up", async () => {
   await withServerAndBrowser(async (base, page) => {
-    await page.route("**/api/imports", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify([
+    await page.route("**/api/imports*", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify([
       { batch: "b-2", issued: "2026-12-02T10:00:00Z", count: 5, provenance: { uri: "prov-1", id: "prov-1", name: "PlantEye_Parameters" }, experiment: { uri: "e-2", id: "e-2", name: "Trial 2" } },
       { batch: "b-1", issued: "2026-12-01T10:00:00Z", count: 1, provenance: { uri: "prov-1", id: "prov-1", name: "PlantEye_Parameters" }, experiment: { uri: "e-1", id: "e-1", name: "Trial 1" } },
     ]) }));
@@ -4458,7 +4458,7 @@ test("e2e: the import page is the import itself: a drop area with the past impor
 test("e2e: past imports show the newest five and fold the rest behind one button", async () => {
   await withServerAndBrowser(async (base, page) => {
     const many = Array.from({ length: 7 }, (_, n) => ({ batch: "b-" + n, issued: "2026-12-0" + (7 - n) + "T10:00:00Z", count: 10 + n, provenance: { uri: "p", id: "p", name: "PlantEye_Parameters" }, experiment: { uri: "e-1", id: "e-1", name: "Trial 1" } }));
-    await page.route("**/api/imports", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(many) }));
+    await page.route("**/api/imports*", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(many) }));
     await page.goto(base + "/#import");
     await page.locator("#pastMore").waitFor();
     assert.equal(await page.locator("#pastImports .past-import:visible").count(), 5);
@@ -4475,7 +4475,8 @@ test("e2e: undoing a past import asks first with the count it will delete, delet
     const one = { batch: "b-1", issued: "2026-12-01T10:00:00Z", count: 4, provenance: { uri: "prov-full", id: "prov-1", name: "PlantEye_Parameters" }, experiment: { uri: "e-full-1", id: "e-1", name: "Trial 1" } };
     let imports = [one], deleted = false;
     const deletes: string[] = [];
-    await page.route("**/api/imports", (r) => json(r, imports));
+    const asks: string[] = [];
+    await page.route("**/api/imports*", (r) => { asks.push(new URL(r.request().url()).search); return json(r, imports); });
     await page.route("**/api/provenance-values*", (r) => {
       deletes.push(r.request().method() + " " + decodeURIComponent(new URL(r.request().url()).search));
       imports = [];
@@ -4497,6 +4498,7 @@ test("e2e: undoing a past import asks first with the count it will delete, delet
     await page.locator("#pastImports .empty-hint").waitFor();
     assert.deepEqual(deletes, ["DELETE ?id=prov-1&experiment=e-full-1&batch=b-1&expected=4"], "that experiment, that import, and the count that was confirmed");
     assert.match(await page.locator("#pastImports").innerText(), /No imports with measured values yet/);
+    assert.ok(asks.filter((q) => q === "?fresh=1").length >= 2, "counting before the confirm and redrawing after the delete never use the server's memory: " + asks.join(" "));
   });
 });
 
@@ -4575,7 +4577,7 @@ test("e2e: the import page has one Or choose button; its menu offers files or a 
 
 test("e2e: import page with no past imports says so", async () => {
   await withServerAndBrowser(async (base, page) => {
-    await page.route("**/api/imports", (r) => r.fulfill({ status: 200, contentType: "application/json", body: "[]" }));
+    await page.route("**/api/imports*", (r) => r.fulfill({ status: 200, contentType: "application/json", body: "[]" }));
     await page.goto(base + "/#import");
     await page.locator("#importPick").waitFor();
     await page.locator("#pastImports .empty-hint").waitFor();

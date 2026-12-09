@@ -2985,6 +2985,12 @@ test("past imports: newest first, only those whose values this account can see, 
     assert.deepEqual(list[0], { batch: "b-2", issued: "2026-12-02T10:00:00Z", count: 5, provenance: { uri: "prov-1", id: "prov-1", name: "PlantEye_Parameters" }, experiment: { uri: "e-2", id: "e-2", name: "Trial 2" } });
     assert.ok(asked.every((a) => !a.startsWith("DELETE") && !a.startsWith("PUT")), "reading the list writes nothing");
     assert.equal((await realFetch(`${base}/api/imports`, { method: "DELETE" })).status, 404, "only a read is offered; an undo goes through provenance-values");
+    // The list is kept a minute per account (about 45 PHIS calls to build); a fresh one is one ask away, for after the page's own writes.
+    const calls = asked.length;
+    assert.deepEqual(await (await realFetch(`${base}/api/imports`)).json(), list);
+    assert.equal(asked.length, calls, "a second look within the minute asks PHIS nothing");
+    await (await realFetch(`${base}/api/imports?fresh=1`)).json();
+    assert.ok(asked.length > calls, "?fresh=1 asks PHIS again");
   });
 });
 
