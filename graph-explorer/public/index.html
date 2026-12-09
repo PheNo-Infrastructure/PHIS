@@ -807,8 +807,19 @@ label[data-tip]:hover::after { content: attr(data-tip); position: absolute; left
 .meas-dist > .meas-row { border-bottom: 0; }
 .meas-fold, .meas-link, .meas-heat { font: inherit; color: var(--ink); background: none; border: 0; padding: 0; cursor: pointer; }
 .meas-fold { font-weight: 600; }
-.meas-pick { display: none; margin: 0 6px 0 0; vertical-align: -2px; }
-.meas-list.picking .meas-pick { display: inline-block; }
+.meas-empty { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border: 1px dashed var(--border-strong); border-radius: var(--radius); color: var(--ink-muted); }
+.meas-empty a { cursor: pointer; text-decoration: underline; }
+.var-picker { width: min(460px, 94vw); padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--ink); }
+.var-picker::backdrop { background: rgba(0, 0, 0, .45); }
+.vp-head-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; font-weight: 600; }
+.var-picker .tab-filter { width: 100%; margin-bottom: 6px; }
+.vp-list { max-height: 55vh; overflow: auto; }
+.vp-head { margin: 8px 0 2px; font-size: 11px; letter-spacing: .05em; text-transform: uppercase; color: var(--ink-faint); font-weight: 700; }
+.vp-item { display: flex; align-items: baseline; gap: 6px; width: 100%; text-align: left; font: inherit; color: var(--ink); background: none; border: 0; border-radius: 4px; padding: 3px 6px; cursor: pointer; }
+.vp-item:hover { background: var(--accent-soft); }
+.vp-item.on { background: var(--accent-soft); }
+.vp-item small { color: var(--ink-faint); }
+.vp-item span { margin-left: auto; color: var(--ink-faint); font-size: 11.5px; }
 .meas-row[hidden], .meas-dist[hidden], .meas-section[hidden] { display: none; }
 .meas-fold::before { content: "\25B8\00A0"; color: var(--ink-faint); }
 .meas-fold[aria-expanded="true"]::before { content: "\25BE\00A0"; }
@@ -2874,10 +2885,56 @@ document.addEventListener("toggle", ev => { if (ev.target.matches?.("details.abo
 const aboutHtml = inner => inner ? `<details class="about"${aboutOpen ? " open" : ""}><summary>About</summary>${inner}</details>` : "";
 const identityHtml = node => `<div class="node-uri">${escapeHtml(node.uri)}</div>`
   + ("isPublic" in node ? `<div class="node-visibility">${node.isPublic ? "Public: every PHIS user can see it." : "Private: in PHIS, only admins and the people it's shared with see it."}</div>` : "");
-// The variables ticked on an object's page (distributions by their group): they lead on the experiment's page too.
-function pickedVariables() { try { return JSON.parse(localStorage.getItem("measPicks") || "[]"); } catch { return []; } }
+// The variables chosen for an experiment (ids of variables and of distribution groups), kept in this browser, per experiment:
+// the experiment's page and every object page of it show them.
+const PICKS_KEY = "measPicksBy";
+const picksOf = exp => { try { return JSON.parse(localStorage.getItem(PICKS_KEY) || "{}")[idPath(exp)] ?? []; } catch { return []; } };
+function setPicks(exp, ids) {
+  try {
+    const all = JSON.parse(localStorage.getItem(PICKS_KEY) || "{}");
+    if (ids.length) all[idPath(exp)] = ids; else delete all[idPath(exp)];
+    localStorage.setItem(PICKS_KEY, JSON.stringify(all));
+  } catch { /* storage blocked: the choice lasts until the page is redrawn */ }
+}
+const isPicked = (picks, id) => picks.some(p => sameId(p, id));
 
-function overviewHtml(node) {
+// Choosing variables: one list, a search on top, what is chosen first; a click adds or removes. `items`: [{ id, label, sub }].
+function openVariablePicker(exp, items, onDone) {
+  const e = escapeHtml, dlg = document.createElement("dialog");
+  dlg.className = "var-picker";
+  dlg.innerHTML = `<div class="vp-head-row"><span>Variables</span><button class="btn ghost small" data-close>Close</button></div>
+    <input class="tab-filter" placeholder="Search ${items.length} variables…"><div class="vp-list"></div>`;
+  const list = dlg.querySelector(".vp-list"), q = dlg.querySelector("input");
+  const draw = () => {
+    const picks = picksOf(exp), text = q.value.trim().toLowerCase();
+    const on = items.filter(i => isPicked(picks, i.id)), off = items.filter(i => !on.includes(i) && (!text || i.label.toLowerCase().includes(text)));
+    const row = (i, chosen) => `<button type="button" class="vp-item${chosen ? " on" : ""}" data-id="${e(i.id)}">${e(i.label)}${i.sub ? `<small>${e(i.sub)}</small>` : ""}<span>${chosen ? "Remove" : "Add"}</span></button>`;
+    list.innerHTML = (on.length ? `<div class="vp-head">Chosen (${on.length})</div>${on.map(i => row(i, true)).join("")}` : "")
+      + (off.length ? `<div class="vp-head">${on.length ? "Others" : "Variables"} (${off.length})</div>${off.map(i => row(i, false)).join("")}` : text ? `<div class="rel-empty">No variable matches "${e(q.value)}".</div>` : "");
+  };
+  q.addEventListener("input", draw);
+  list.addEventListener("click", ev => {
+    const b = ev.target.closest(".vp-item");
+    if (!b) return;
+    const picks = picksOf(exp);
+    setPicks(exp, isPicked(picks, b.dataset.id) ? picks.filter(p => !sameId(p, b.dataset.id)) : [...picks, b.dataset.id]);
+    draw();
+  });
+  dlg.addEventListener("click", ev => { if (ev.target === dlg || ev.target.closest("[data-close]")) dlg.close(); });
+  dlg.addEventListener("close", () => { dlg.remove(); onDone?.(); });
+  document.body.appendChild(dlg);
+  draw();
+  dlg.showModal();
+  q.focus();
+}
+// What the picker offers for an experiment's page (a distribution's ranges are one item, its group).
+const experimentPickerItems = st => {
+  const binned = new Set((st.distributions ?? []).flatMap(d => d.bins.map(b => b.id)));
+  return [...st.variables.filter(v => !binned.has(v.id)).map(v => ({ id: v.id, label: v.label, sub: v.count.toLocaleString("en") })),
+    ...(st.distributions ?? []).map(d => ({ id: d.id, label: d.label, sub: `${d.bins.length} bins` }))];
+};
+
+function overviewHtml(id, node) {
   const st = node.structure;
   const e = escapeHtml;
   let h = "";
@@ -2889,15 +2946,16 @@ function overviewHtml(node) {
         + `<button class="go-plants go-level" data-by="${e(f.id)}" data-level="${e(l.id)}" title="Pick plants in ${e(l.label)}">›</button></span>`).join("")}</div></div>`).join("") + `</div>`;
   }
   if (st.variables.length) {
-    const picks = pickedVariables();
-    const mine = st.variables.filter(v => picks.some(p => sameId(p, v.id)));
-    const shown = mine.length ? mine : st.variables.slice(0, 8);
-    const how = "Pick variables (or a distribution) here or on the Variables tab, and plants, levels or whole factors, then press Show chart grid in the selection window (bottom right).&#10;Tick variables on an object's page and they lead here too.";
-    h += `<div class="rel-group"><div class="rel-label">${mine.length ? "Your variables" : "Variables"} <span class="tip" tabindex="0" title="${how}" aria-label="${how}">?</span></div>
-      <div class="chip-row var-grid">${shown.map(v => chipHtml({ id: v.id, type: "variable", label: v.label, count: v.count.toLocaleString("en"), title: v.label })).join("")}</div>
-      ${objectCount(st) ? `<button class="go-plants go-all" title="Chart every variable across all ${objectCount(st)} objects, no picking needed">Chart all objects ›</button>` : ""}
-      ${st.variables.length > shown.length ? `<button class="go-plants go-vars" title="All variables, with a filter">Show all ${st.variables.length} ›</button>` : ""}
-      ${distributionsHtml(st)}
+    const picks = picksOf(id);
+    const mine = st.variables.filter(v => isPicked(picks, v.id)), mineDist = (st.distributions ?? []).filter(d => isPicked(picks, d.id));
+    const chosen = mine.length + mineDist.length;
+    const how = "Choose variables with the Variables button, then pick plants, levels or whole factors, and press Show chart grid in the selection window (bottom right).&#10;The variables you choose here also show on every object of this experiment.";
+    h += `<div class="rel-group"><div class="rel-label">Variables <span class="tip" tabindex="0" title="${how}" aria-label="${how}">?</span>${chosen ? ` <button type="button" class="btn small var-pick">Variables (${chosen})</button>` : ""}</div>
+      ${chosen
+        ? `<div class="chip-row var-grid">${mine.map(v => chipHtml({ id: v.id, type: "variable", label: v.label, count: v.count.toLocaleString("en"), title: v.label })).join("")}${mineDist.map(d => chipHtml({ id: d.id, type: "variable_group", label: d.label, count: `${d.bins.length} bins`, title: `${d.label}: ${d.bins.map(b => b.label).join(", ")}` })).join("")}</div>`
+        : `<div class="meas-empty">${st.variables.length} variables measured here <button type="button" class="btn primary small var-pick">Choose variables</button></div>`}
+      ${objectCount(st) ? `<button class="go-plants go-all" title="${chosen ? "Chart your variables" : "Chart every variable"} across all ${objectCount(st)} objects, no picking needed">Chart all objects ›</button>` : ""}
+      <button class="go-plants go-vars" title="All variables, with a filter">Show all ${st.variables.length} ›</button>
     </div>`;
   }
   let about = identityHtml(node);
@@ -2921,7 +2979,7 @@ function tabbedExperimentHtml(id, node) {
   const active = tabs.some(t => t[0] === detailTab[id]) ? detailTab[id] : "overview";
   const none = label => `<div class="rel-group"><div class="rel-label">${label}</div><span class="rel-empty">None.</span></div>`;
   const body = {
-    overview: () => overviewHtml(node),
+    overview: () => overviewHtml(id, node),
     variables: () => variablesTabHtml(id, st),
     plants: () => plantsTabHtml(id, st),
     factors: () => rel("Factors") ? relGroupHtml(rel("Factors")) : none("Factors"),
@@ -2976,6 +3034,11 @@ function chartAllObjects() {
   const p = shownNode(), st = p && NODE_DETAIL[p.id]?.structure;
   if (!st || !objectCount(st)) return;
   let vars = [...selection.values()].filter(v => v.type === "variable" || v.type === "variable_group");
+  if (!vars.length) { // the chosen variables, else (nothing chosen yet) all of them
+    const picks = picksOf(p.id);
+    vars = [...st.variables.filter(v => isPicked(picks, v.id)).map(v => ({ id: v.id, type: "variable", label: v.label })),
+      ...(st.distributions ?? []).filter(d => isPicked(picks, d.id)).map(d => ({ id: d.id, type: "variable_group", label: d.label }))];
+  }
   if (!vars.length) vars = st.variables.map(v => ({ id: v.id, type: "variable", label: v.label }));
   selection = new Map([...vars, ...allObjects(st).map(x => ({ id: x.id, type: "scientific_object", label: x.label, vias: ["#all"] }))].map(i => [i.id, i]));
   anchorId = null;
@@ -2983,6 +3046,11 @@ function chartAllObjects() {
   openChartGrid();
 }
 document.addEventListener("click", ev => { if (ev.target.closest("#chartAllBtn, .go-all")) chartAllObjects(); });
+document.addEventListener("click", ev => {
+  if (!ev.target.closest(".var-pick")) return;
+  const p = shownNode(), st = p && NODE_DETAIL[p.id]?.structure;
+  if (st) openVariablePicker(p.id, experimentPickerItems(st), () => renderDetail());
+});
 // An object's experiments: a click on a row picks it (its box is read if not yet), the find box filters the rows (kept across a redraw).
 {
   document.addEventListener("click", ev => {
@@ -4016,13 +4084,14 @@ const cellsHtml = (v, cell) => `<div class="meas-cells">${v.values.map(x => x &&
 // One line per variable, its numbers over its trend line. The ranges of a distribution fold into one line (its average,
 // when there is one) that opens into the ranges: darker = more of the plant. `numbers`: whether the columns are wide
 // enough for them; `figures`: show the rows as numbers instead of trend lines.
+const distributionRows = data => (data.distributions ?? []).map(d => {
+  const name = d.label.replace(/ distribution$/i, "");
+  return { ...d, name, average: data.variables.find(v => v.name === `${name} Average`) };
+});
 function measurementsHtml(data, numbers, figures) {
   const e = escapeHtml;
   const index = new Map(data.variables.map((v, i) => [v.id, i]));
-  const dists = (data.distributions ?? []).map(d => {
-    const name = d.label.replace(/ distribution$/i, "");
-    return { ...d, name, average: data.variables.find(v => v.name === `${name} Average`) };
-  });
+  const dists = distributionRows(data);
   const grouped = new Set(dists.flatMap(d => [...d.bins.map(b => b.id), d.average?.id]));
   const chart = v => {
     const pts = rowPoints(data, v);
@@ -4031,12 +4100,11 @@ function measurementsHtml(data, numbers, figures) {
     const body = figures && numbers ? cellsHtml(v, n => `<span title="${n}">${cellText(n)}</span>`) : chartHtml(pts);
     return `<div class="meas-chart" data-var="${index.get(v.id)}" title="Click for all values">${body}</div>`;
   };
-  const pick = (id, name) => `<input type="checkbox" class="meas-pick" data-pick="${e(id)}" aria-label="Always show ${e(name)}">`;
   const link = (v, text) => `<a data-openid="${e(v.id)}" data-type="variable">${e(text)}</a>`;
   const unit = v => unitText(v.unit) ? `<span class="meas-unit">${e(unitText(v.unit))}</span>` : "";
   const dates = data.columns.map(c => `${+c.key.slice(8, 10)} ${MONTHS[+c.key.slice(5, 7) - 1]}`);
   const head = `<div class="meas-head"><div></div><div class="meas-cells">${numbers ? dates.map(d => `<span>${d}</span>`).join("") : `<span>${dates[0]}</span><span>${dates.length > 1 ? dates[dates.length - 1] : ""}</span>`}</div></div>`;
-  const singles = data.variables.filter(v => !grouped.has(v.id)).map(v => `<div class="meas-row" data-item="${e(v.id)}"><div class="meas-name">${pick(v.id, v.name)}${link(v, v.name)}${unit(v)}</div>${chart(v)}</div>`).join("");
+  const singles = data.variables.filter(v => !grouped.has(v.id)).map(v => `<div class="meas-row" data-item="${e(v.id)}"><div class="meas-name">${link(v, v.name)}${unit(v)}</div>${chart(v)}</div>`).join("");
   const blocks = dists.map(d => {
     const open = openDists.has(d.id);
     const ranges = d.bins.slice().reverse().map(b => {
@@ -4045,7 +4113,7 @@ function measurementsHtml(data, numbers, figures) {
       return `<div class="meas-row meas-range"><div class="meas-name"><button type="button" class="meas-link" data-var="${index.get(v.id)}">${e(b.label)}</button></div>`
         + `<button type="button" class="meas-heat" data-var="${index.get(v.id)}" aria-label="${e(v.name)}">${cellsHtml(v, n => `<span style="--share:${Math.round(Math.sqrt(Math.max(0, Math.min(100, n)) / 100) * 100)}%"${n > 30 ? ' class="much"' : ""} title="${n} %">${numbers ? n.toFixed(1) : ""}</span>`)}</button></div>`;
     }).join("");
-    return `<div class="meas-dist" data-dist="${e(d.id)}" data-item="${e(d.id)}"><div class="meas-row"><div class="meas-name">${pick(d.id, d.name)}<button type="button" class="meas-fold" aria-expanded="${open}">${e(d.name)}</button>${d.average ? ` <span class="meas-unit">${link(d.average, "average")}</span>` : ""}</div>`
+    return `<div class="meas-dist" data-dist="${e(d.id)}" data-item="${e(d.id)}"><div class="meas-row"><div class="meas-name"><button type="button" class="meas-fold" aria-expanded="${open}">${e(d.name)}</button>${d.average ? ` <span class="meas-unit">${link(d.average, "average")}</span>` : ""}</div>`
       + `${d.average ? chart(d.average) : `<div class="meas-chart none">${d.bins.length} ranges</div>`}</div><div class="meas-ranges"${open ? "" : " hidden"}>${ranges}</div></div>`;
   }).join("");
   return `<div class="meas-list" style="--cols:${data.columns.length}">${head}${singles}${blocks ? `<div class="meas-section">Distributions · % of the plant in each range</div>${blocks}` : ""}</div>`;
@@ -4202,29 +4270,23 @@ function loadMeasurements(objectId, objectLabel, onChipClick) {
     if (!data) { box.innerHTML = `<div class="meas-title">Measurements couldn't be loaded.</div>`; return; }
     if (!data.variables.length) { box.remove(); return; }
     const numbers = (box.clientWidth - 210) / data.columns.length >= 56; // room for a number in every column
-    let all = false; // every variable, with a tick box each
+    let all = false; // every variable, not only the chosen ones ("Show all" on the empty state)
+    // what the picker offers: the variables that are not a distribution's ranges or average, and the distributions
+    const dists = distributionRows(data), grouped = new Set(dists.flatMap(d => [...d.bins.map(b => b.id), d.average?.id]));
+    const items = [...data.variables.filter(v => !grouped.has(v.id)).map(v => ({ id: v.id, label: v.name, sub: unitText(v.unit) })), ...dists.map(d => ({ id: d.id, label: d.name, sub: "distribution" }))];
     const draw = () => {
     const figures = localStorage.getItem("measNumbers") === "1";
-    let picks = [];
-    try { picks = JSON.parse(localStorage.getItem("measPicks") || "[]"); } catch {}
-    const here = new Set([...data.variables, ...(data.distributions ?? [])].map(x => x.id));
-    const mine = picks.some(id => here.has(id)), closed = !all && !mine;
-    box.innerHTML = `<div class="meas-title">Measurements <span class="meas-unit">${data.variables.length} variables · ${data.columns.length} dates</span>`
-      + ` <button type="button" class="btn small meas-view">${closed ? "Show" : all ? (mine ? "Only mine" : "Hide") : "All"}</button>`
+    const picks = picksOf(exp), chosen = items.filter(i => isPicked(picks, i.id)).length, closed = !all && !chosen;
+    box.innerHTML = `<div class="meas-title">Measurements <span class="meas-unit">${items.length} variables · ${data.columns.length} dates</span>`
+      + `${closed ? "" : ` <button type="button" class="btn small meas-choose">Variables (${chosen})</button>`}`
       + `${numbers && !closed ? ` <button type="button" class="btn small meas-switch" aria-pressed="${figures}">${figures ? "Show trend lines" : "Show numbers"}</button>` : ""}`
-      + ` <span class="tip" tabindex="0" title="Click a row for the large chart and every value.&#10;Tick the variables you care about: they then show straight away on every object." aria-label="Click a row for the large chart and every value.&#10;Tick the variables you care about: they then show straight away on every object.">?</span></div>${closed ? "" : measurementsHtml(data, numbers, figures)}`;
-    box.querySelector(".meas-view").addEventListener("click", () => { all = !all; draw(); });
+      + ` <span class="tip" tabindex="0" title="Click a row for the large chart and every value.&#10;Choose the variables you care about with Variables: they then show straight away on every object of this experiment." aria-label="Click a row for the large chart and every value.&#10;Choose the variables you care about with Variables: they then show straight away on every object of this experiment.">?</span></div>`
+      + `${closed ? `<div class="meas-empty">${items.length} variables measured here <button type="button" class="btn primary small meas-choose">Choose variables</button> <a class="meas-all">Show all</a></div>` : measurementsHtml(data, numbers, figures)}`;
+    box.querySelectorAll(".meas-choose").forEach(b => b.addEventListener("click", () => openVariablePicker(exp, items, () => { all = false; draw(); })));
+    box.querySelector(".meas-all")?.addEventListener("click", () => { all = true; draw(); });
     box.querySelector(".meas-switch")?.addEventListener("click", () => { localStorage.setItem("measNumbers", figures ? "0" : "1"); draw(); });
-    box.querySelector(".meas-list")?.classList.toggle("picking", all);
-    box.querySelectorAll(".meas-pick").forEach(c => {
-      c.checked = picks.includes(c.dataset.pick);
-      c.addEventListener("change", () => {
-        localStorage.setItem("measPicks", JSON.stringify(c.checked ? [...picks, c.dataset.pick] : picks.filter(id => id !== c.dataset.pick)));
-        draw();
-      });
-    });
     if (!all) {
-      box.querySelectorAll("[data-item]").forEach(row => row.hidden = !picks.includes(row.dataset.item));
+      box.querySelectorAll("[data-item]").forEach(row => row.hidden = !isPicked(picks, row.dataset.item));
       const section = box.querySelector(".meas-section");
       if (section) section.hidden = !box.querySelector(".meas-dist:not([hidden])");
     }

@@ -579,7 +579,7 @@ test("e2e: a plant's experiment box shows its measurements as a trend line per v
     await page.evaluate(() => openNode({ id: "so-1", type: "scientific_object", label: "P1" }));
     await idle(page);
     const boxA = page.locator(".item-box", { hasText: "Trial A" });
-    await boxA.locator(".meas-view").click(); // nothing chosen yet: one line, opened on demand
+    await boxA.locator(".meas-all").click(); // nothing chosen yet: a prompt, "Show all" looks without choosing
     assert.equal(await boxA.locator(".meas-row").count(), 2, "one row per variable");
     const text = await boxA.locator(".meas-list").innerText();
     assert.match(text, /Plant heights*mm/);
@@ -589,7 +589,7 @@ test("e2e: a plant's experiment box shows its measurements as a trend line per v
     assert.equal(await page.locator(".item-box", { hasText: "Trial B" }).locator(".meas-list").count(), 0, "nothing to show -> no list");
     assert.equal(await page.locator(".item-box", { hasText: "Trial B" }).locator("[data-meas-exp]").count(), 0, "and no leftover box");
     await page.locator(".box-row", { hasText: "Trial A" }).click(); // several experiments: a list, the picked one's box under it
-    await boxA.locator(".meas-view").click();
+    await boxA.locator(".meas-all").click();
 
     const chart = boxA.locator(".meas-row", { hasText: "Plant height" }).locator(".meas-chart");
     const r = (await chart.boundingBox())!;
@@ -2098,8 +2098,13 @@ test("e2e: a distribution (a variable group of histogram bins) is picked like a 
       }) });
     });
     await openStructuredExperiment(page, base, null, { ...STRUCT, distributions: [{ id: "vg-n", label: "NDVI distribution", bins }] });
+    await page.locator("#detailBody .var-pick").click();
+    await page.locator("dialog.var-picker .vp-item", { hasText: "NDVI distribution" }).click();
+    await page.keyboard.press("Escape");
+    await page.locator("dialog.var-picker").waitFor({ state: "detached" });
+    await idle(page);
     const chip = page.locator("#detailBody .chip", { hasText: "NDVI distribution" });
-    assert.match(await chip.innerText(), /2 bins/, "offered on the Overview, with its number of bins");
+    assert.match(await chip.innerText(), /2 bins/, "chosen in the picker, it shows on the Overview with its number of bins");
     await chip.click({ modifiers: ["Control"] });
     await page.locator('button.dtab[data-dtab="plants"]').click();
     await page.locator('.hx-head[data-id="fac-g"]').click({ modifiers: ["Control"] });
@@ -3934,7 +3939,7 @@ test("e2e: scans that only differ by clock time show their time in the hover", a
   });
 });
 
-test("e2e: the Overview lists the first variables as a selectable grid (ctrl and shift pick), links to the rest, keeps the how-charts help; there is no chart builder", async () => {
+test("e2e: the Overview asks for variables until some are chosen with the picker, then lists them as a selectable grid (ctrl and shift pick), links to the rest, keeps the how-charts help; there is no chart builder", async () => {
   const extra = Array.from({ length: 9 }, (_, i) => ({ id: `var-x${i}`, label: `Extra ${i}`, count: i + 1 }));
   STRUCT.variables.push(...extra);
   try {
@@ -3943,8 +3948,17 @@ test("e2e: the Overview lists the first variables as a selectable grid (ctrl and
       const body = page.locator("#detailBody");
       assert.equal(await body.locator("#cbShow, #cbVariable").count(), 0, "no chart builder");
       assert.match((await body.locator(".rel-label .tip").getAttribute("title"))!, /Show chart grid/);
-      assert.equal(await body.locator(".var-grid .chip").count(), 8, "the first 8 variables");
+      assert.equal(await body.locator(".var-grid .chip").count(), 0, "nothing is chosen for you");
+      assert.match(await body.locator(".meas-empty").innerText(), /10 variables measured here/);
       assert.match((await body.locator("button.go-vars").innerText()).trim(), /Show all 10/);
+      await body.locator(".var-pick").click();
+      const dlg = page.locator("dialog.var-picker");
+      for (const n of [0, 1, 2]) await dlg.locator(".vp-item", { hasText: `Extra ${n}` }).click();
+      assert.equal(await dlg.locator(".vp-head", { hasText: "Chosen (3)" }).count(), 1);
+      await page.keyboard.press("Escape");
+      await dlg.waitFor({ state: "detached" });
+      await idle(page);
+      assert.equal(await body.locator(".var-grid .chip").count(), 3, "the three chosen");
 
       const sel = () => page.evaluate(() => [...selection.values()].map((v: any) => v.id));
       await body.locator(".var-grid .chip").nth(0).click({ modifiers: ["Control"] });
@@ -5673,8 +5687,9 @@ test("e2e: a distribution's ranges are one line (its average) that opens into th
     await idle(page);
     await page.evaluate(() => openNode({ id: "so-1", type: "scientific_object", label: "P1" }));
     await idle(page);
-    assert.equal(await page.locator(".meas-list").count(), 0, "one line until asked");
-    await page.locator(".meas-view").click();
+    assert.equal(await page.locator(".meas-list").count(), 0, "a prompt until variables are chosen or all are asked for");
+    if (process.env.MEAS_SHOT) await page.screenshot({ path: process.env.MEAS_SHOT.replace(".png", "-empty.png") });
+    await page.locator(".meas-all").click();
     assert.deepEqual(await page.locator(".meas-list .meas-name:visible").allInnerTexts(), ["Heightmm", "NDVI average"], "the average is part of its distribution's line, and the ranges are folded");
     assert.doesNotMatch(await page.locator(".meas-list > .meas-row").innerText(), /1,466/, "trend lines unless numbers are asked for");
     await page.locator(".meas-switch").click();
@@ -5686,14 +5701,33 @@ test("e2e: a distribution's ranges are one line (its average) that opens into th
     await page.locator(".meas-heat").first().click();
     assert.match(await page.locator("dialog.meas-dialog").innerText(), /NDVI \[0.5:1\]/);
     await page.keyboard.press("Escape");
-    await page.locator(".meas-pick").first().check();
-    await page.locator(".meas-view", { hasText: "Only mine" }).click();
-    assert.deepEqual(await page.locator(".meas-list .meas-name:visible").allInnerTexts(), ["Heightmm"], "only the ticked one");
+    await page.locator(".meas-choose").click();
+    const dlg = page.locator("dialog.var-picker");
+    if (process.env.MEAS_SHOT) await page.screenshot({ path: process.env.MEAS_SHOT.replace(".png", "-picker.png") });
+    assert.equal(await dlg.locator(".vp-item").count(), 2, "Height and the NDVI distribution: a distribution's ranges and average are not separate choices");
+    await dlg.locator(".vp-item", { hasText: "Height" }).click();
+    assert.equal(await dlg.locator(".vp-head", { hasText: "Chosen (1)" }).count(), 1);
+    await page.keyboard.press("Escape");
+    await dlg.waitFor({ state: "detached" });
+    assert.deepEqual(await page.locator(".meas-list .meas-name:visible").allInnerTexts(), ["Heightmm"], "only the chosen one");
     await page.reload();
     await idle(page);
     await page.evaluate(() => openNode({ id: "so-1", type: "scientific_object", label: "P1" }));
     await idle(page);
     assert.deepEqual(await page.locator(".meas-list .meas-name:visible").allInnerTexts(), ["Heightmm"], "and it shows straight away next time");
+  });
+});
+
+test("e2e: chosen variables are kept per experiment, and one experiment written two ways is the same experiment", async () => {
+  await withServerAndBrowser(async (base, page) => {
+    await page.goto(base + "/#browse");
+    await idle(page);
+    const r = await page.evaluate(() => (0, eval)(`
+      setPicks("http://opensilex.test/id/experiment/a", ["v1"]);
+      ({ same: picksOf("phis:id/experiment/a"), other: picksOf("http://opensilex.test/id/experiment/b"), have: isPicked(picksOf("phis:id/experiment/a"), "phis:id/v1") })`));
+    assert.deepEqual(r.same, ["v1"], "the prefixed and the full form of one id are one experiment");
+    assert.deepEqual(r.other, [], "another experiment has its own choice");
+    assert.equal(r.have, true, "and a variable is found whichever way its id is written");
   });
 });
 
