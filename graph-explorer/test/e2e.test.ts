@@ -877,20 +877,21 @@ test("e2e: Browse > Data files lists one row per experiment and opens one experi
   });
 });
 
-test("e2e: an experiment under Browse > Data files shows its 3D scans as a day-by-block grid of pictures; a picture opens that plant on that scan", async () => {
+test("e2e: an experiment under Browse > Data files shows its 3D scans as a day-by-block grid of pictures; a picture opens that 3D view full screen, and Plant page opens the plant on that scan", async () => {
   await withServerAndBrowser(async (base, page) => {
     const json = (body: unknown) => ({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
     const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
     await page.route("**/api/datafiles*", (r) => r.fulfill(json(new URL(r.request().url()).searchParams.get("experiment")
       ? [{ id: "f-x", type: "data_file", label: "notes.xlsx · Block 1" }]
       : [{ id: "cat-datafiles/exp-1", type: "category", label: "Exp one", hint: "7 files" }])));
-    const top = (plant: string, name: string, id: string) => ({ plant, name, id });
+    const top = (plant: string, name: string, id: string) => ({ plant, name, id, view: "v-" + id });
     await page.route("**/api/scans/grid*", (r) => r.fulfill(json({ scans: [
       { scan: "1_a", scanned: "so-b1", name: "Block 1", date: "2026-01-01T10:00:00Z", tops: [top("so-1", "B1-C1", "t1"), top("so-2", "B1-C2", "t2")] },
       { scan: "2_a", scanned: "so-b1", name: "Block 1", date: "2026-01-02T10:00:00Z", tops: [top("so-1", "B1-C1", "t3"), top("so-2", "B1-C2", "t4")] },
       { scan: "2_b", scanned: "so-b2", name: "Block 2", date: "2026-01-02T10:05:00Z", tops: [top("so-3", "B2-C1", "t5")] },
     ] })));
-    await page.route("**/api/scans/content*", (r) => r.fulfill({ status: 200, contentType: "image/png", body: png }));
+    await page.route("**/api/scans/content*", (r) => new URL(r.request().url()).searchParams.get("id")!.startsWith("v-")
+      ? r.fulfill({ status: 200, contentType: "application/octet-stream", body: Buffer.alloc(48) }) : r.fulfill({ status: 200, contentType: "image/png", body: png }));
     await page.route("**/api/open*", (r) => r.fulfill(json({ id: "so-1", type: "scientific_object", label: "B1-C1" })));
     await page.route("**/api/node-detail*", (r) => r.fulfill(json({ uri: "so-1", actions: [], relations: [{ label: "In experiments", field: "experiment", items: [{ id: "exp-1", type: "experiment", label: "Exp one", name: "B1-C1", groups: [] }] }] })));
     await page.route("**/api/photos?**", (r) => r.fulfill(json({ photos: [] })));
@@ -909,6 +910,12 @@ test("e2e: an experiment under Browse > Data files shows its 3D scans as a day-b
     assert.match(await grid.locator("tbody tr").nth(1).locator("td").nth(1).innerText(), /not scanned/, "Block 2 was not scanned on 1 Jan");
     assert.equal(await grid.locator("img").count(), 5, "one picture per plant per scan");
     await grid.locator("tbody tr").nth(1).locator("td").first().locator('img[alt="B1-C1"]').click();
+    const fs = page.locator(".scan-fs");
+    await fs.locator(".scan-fs-cap", { hasText: "3 points" }).waitFor();
+    assert.match(await fs.locator(".scan-fs-cap").innerText(), /^B1-C1 · 1 Jan 2026/, "the plant and the scan it shows");
+    assert.equal(await page.locator("#scanBox").count(), 0, "straight to the 3D view, not the plant's page");
+    await fs.getByRole("button", { name: "Plant page" }).click();
+    assert.equal(await page.locator(".scan-fs").count(), 0);
     await page.locator("#scanBox .scan-day").first().waitFor();
     assert.equal(await page.locator('#scanBox .scan-day[aria-pressed="true"]').innerText(), "1 Jan", "the plant opens on the scan that was clicked, not its latest");
   });

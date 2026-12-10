@@ -4543,7 +4543,7 @@ test("scans from a native original: copies point at it, the scan shows it as its
   });
 });
 
-test("scans grid: one entry per scan with the scanned object's name and each plant's top-down picture, plants in name order", async () => {
+test("scans grid: one entry per scan with the scanned object's name and each plant's top-down picture and 3D view, plants in name order", async () => {
   await withServer(async (base) => {
     const file = (uri: string, kind: string, scan: string, target: string, date: string) => ({ uri, filename: uri, date, target, provenance: { uri: "prov-raw", experiments: ["exp-1"] }, metadata: { kind, scan, scanned: "so-b" } });
     globalThis.fetch = (async (url: string) => {
@@ -4563,7 +4563,7 @@ test("scans grid: one entry per scan with the scanned object's name and each pla
     const res = await realFetch(base + "/api/scans/grid?experiment=exp-1");
     assert.equal(res.status, 200);
     assert.deepEqual(await res.json(), { scans: [
-      { scan: "1_a", scanned: "so-b", name: "Block 1", date: "2026-01-01T10:00:00Z", tops: [{ plant: "so-2", name: "B1-C2", id: "1_a-2.png" }, { plant: "so-1", name: "B1-C10", id: "1_a-1.png" }] },
+      { scan: "1_a", scanned: "so-b", name: "Block 1", date: "2026-01-01T10:00:00Z", tops: [{ plant: "so-2", name: "B1-C2", id: "1_a-2.png" }, { plant: "so-1", name: "B1-C10", id: "1_a-1.png", view: "1_a-1.view" }] },
     ] }, "the photo is not a scan; the earliest file dates the scan");
     assert.deepEqual(await (await realFetch(base + "/api/scans/grid?experiment=exp-2")).json(), { scans: [] }, "no scans: the objects are not read");
   });

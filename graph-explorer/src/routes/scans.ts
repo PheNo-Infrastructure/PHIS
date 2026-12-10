@@ -55,14 +55,19 @@ async function scanGrid(experiment: string) {
   const objects = (await authedGet(`/core/scientific_objects?experiment=${enc(experiment)}&page_size=100000`)).result;
   const names = new Map(await Promise.all(objects.map(async (o) => [await compactUri(String(o.uri)), String(o.name ?? o.uri)] as const)));
   const name = async (uri: string) => names.get(await compactUri(uri)) ?? uri;
-  const scans = new Map<string, { scan: string; scanned: string; name: string; date: string; tops: { plant: string; name: string; id: string }[] }>();
+  const scans = new Map<string, { scan: string; scanned: string; name: string; date: string; tops: { plant: string; name: string; id?: string; view?: string }[] }>();
   for (const f of files) {
     const { kind, scan, scanned } = f.metadata as { kind: string; scan: string; scanned: string };
     const key = `${scan} ${scanned}`;
     const row = scans.get(key) ?? scans.set(key, { scan, scanned, name: await name(scanned), date: f.date, tops: [] }).get(key)!;
     if (f.date < row.date) row.date = f.date;
-    if (kind === "top") row.tops.push({ plant: f.target, name: await name(f.target), id: f.uri });
+    if (kind !== "top" && kind !== "view") continue;
+    const plant = await compactUri(f.target);
+    let p = row.tops.find((t) => t.plant === plant);
+    if (!p) row.tops.push(p = { plant, name: await name(f.target) });
+    p[kind === "top" ? "id" : "view"] = f.uri;
   }
+  for (const s of scans.values()) s.tops = s.tops.filter((t) => t.id); // a plant is shown by its picture
   for (const s of scans.values()) s.tops.sort((a, b) => a.name.localeCompare(b.name, "en", { numeric: true }));
   return [...scans.values()].sort((a, b) => a.date.localeCompare(b.date));
 }

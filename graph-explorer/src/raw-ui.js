@@ -114,18 +114,34 @@ function openScansWindow(read) {
 }
 // The 3D view of one scan (a part of it, or the whole), over the whole screen. It is made when asked for and goes with the screen.
 async function openScanFullscreen(read, group, part, base = read.samples.get(group)?.base, parent = document.body) {
+  await fullscreenScan(async () => {
+    let cloud = null;
+    find: for (const open of read.archives) for await (const f of untar(open())) if (f.name.split("/").pop() === base) { cloud = read.reader.parse(f.bytes); break find; }
+    if (!cloud) throw new Error("the scan is not in the file any more");
+    const parts = splitByUnit(cloud);
+    return viewingCopy(part >= 0 && parts[part] ? parts[part] : cloud);
+  }, { parent });
+}
+
+// A full-screen 3D view: load gives the viewing copy (16 bytes a point). A caption names what is shown, and an optional
+// extra button (label, action) leads on from it; Close or Escape ends it.
+async function fullscreenScan(load, { parent = document.body, caption = "", button = null } = {}) {
   const host = document.createElement("div");
   host.className = "scan-fs";
   host.dataset.background = localStorage.getItem("scanBackground") ?? "page";
   host.innerHTML = `<div class="scan-stage"><canvas class="scan-canvas" aria-label="3D view of the scan: drag to rotate, right-drag to move, scroll to zoom, double-click to reset"></canvas><span class="scan-held" hidden></span><span class="scan-how" hidden>Ctrl + scroll to zoom</span><p class="scan-fs-note">Reading the scan…</p>
-    <div class="scan-tools"><label class="scan-fs-ndvi"><input type="checkbox"> Colour by NDVI</label>${SCAN_BACKGROUNDS.map(([id, name]) => `<button type="button" class="scan-bg" data-bg="${id}" title="${name} background" aria-label="${name} background"></button>`).join("")}<button type="button" class="btn small scan-fs-close">Close</button></div></div>`;
-  parent.appendChild(host); // inside a window when it was opened from one: anything outside it is behind it
+    <div class="scan-tools"><label class="scan-fs-ndvi"><input type="checkbox"> Colour by NDVI</label>${SCAN_BACKGROUNDS.map(([id, name]) => `<button type="button" class="scan-bg" data-bg="${id}" title="${name} background" aria-label="${name} background"></button>`).join("")}${button ? `<button type="button" class="btn small scan-fs-go">${escapeHtml(button[0])}</button>` : ""}<button type="button" class="btn small scan-fs-close">Close</button></div>
+    ${caption ? `<span class="scan-fs-cap"></span>` : ""}</div>`;
+  parent.appendChild(host);
+  const cap = host.querySelector(".scan-fs-cap");
+  if (cap) cap.textContent = caption; // inside a window when it was opened from one: anything outside it is behind it
   const note = host.querySelector(".scan-fs-note");
   const close = () => { document.removeEventListener("keydown", onKey); document.removeEventListener("fullscreenchange", onFull); host.remove(); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); };
   const onKey = (e) => { if (e.key === "Escape") close(); };
   const onFull = () => { if (!document.fullscreenElement) close(); };
   document.addEventListener("keydown", onKey);
   host.querySelector(".scan-fs-close").addEventListener("click", close);
+  host.querySelector(".scan-fs-go")?.addEventListener("click", () => { close(); button[1](); });
   host.querySelectorAll(".scan-bg").forEach((b) => {
     b.setAttribute("aria-pressed", String(b.dataset.bg === host.dataset.background));
     b.addEventListener("click", () => { localStorage.setItem("scanBackground", b.dataset.bg); host.dataset.background = b.dataset.bg; host.querySelectorAll(".scan-bg").forEach((x) => x.setAttribute("aria-pressed", String(x === b))); });
@@ -136,14 +152,11 @@ async function openScanFullscreen(read, group, part, base = read.samples.get(gro
   if (!viewer) { note.textContent = "This browser can't draw 3D."; return; }
   host.querySelector(".scan-fs-ndvi input").addEventListener("change", (e) => viewer.colourByNdvi(e.target.checked));
   try {
-    const want = base;
-    let cloud = null;
-    find: for (const open of read.archives) for await (const f of untar(open())) if (f.name.split("/").pop() === want) { cloud = read.reader.parse(f.bytes); break find; }
-    if (!cloud) throw new Error("the scan is not in the file any more");
-    const parts = splitByUnit(cloud);
+    const bytes = await load();
     if (!host.isConnected) return;
-    viewer.show(viewingCopy(part >= 0 && parts[part] ? parts[part] : cloud));
+    viewer.show(bytes);
     note.hidden = true;
+    if (cap) cap.textContent = `${caption} · ${(bytes.length / 16).toLocaleString("en")} points`;
   } catch (err) { note.textContent = `The scan can't be shown: ${err.message}`; }
 }
 
@@ -548,11 +561,11 @@ async function loadScanGrid(at, experiment, owner = null) {
   const manyYears = new Set(days.map((d) => d.slice(0, 4))).size > 1;
   const dayName = (d) => new Date(d + "T12:00").toLocaleDateString("en-GB", { day: "numeric", month: "short", ...(manyYears ? { year: "numeric" } : {}) });
   const blocks = [...new Map(scans.map((s) => [s.scanned, s.name])).entries()].sort((a, b) => a[1].localeCompare(b[1], "en", { numeric: true }));
-  const cell = (s) => `<div class="scan-cell">${s.tops.map((t) => `<button type="button" class="scan-pic" data-plant="${escapeHtml(t.plant)}" data-scan="${escapeHtml(s.scan)}" title="${escapeHtml(t.name)}: open its 3D view"><img loading="lazy" alt="${escapeHtml(t.name)}" src="api/scans/content?id=${encodeURIComponent(t.id)}"></button>`).join("")}
+  const cell = (s) => `<div class="scan-cell">${s.tops.map((t, ti) => `<button type="button" class="scan-pic" data-i="${scans.indexOf(s)}" data-t="${ti}" title="${escapeHtml(t.name)}: open its 3D view"><img loading="lazy" alt="${escapeHtml(t.name)}" src="api/scans/content?id=${encodeURIComponent(t.id)}"></button>`).join("")}
     <small>${new Date(s.date).toLocaleTimeString("en-GB", { timeStyle: "short" })} · ${s.tops.length} ${s.tops.length === 1 ? "plant" : "plants"}</small>
     ${owner ? `<button type="button" class="btn ghost small scan-remove" data-i="${scans.indexOf(s)}">Remove…</button>` : ""}</div>`;
   at.innerHTML = `<div class="rel-label">3D scans · ${scans.length} ${scans.length === 1 ? "scan" : "scans"} of ${blocks.length} ${blocks.length === 1 ? "object" : "objects"} on ${days.length} ${days.length === 1 ? "day" : "days"}, newest first</div>
-    <p class="page-note">Click a plant to open its 3D view of that scan.</p>
+    <p class="page-note">Click a plant to see that scan of it in 3D, full screen.</p>
     <div class="scan-grid-wrap"><table class="scan-grid"><thead><tr><th></th>${blocks.map(([, name]) => `<th>${escapeHtml(name)}</th>`).join("")}</tr></thead>
     <tbody>${days.map((d) => `<tr><th>${dayName(d)}</th>${blocks.map(([id]) => {
       const here = scans.filter((s) => s.scanned === id && dayOf(s) === d);
@@ -574,8 +587,14 @@ async function loadScanGrid(at, experiment, owner = null) {
     }
     const pic = e.target.closest(".scan-pic");
     if (!pic) return;
-    scanWanted = pic.dataset.scan;
-    openFromPhis("scientific_object", pic.dataset.plant).catch(() => showToast("That plant could not be opened.", 6000));
+    const s = scans[pic.dataset.i], t = s.tops[pic.dataset.t];
+    const plantPage = () => { scanWanted = s.scan; openFromPhis("scientific_object", t.plant).catch(() => showToast("That plant could not be opened.", 6000)); };
+    if (!t.view) return plantPage(); // no 3D copy of it: its page says why
+    fullscreenScan(async () => {
+      const res = await fetch(`api/scans/content?id=${encodeURIComponent(t.view)}`);
+      if (!res.ok) throw new Error(`PHIS answered ${res.status}`);
+      return new Uint8Array(await res.arrayBuffer());
+    }, { caption: `${t.name} · ${new Date(s.date).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}`, button: ["Plant page", plantPage] });
   };
 }
 
