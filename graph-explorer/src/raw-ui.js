@@ -139,7 +139,11 @@ async function fullscreenScan(load, { parent = document.body, caption = "", butt
   if (cap) cap.textContent = caption; // inside a window when it was opened from one: anything outside it is behind it
   const note = host.querySelector(".scan-fs-note");
   const close = () => { document.removeEventListener("keydown", onKey); document.removeEventListener("fullscreenchange", onFull); host.remove(); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); };
-  const onKey = (e) => { if (e.key === "Escape") close(); };
+  let step = null; // a timelapse's previous/next date, for the arrow keys
+  const onKey = (e) => {
+    if (e.key === "Escape") close();
+    else if (step && (e.key === "ArrowLeft" || e.key === "ArrowRight")) { e.preventDefault(); step(e.key === "ArrowLeft" ? -1 : 1); }
+  };
   const onFull = () => { if (!document.fullscreenElement) close(); };
   document.addEventListener("keydown", onKey);
   host.querySelector(".scan-fs-close").addEventListener("click", close);
@@ -169,6 +173,7 @@ async function fullscreenScan(load, { parent = document.body, caption = "", butt
       };
       const stop = () => { clearInterval(timer); timer = null; if (play) play.textContent = "Play"; };
       slider?.addEventListener("input", () => { stop(); show(Number(slider.value)); });
+      step = (d) => { stop(); show(Math.min(frames.length - 1, Math.max(0, at + d))); };
       play?.addEventListener("click", () => {
         if (timer) return stop();
         if (at === frames.length - 1) show(0); // from the start again

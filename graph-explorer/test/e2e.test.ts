@@ -3372,6 +3372,13 @@ test("e2e: a plant's 3D view in full screen is a timelapse: a date slider over a
     assert.match(await cap.innerText(), /6 points/);
     await slider.evaluate((el: HTMLInputElement) => { el.value = "0"; el.dispatchEvent(new Event("input", { bubbles: true })); });
     await cap.filter({ hasText: "1 Jan 2026" }).waitFor();
+    await page.keyboard.press("ArrowRight");
+    await cap.filter({ hasText: "2 Jan 2026" }).waitFor(); // the arrow keys step through the dates too
+    assert.equal(await slider.inputValue(), "1");
+    await page.keyboard.press("ArrowLeft");
+    await page.keyboard.press("ArrowLeft"); // no further than the first
+    await cap.filter({ hasText: "1 Jan 2026" }).waitFor();
+    assert.equal(await slider.inputValue(), "0");
     assert.match(await cap.innerText(), /2 points/);
   });
 });
