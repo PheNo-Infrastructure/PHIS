@@ -475,8 +475,7 @@ async function loadScans(item) {
   show();
 }
 
-// An experiment's 3D scans on its own page: the same grid as Browse, with Remove… on each scan. Removing is only here,
-// because it takes the scan off every plant of the experiment.
+// An experiment's 3D scans on its own page: the same grid as Browse.
 function loadExperimentScans(item) {
   const at = els.detailBody.querySelector("[data-exp-scans]");
   if (at) loadScanGrid(at, item.id, item);
@@ -546,7 +545,7 @@ async function loadOtherFiles(item) {
 // An experiment's 3D scans as a grid of pictures: scan days down (newest first), the scanned objects (blocks) across, so a
 // growing number of days scrolls down, not sideways.
 // A cell holds each plant's top-down picture of that scan; a picture opens that plant on that scan. On the experiment's own
-// page (owner given) each scan also has Remove…, and the box goes when there are no scans.
+// page (owner given) the box goes when there are no scans. Removing scans is left to the selection (roadmap).
 let scanWanted = null; // the scan the next plant page opens on (loadScans)
 // How the grid is ordered, remembered in this browser: days newest or oldest first; objects by name or by a factor's level.
 const SCAN_SORT_KEY = "ge.scanSort";
@@ -566,8 +565,7 @@ async function loadScanGrid(at, experiment, owner = null) {
   const factors = [...new Set(scans.flatMap((s) => Object.keys(s.levels ?? {})))].sort();
   const natural = (a, b) => a.localeCompare(b, "en", { numeric: true });
   const cell = (s) => `<div class="scan-cell">${s.tops.map((t, ti) => `<button type="button" class="scan-pic" data-i="${scans.indexOf(s)}" data-t="${ti}" title="${escapeHtml(t.name)}: open its 3D view"><img loading="lazy" alt="${escapeHtml(t.name)}" src="api/scans/content?id=${encodeURIComponent(t.id)}"></button>`).join("")}
-    <small>${new Date(s.date).toLocaleTimeString("en-GB", { timeStyle: "short" })} · ${s.tops.length} ${s.tops.length === 1 ? "plant" : "plants"}</small>
-    ${owner ? `<button type="button" class="btn ghost small scan-remove" data-i="${scans.indexOf(s)}">Remove…</button>` : ""}</div>`;
+    <small>${new Date(s.date).toLocaleTimeString("en-GB", { timeStyle: "short" })} · ${s.tops.length} ${s.tops.length === 1 ? "plant" : "plants"}</small></div>`;
   const draw = () => {
     const sort = scanSort(), by = factors.includes(sort.objects) ? sort.objects : null;
     const days = sort.days === "oldest" ? allDays : [...allDays].reverse();
@@ -590,20 +588,7 @@ async function loadScanGrid(at, experiment, owner = null) {
     }));
   };
   draw();
-  at.onclick = async (e) => {
-    const gone = e.target.closest(".scan-remove");
-    if (gone) {
-      const s = scans[gone.dataset.i], n = s.tops.length;
-      const when = new Date(s.date).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" });
-      const ok = await confirmDialog(`Remove the scan of ${s.name} on ${when}?`, [`The original file and the view of it for ${n === 1 ? "the 1 plant" : `all ${n} plants`} in ${owner.label}`, "This cannot be undone"], "Remove permanently");
-      if (!ok) return;
-      try {
-        const { deleted } = await scanJson(`api/scans?${new URLSearchParams({ experiment, scanned: s.scanned, scan: s.scan })}`, { method: "DELETE" });
-        showToast(`${deleted} files removed.`, 5000);
-        loadScanGrid(at, experiment, owner);
-      } catch (err) { showToast(`Not removed: ${err.message}`, 8000); }
-      return;
-    }
+  at.onclick = (e) => {
     const pic = e.target.closest(".scan-pic");
     if (!pic) return;
     const s = scans[pic.dataset.i], t = s.tops[pic.dataset.t];

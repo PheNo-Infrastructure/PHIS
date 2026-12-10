@@ -5506,18 +5506,16 @@ test("e2e: browse top level follows PHIS's own menu order", async () => {
   });
 });
 
-test("e2e: an experiment's Data files tab shows its 3D scans as the day-by-block grid; removing a scan asks first, names the plants, and is only offered here", async () => {
+test("e2e: an experiment's Data files tab shows its 3D scans as the day-by-block grid, with no Remove on the scans (that is the selection's job)", async () => {
   const noFactor = { truncated: false, variables: [], factors: [], other: [{ id: "so-1", label: "Plant 1" }] };
   await withServerAndBrowser(async (base, page) => {
     const tops = (n: number) => Array.from({ length: n }, (_, i) => ({ plant: "so-" + (i + 1), name: "B1-C" + (i + 1), id: "t" + i }));
-    let scans = [
+    const scans = [
       { scan: "1_a", scanned: "so-b", name: "Block 1", date: "2026-01-01T10:00:00Z", tops: tops(3) },
       { scan: "2_a", scanned: "so-b", name: "Block 1", date: "2026-01-02T10:00:00Z", tops: tops(1) },
     ];
-    const deletes: string[] = [];
     await page.route("**/api/scans/grid*", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ scans }) }));
     await page.route("**/api/scans/content*", (r) => r.fulfill({ status: 200, contentType: "image/png", body: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64") }));
-    await page.route("**/api/scans?experiment=*", (r) => { deletes.push(r.request().method() + " " + decodeURIComponent(new URL(r.request().url()).search)); scans = scans.slice(1); return r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ deleted: 3 }) }); });
     await openStructuredExperiment(page, base, null, noFactor);
     assert.equal(await page.locator("[data-exp-scans]").count(), 0, "the Overview does not hold the scans");
     await page.click('.dtab[data-dtab="files"]');
@@ -5525,14 +5523,7 @@ test("e2e: an experiment's Data files tab shows its 3D scans as the day-by-block
     await box.locator(".scan-grid").waitFor();
     assert.deepEqual(await box.locator("tbody th").allInnerTexts(), ["2 Jan", "1 Jan"]);
     assert.equal(await box.locator(".scan-pic").count(), 4);
-    assert.equal(await box.locator(".scan-remove").count(), 2, "one Remove per scan, on screen");
-    await box.locator("tbody tr").nth(1).locator(".scan-remove").click();
-    await page.getByText(/Remove the scan of Block 1 on 1 Jan 2026/).waitFor();
-    assert.match(await page.locator("body").innerText(), /all 3 plants in/);
-    assert.deepEqual(deletes, [], "nothing is sent before the confirm");
-    await page.getByRole("button", { name: "Remove permanently" }).click();
-    await box.locator(".scan-pic").nth(1).waitFor({ state: "detached" });
-    assert.deepEqual(deletes, ["DELETE ?experiment=exp-1&scanned=so-b&scan=1_a"]);
+    assert.equal(await box.locator(".scan-remove").count(), 0, "no Remove on the scans");
   });
 });
 
@@ -6098,7 +6089,7 @@ test("e2e: raw 3D scans: the upload shows which plant gets which picture and sen
     assert.equal(await page.locator("#scanBox canvas").count(), 1);
     assert.match((await page.locator(".scan-download").getAttribute("href"))!, /id=o2$/);
     assert.deepEqual(await page.locator("#scanBox .scan-day").allInnerTexts(), ["1 Jan", "2 Jan"], "one button per scan date");
-    assert.equal(await page.locator("#scanBox .scan-remove").count(), 0, "removing a scan takes it off every plant, so it is offered on the experiment page only");
+    assert.equal(await page.locator("#scanBox .scan-remove").count(), 0, "removing scans is the selection's job, not a page's");
     await page.locator("[data-photo-exp] figcaption", { hasText: "RGB · 0_0.jpg" }).waitFor();
     await page.locator("#scanBox .scan-day", { hasText: "1 Jan" }).click();
     await page.locator("#scanBox .scan-label", { hasText: "1 points" }).waitFor();
