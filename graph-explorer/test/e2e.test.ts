@@ -3325,7 +3325,7 @@ test("e2e: an experiment's page has tabs with counts; the Overview holds the fac
   await withServerAndBrowser(async (base, page) => {
     await openStructuredExperiment(page, base, null);
     const tabs = (await page.locator("button.dtab").allInnerTexts()).map((t) => t.replace(/\s+/g, " ").trim());
-    assert.deepEqual(tabs, ["Overview", "Variables 1", "Plants 4", "Factors 2", "Species 0"], "counts in the labels (4 = 3 plants + 1 tray)");
+    assert.deepEqual(tabs, ["Overview", "Variables 1", "Plants 4", "Factors 2", "Species 0", "Data files"], "counts in the labels (4 = 3 plants + 1 tray)");
     assert.equal((await page.locator("button.dtab.on").innerText()).trim(), "Overview", "the Overview opens first");
     const ov = (await page.locator("#detailBody").innerText()).replace(/\s+/g, " ");
     assert.equal(await page.locator("#detailBody .ov-card").count(), 0, "the tabs already count");
