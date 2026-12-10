@@ -346,7 +346,7 @@ body:not([data-view="browse"]) #graphPane { display: none; }
 .growth-head .growth-close { margin-left: auto; }
 .growth-group-title { font-size: 13px; font-weight: 600; margin: 10px 0 2px; }
 .growth .growth-pic { padding: 0; border: 0; background: #111; border-radius: 4px; cursor: pointer; display: block; }
-.growth .growth-pic img { width: 90px; height: 90px; object-fit: cover; border-radius: 4px; display: block; }
+.growth .growth-pic img { width: 90px; height: 90px; object-fit: contain; border-radius: 4px; display: block; }
 .growth .growth-pic:hover, .growth .growth-pic:focus-visible { outline: 2px solid var(--accent); }
 .growth .growth-miss { width: 90px; text-align: center; color: var(--ink-faint); }
 .scan-sort { display: flex; gap: 14px; flex-wrap: wrap; font-size: 13px; margin: 4px 0; }
@@ -356,12 +356,16 @@ body:not([data-view="browse"]) #graphPane { display: none; }
 .scan-grid th { font-size: 12px; font-weight: 600; color: var(--ink-muted); text-align: left; white-space: nowrap; padding: 2px 4px; }
 .scan-grid tbody th { position: sticky; left: 0; background: var(--surface); z-index: 1; }
 .scan-grid td { vertical-align: top; }
-.scan-cell { display: grid; grid-template-columns: repeat(5, 34px); gap: 2px; padding: 4px; border: 1px solid var(--border); border-radius: 8px; background: #fff; }
+/* The grid fills the width; a cell's plants wrap inside its column at the Pictures size (--pic). The strip keeps its own size. */
+.scan-grid:not(.growth) { width: 100%; table-layout: fixed; min-width: calc(110px + var(--cols, 1) * (var(--pic, 90px) + 24px)); }
+.scan-grid:not(.growth) th:first-child { width: 110px; }
+.scan-cell { display: flex; flex-wrap: wrap; gap: 3px; padding: 4px; border: 1px solid var(--border); border-radius: 8px; background: #fff; }
 .scan-cell + .scan-cell { margin-top: 4px; }
-.scan-pic { padding: 0; border: 0; background: #111; border-radius: 3px; cursor: pointer; width: 34px; height: 34px; }
-.scan-pic img { width: 34px; height: 34px; object-fit: cover; border-radius: 3px; display: block; }
+.scan-pic { padding: 0; border: 0; background: #111; border-radius: 3px; cursor: pointer; width: var(--pic, 90px); height: var(--pic, 90px); }
+.scan-pic img { width: 100%; height: 100%; object-fit: contain; border-radius: 3px; display: block; }
 .scan-pic:hover, .scan-pic:focus-visible { outline: 2px solid var(--accent); }
-.scan-cell small { grid-column: 1 / -1; font-size: 11px; color: var(--ink-muted); }
+.scan-cell small { flex-basis: 100%; font-size: 11px; color: var(--ink-muted); }
+.scan-sort input[type="range"] { vertical-align: middle; width: 120px; }
 .scan-miss { font-size: 11px; color: var(--ink-muted); text-align: center; border: 1px dashed var(--border); border-radius: 8px; min-width: 120px; vertical-align: middle !important; }
 .file-thumb { width: 28px; height: 20px; object-fit: cover; border-radius: 3px; vertical-align: middle; margin-right: 8px; }
 .photo-fs .photo-nav { position: absolute; top: 50%; transform: translateY(-50%); font-size: 34px; line-height: 1; padding: 8px 14px; color: #fff; background: rgba(0, 0, 0, .45); border: 0; border-radius: 8px; cursor: pointer; }

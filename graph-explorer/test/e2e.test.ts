@@ -909,6 +909,11 @@ test("e2e: an experiment under Browse > Data files shows its 3D scans as a day-b
     assert.deepEqual(await grid.locator("tbody th").allInnerTexts(), ["2 Jan", "1 Jan"], "days down, newest first");
     assert.match(await grid.locator("tbody tr").nth(1).locator("td").nth(1).innerText(), /not scanned/, "Block 2 was not scanned on 1 Jan");
     assert.equal(await grid.locator("img").count(), 5, "one picture per plant per scan");
+    const width = async () => Math.round((await grid.locator(".scan-pic").first().boundingBox())!.width);
+    assert.equal(await width(), 90, "pictures are 90 px to start");
+    await page.locator("#detailBody input[data-pic-size]").evaluate((el: HTMLInputElement) => { el.value = "160"; el.dispatchEvent(new Event("input", { bubbles: true })); });
+    assert.equal(await width(), 160, "the Pictures slider sizes them");
+    assert.equal(await grid.locator("img").first().evaluate((el) => getComputedStyle(el).objectFit), "contain", "the whole plant, not a square crop");
     await grid.locator("tbody tr").nth(1).locator("td").first().locator('img[alt="B1-C1"]').click();
     const fs = page.locator(".scan-fs");
     await fs.locator(".scan-fs-cap", { hasText: "3 points" }).waitFor();

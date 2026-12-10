@@ -547,9 +547,11 @@ async function loadOtherFiles(item) {
 // A cell holds each plant's top-down picture of that scan; a picture opens that plant on that scan. On the experiment's own
 // page (owner given) the box goes when there are no scans. Removing scans is left to the selection (roadmap).
 let scanWanted = null; // the scan the next plant page opens on (loadScans)
-// How the grid is ordered, remembered in this browser: days newest or oldest first; objects by name or by a factor's level.
+// How the grid is ordered and how big its pictures are, remembered in this browser: days newest or oldest first; objects by
+// name or by a factor's level; pictures 50 to 220 px.
 const SCAN_SORT_KEY = "ge.scanSort";
-const scanSort = () => { try { return { days: "newest", objects: "name", ...JSON.parse(localStorage.getItem(SCAN_SORT_KEY) ?? "{}") }; } catch { return { days: "newest", objects: "name" }; } };
+const scanSort = () => { try { return { days: "newest", objects: "name", pic: 90, ...JSON.parse(localStorage.getItem(SCAN_SORT_KEY) ?? "{}") }; } catch { return { days: "newest", objects: "name", pic: 90 }; } };
+const saveScanSort = (change) => { try { localStorage.setItem(SCAN_SORT_KEY, JSON.stringify({ ...scanSort(), ...change })); } catch { /* not remembered, still applied */ } };
 async function loadScanGrid(at, experiment, owner = null) {
   if (!at) return;
   let scans;
@@ -575,17 +577,18 @@ async function loadScanGrid(at, experiment, owner = null) {
       .sort((a, b) => (by ? (!level(a) - !level(b)) || natural(level(a), level(b)) : 0) || natural(a.name, b.name));
     at.innerHTML = `<div class="rel-label">3D scans · ${scans.length} ${scans.length === 1 ? "scan" : "scans"} of ${blocks.length} ${blocks.length === 1 ? "object" : "objects"} on ${days.length} ${days.length === 1 ? "day" : "days"}</div>
       <div class="scan-sort"><label>Days <select data-sort="days"><option value="newest">newest first</option><option value="oldest"${sort.days === "oldest" ? " selected" : ""}>oldest first</option></select></label>
-        <label>Objects <select data-sort="objects"><option value="name">by name</option>${factors.map((f) => `<option value="${escapeHtml(f)}"${f === by ? " selected" : ""}>by ${escapeHtml(f)}</option>`).join("")}</select></label></div>
+        <label>Objects <select data-sort="objects"><option value="name">by name</option>${factors.map((f) => `<option value="${escapeHtml(f)}"${f === by ? " selected" : ""}>by ${escapeHtml(f)}</option>`).join("")}</select></label>
+        <label>Pictures <input type="range" data-pic-size min="50" max="220" step="10" value="${Number(sort.pic) || 90}" aria-label="Picture size"></label></div>
       <p class="page-note">Click a plant to see that scan of it in 3D, full screen.</p>
       <div class="scan-grid-wrap"><table class="scan-grid"><thead><tr><th></th>${blocks.map((b) => `<th>${escapeHtml(b.name)}${level(b) ? `<br><small>${escapeHtml(level(b))}</small>` : ""}</th>`).join("")}</tr></thead>
       <tbody>${days.map((d) => `<tr><th>${dayName(d)}</th>${blocks.map((b) => {
         const here = scans.filter((s) => s.scanned === b.scanned && dayOf(s) === d);
         return here.length ? `<td>${here.map(cell).join("")}</td>` : `<td class="scan-miss">not scanned</td>`;
       }).join("")}</tr>`).join("")}</tbody></table></div>`;
-    at.querySelectorAll("select[data-sort]").forEach((sel) => sel.addEventListener("change", () => {
-      try { localStorage.setItem(SCAN_SORT_KEY, JSON.stringify({ ...scanSort(), [sel.dataset.sort]: sel.value })); } catch { /* not remembered, still sorted */ }
-      draw();
-    }));
+    at.style.setProperty("--pic", `${Number(sort.pic) || 90}px`);
+    at.style.setProperty("--cols", String(blocks.length));
+    at.querySelectorAll("select[data-sort]").forEach((sel) => sel.addEventListener("change", () => { saveScanSort({ [sel.dataset.sort]: sel.value }); draw(); }));
+    at.querySelector("[data-pic-size]").addEventListener("input", (e) => { at.style.setProperty("--pic", `${e.target.value}px`); saveScanSort({ pic: Number(e.target.value) }); });
   };
   draw();
   at.onclick = (e) => {
