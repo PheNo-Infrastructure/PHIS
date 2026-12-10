@@ -30,6 +30,7 @@ export const handleNodeDetail: RouteHandler = async (req, res, { pathname, searc
       ...(config.deleteRemovesLinks ? { deleteRemovesLinks: true } : {}),
       ...(config.visibility ? { isPublic: dto.is_public === true } : {}),
       ...(config.facts ? { facts: await config.facts(dto) } : {}),
+      ...(config.extra ? { extra: await config.extra(dto) } : {}),
       ...(blocked ? { deleteBlocked: blocked } : {}),
       ...(fix ? { deleteFix: fix } : {}),
       ...(config.deleteWarning ? { deleteWarning: await config.deleteWarning(id, dto) } : {}),

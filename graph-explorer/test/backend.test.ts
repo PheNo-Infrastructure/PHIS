@@ -4395,6 +4395,7 @@ test("data file page: facts, and links to its object, experiment and provenance;
     assert.deepEqual(a.actions, [], "read-only");
     assert.deepEqual(a.facts, [{ label: "Date", value: "2026-01-08 11:52" }, { label: "Kind", value: "raw file (.ply)" }, { label: "Stored by", value: "the portal" }, { label: "sha256", value: "abc" }]);
     assert.deepEqual(ids(a), { About: ["so-block_2 Block 2"], Experiment: ["exp-1 Exp one"], Provenance: ["prov-raw PlantEye_RawScans"] });
+    assert.deepEqual(a.extra, { filename: "2_20260108T115229.ply", date: "2026-01-08T11:52:29.000Z", target: "so-block_2", experiment: "exp-1", image: false, byPortal: true }, "what the page needs for its buttons");
     const b = await (await realFetch(`${base}/api/node-detail?type=data_file&id=f-2`)).json();
     assert.deepEqual(b.facts, [{ label: "Date", value: "2026-02-02 09:00" }, { label: "Kind", value: "file (.xlsx)" }, { label: "Stored by", value: "uploaded in PHIS" }]);
     assert.deepEqual(ids(b), { Experiment: ["exp-1 Exp one"], Provenance: ["prov-other Harvest"] }, "the experiment target is not an About");

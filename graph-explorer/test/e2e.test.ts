@@ -5478,6 +5478,44 @@ test("e2e: an object's page and its experiment's page list the other files PHIS 
   });
 });
 
+test("e2e: a native PlantEye .ply is prepared once: views per plant pointing at the original, then Open 3D view", async () => {
+  const { ply } = await import("./fixtures/scan-fixtures.ts");
+  const point = (y: number, unit: number) => ({ x: y % 3, y, z: y % 5, unit });
+  await withServerAndBrowser(async (base, page) => {
+    const json = (body: unknown) => ({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
+    let bytes = Buffer.from(ply([point(0, 6), point(1, 6), point(50, 7), point(51, 7)]));
+    let prepared = false;
+    const sent: string[] = [];
+    const extra = { filename: "3_20260102T030405_full.ply", date: "2026-01-02T03:04:05Z", target: "so-b", experiment: "exp-a", image: false, byPortal: false };
+    await page.route("**/api/node-detail?type=data_file*", (r) => r.fulfill(json({ uri: "nat-1", actions: [], facts: [{ label: "Kind", value: "raw file (.ply)" }], relations: [], extra })));
+    await page.route("**/api/scans/prepared*", (r) => r.fulfill(json(prepared ? { prepared: true, experiment: "exp-a", scanned: "so-b", scan: "3_20260102T030405", object: "so-1" } : { prepared: false })));
+    await page.route("**/api/scans/content*", (r) => r.fulfill({ status: 200, contentType: "application/octet-stream", body: bytes }));
+    await page.route("**/api/scans/targets*", (r) => r.fulfill(json([{ id: "so-b", name: "Block 3", parent: null }, { id: "so-2", name: "B3-C2", parent: "so-b" }, { id: "so-1", name: "B3-C1", parent: "so-b" }])));
+    await page.route("**/api/scans/file*", (r) => {
+      const q = new URL(r.request().url()).searchParams;
+      sent.push([q.get("kind"), q.get("target"), q.get("scanned"), q.get("scan"), q.get("original"), q.get("experiment")].join(" "));
+      return r.fulfill(json({ id: "c" + sent.length }));
+    });
+    await page.goto(base + "/#browse");
+    await idle(page);
+    await page.evaluate(() => openNode({ id: "nat-1", type: "data_file", label: "3_20260102T030405_full.ply" }));
+    await page.locator("#fileActions .btn", { hasText: "Prepare 3D view" }).waitFor();
+    assert.match((await page.locator("#fileActions a.btn", { hasText: "Download" }).getAttribute("href"))!, /api\/scans\/content\?id=nat-1$/);
+    await page.locator("#fileActions .btn", { hasText: "Prepare 3D view" }).click();
+    prepared = true;
+    await page.locator("#fileActions .btn", { hasText: "Open 3D view" }).waitFor();
+    const tail = " so-b 3_20260102T030405 nat-1 exp-a";
+    assert.deepEqual(sent, ["view so-1" + tail, "top so-1" + tail, "view so-2" + tail, "top so-2" + tail], "a view and a picture per plant, each naming the original");
+
+    sent.length = 0; prepared = false;
+    bytes = Buffer.from("ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\nend_header\n1\n");
+    await page.evaluate(() => openNode({ id: "nat-2", type: "data_file", label: "other.ply" }));
+    await page.locator("#fileActions .btn", { hasText: "Prepare 3D view" }).click();
+    await page.getByText("This .ply is not a PlantEye scan, so there is no 3D view of it.").waitFor();
+    assert.deepEqual(sent, [], "nothing is written");
+  });
+});
+
 test("e2e: an experiment with no factor charts in one click: 'Chart all objects' opens one chart of all of them, measured-once values as a line over value ranges", async () => {
   const objects = Array.from({ length: 14 }, (_, i) => ({ id: `so-s${i + 1}`, label: `seed-${i + 1}` }));
   const noFactor = { truncated: false, variables: [{ id: "var-1", label: "Length", count: 14 }], factors: [], other: objects };

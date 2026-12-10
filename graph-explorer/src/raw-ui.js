@@ -549,3 +549,54 @@ async function loadOtherFiles(item) {
     at.querySelector(".box-count").textContent = `${shown} of ${files.length}`;
   });
 }
+
+// A data file's own buttons: View (an image, full screen) or Download (as stored); for a scan uploaded in PHIS itself, Prepare 3D view
+// once (the same copies an import makes, each naming the file as its original), then Open 3D view.
+async function loadFileActions(item, file) {
+  const at = els.detailBody.querySelector("#fileActions");
+  if (!at) return;
+  const src = `api/scans/content?id=${encodeURIComponent(item.id)}`;
+  const reader = (globalThis.RAW_READERS ?? []).find((r) => r.file.test(file.filename));
+  let prepared = null;
+  if (reader && !file.byPortal) {
+    try { prepared = await scanJson(`api/scans/prepared?file=${encodeURIComponent(item.id)}`); } catch { prepared = null; }
+    if (!at.isConnected || currentDetailId() !== item.id) return;
+  }
+  const scanButton = !prepared ? "" : prepared.prepared ? `<button type="button" class="btn small" data-act="open">Open 3D view</button>`
+    : file.experiment ? `<button type="button" class="btn small" data-act="prepare" title="Makes a light 3D copy and a picture for each plant, as an import does. The file itself stays as it is.">Prepare 3D view</button>`
+    : `<button type="button" class="btn small" disabled title="Prepare needs the file to be in an experiment.">Prepare 3D view</button>`;
+  at.innerHTML = (file.image ? `<button type="button" class="btn small" data-act="view">View</button>` : `<a class="btn small" href="${src}" download>Download</a>`) + " " + scanButton;
+  at.querySelector('[data-act="view"]')?.addEventListener("click", () => viewImageFullscreen(src, file.filename));
+  at.querySelector('[data-act="open"]')?.addEventListener("click", () => openFromPhis("scientific_object", prepared.object).catch(() => showToast("That plant could not be opened.", 6000)));
+  at.querySelector('[data-act="prepare"]')?.addEventListener("click", async (ev) => {
+    const button = ev.currentTarget;
+    button.disabled = true;
+    try {
+      if (await prepareNativeScan(item, file, reader, (text) => { button.textContent = text; }) && at.isConnected) loadFileActions(item, file);
+    } catch (err) { showToast(`Not prepared: ${err.message}`, 8000); }
+    finally { if (button.isConnected) { button.disabled = false; button.textContent = "Prepare 3D view"; } }
+  });
+}
+
+// Reads the file from PHIS, splits it by plant, and stores a viewing copy and a top picture per plant (or one pair on the scanned object).
+async function prepareNativeScan(item, file, reader, say) {
+  say("Reading the file…");
+  const res = await fetch(`api/scans/content?id=${encodeURIComponent(item.id)}`);
+  if (!res.ok) throw new Error(`PHIS answered ${res.status}`);
+  let cloud;
+  try { cloud = reader.parse(new Uint8Array(await res.arrayBuffer())); }
+  catch { showToast("This .ply is not a PlantEye scan, so there is no 3D view of it.", 8000); return false; }
+  const scan = reader.info(file.filename)?.scan ?? file.date.replace(/[-:]/g, "").slice(0, 15); // the scanner's own name, else the file's PHIS date
+  const scanned = file.target, objects = await scanTargets(file.experiment);
+  const parts = splitByUnit(cloud), plants = reader.partsOf(scanned, objects);
+  const views = plants.length && plants.length === parts.length ? parts.map((p, i) => [plants[i].id, p]) : [[scanned, cloud]];
+  const base = { instrument: reader.instrument, experiment: file.experiment, scanned, date: file.date, scan, original: item.id };
+  const send = (params, body) => scanJson(`api/scans/file?${new URLSearchParams({ ...base, ...params })}`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body });
+  for (const [n, [target, part]] of views.entries()) {
+    say(`Preparing… ${n + 1} of ${views.length}`);
+    await send({ target, kind: "view" }, viewingCopy(part));
+    await send({ target, kind: "top" }, await new Promise((r) => topPng(part, 1200).toBlob(r, "image/png")));
+  }
+  showToast(`3D view ready: ${views.length} ${views.length === 1 ? "view" : "views"} made. The file itself is unchanged.`, 6000);
+  return true;
+}

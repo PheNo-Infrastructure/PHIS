@@ -3833,6 +3833,7 @@ function renderNodeDetail(focusNode, { local } = { local: false }) {
           ? `<div class="node-title">${escapeHtml(label)}</div>`
           : `<button class="node-title self-chip${selection.has(focusNode.id) ? " selected" : ""}" id="selfChip" title="Click to select this ${typeName(type)} (ctrl/cmd-click adds it to the selection)">${escapeHtml(label)}</button>`}
         ${!isCategoryMembers && GRAPH_TYPES.has(type) ? `<button class="btn ghost small" id="showInGraphBtn" title="Open the graph, where this is highlighted with what it is linked to">Show in graph</button>` : ""}
+        ${type === "data_file" && node?.extra ? `<span id="fileActions"></span>` : ""}
         ${canRename ? `<button class="btn ghost small" id="renameNodeBtn">Rename</button>` : ""}
         ${canUnlink ? `<button class="btn ghost small" id="unlinkModeBtn">Unlink…</button>` : ""}
         ${canDelete ? `<button class="btn ${deleteRedirects ? "warn" : "ghost"} small" id="deleteNodeBtn">${deleteLabel}</button>` : ""}
@@ -4135,6 +4136,7 @@ function renderNodeDetail(focusNode, { local } = { local: false }) {
   wireChips(els.detailBody);
   if (type === "scientific_object" && !unlinking) loadMeasurements(focusNode.id, focusNode.label, onChipClick);
   if (type === "scientific_object" && !unlinking) { loadScans(focusNode); loadPhotos(focusNode); loadOtherFiles(focusNode); }
+  if (type === "data_file" && node?.extra) loadFileActions(focusNode, node.extra);
   if (type === "experiment" && node && !unlinking) { loadExperimentScans(focusNode); loadOtherFiles(focusNode); }
   if (type === "profile" && node && !unlinking) loadRightsEditor(focusNode.id);
   if (type === "provenance" && node && !unlinking) loadProvValues(focusNode);

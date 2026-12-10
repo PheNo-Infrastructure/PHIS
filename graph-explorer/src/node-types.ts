@@ -63,6 +63,8 @@ export type NodeConfig = {
   create?: (payload: Record<string, unknown>) => Promise<{ id: string; label: string; [k: string]: unknown }>;
   // A few plain values shown under the title (an account's email/admin/enabled) — not resources.
   facts?: (dto: Record<string, unknown>) => { label: string; value: string }[] | Promise<{ label: string; value: string }[]>;
+  // Values the page's own buttons need (a data file's name, date, target), sent as `extra`; not shown as facts.
+  extra?: (dto: Record<string, unknown>) => Promise<Record<string, unknown>>;
   // Has an is_public flag the app can set (experiments, germplasm): shown in the detail pane and
   // changed from the selection pane. Other types have no visibility flag in OpenSILEX.
   visibility?: true;
@@ -1530,6 +1532,11 @@ export const NODE_TYPES: Record<string, NodeConfig> = {
         ...(Object.entries(meta).filter(([k]) => !["kind", "scan", "scanned", "original"].includes(k)) as [string, unknown][]),
       ]);
     },
+    extra: async (f) => ({
+      filename: String(f.filename ?? ""), date: String(f.date ?? ""), target: String(f.target ?? ""),
+      experiment: String((f.provenance as { experiments?: string[] } | null)?.experiments?.[0] ?? ""),
+      image: /\.(jpe?g|png)$/i.test(String(f.filename ?? "")), byPortal: await byPortal(f),
+    }),
     queryRelations: [
       { label: "About", type: "scientific_object", url: () => "", load: async (id) => {
         const target = String((await fileDescription(id)).target ?? "");
