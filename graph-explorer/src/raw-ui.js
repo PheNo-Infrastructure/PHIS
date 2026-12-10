@@ -586,7 +586,7 @@ async function loadScanGrid(at, experiment, owner = null) {
   const dayName = (d) => new Date(d + "T12:00").toLocaleDateString("en-GB", { day: "numeric", month: "short" }) + (manyYears ? `<small>${d.slice(0, 4)}</small>` : "");
   const factors = [...new Set(scans.flatMap((s) => Object.keys(s.levels ?? {})))].sort();
   const natural = (a, b) => a.localeCompare(b, "en", { numeric: true });
-  const cell = (s) => `<div class="scan-cell">${s.tops.map((t, ti) => `<button type="button" class="scan-pic${[...selection.keys()].some((k) => sameId(k, t.plant)) ? " on" : ""}" data-i="${scans.indexOf(s)}" data-t="${ti}" data-plant="${escapeHtml(t.plant)}" data-name="${escapeHtml(t.name)}" data-exp="${escapeHtml(experiment)}" title="${escapeHtml(t.name)}: open its 3D view (Ctrl+click to pick the plant)"><img alt="${escapeHtml(t.name)}" data-src="api/scans/content?id=${encodeURIComponent(t.id)}"></button>`).join("")}
+  const cell = (s) => `<div class="scan-cell"><div class="scan-pics">${s.tops.map((t, ti) => `<button type="button" class="scan-pic${[...selection.keys()].some((k) => sameId(k, t.plant)) ? " on" : ""}" data-i="${scans.indexOf(s)}" data-t="${ti}" data-plant="${escapeHtml(t.plant)}" data-name="${escapeHtml(t.name)}" data-exp="${escapeHtml(experiment)}" title="${escapeHtml(t.name)}: open its 3D view (Ctrl+click to pick the plant)"><img alt="${escapeHtml(t.name)}" data-src="api/scans/content?id=${encodeURIComponent(t.id)}"></button>`).join("")}</div>
     <small>${new Date(s.date).toLocaleTimeString("en-GB", { timeStyle: "short" })} · ${s.tops.length} ${s.tops.length === 1 ? "plant" : "plants"}</small></div>`;
   const draw = () => {
     const sort = scanSort(), by = factors.includes(sort.objects) ? sort.objects : null;

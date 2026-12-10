@@ -356,18 +356,19 @@ body:not([data-view="browse"]) #graphPane { display: none; }
 .scan-grid th { font-size: 12px; font-weight: 600; color: var(--ink-muted); text-align: left; white-space: nowrap; padding: 2px 4px; }
 .scan-grid tbody th { position: sticky; left: 0; background: var(--surface); z-index: 1; }
 .scan-grid td { vertical-align: top; }
-/* The grid fills the width; a scan's plants share one row and grow with it (up to 200 px), wrapping only below 64 px. */
-.scan-grid:not(.growth) { width: 100%; table-layout: fixed; min-width: calc(60px + var(--cols, 1) * 90px); }
+/* The grid fills the width; a scan's plants share one row of equal columns that grow with it, wrapping (at the same size) only below 48 px. */
+.scan-grid:not(.growth) { width: 100%; table-layout: fixed; min-width: calc(60px + var(--cols, 1) * 70px); }
 .scan-grid:not(.growth) th:first-child { width: 60px; }
 .scan-grid:not(.growth) tbody th { white-space: normal; line-height: 1.25; }
 .scan-grid tbody th small { display: block; font-weight: 400; }
-.scan-cell { display: flex; flex-wrap: wrap; gap: 3px; padding: 4px; border: 1px solid var(--border); border-radius: 8px; background: #fff; }
+.scan-pics { display: grid; grid-template-columns: repeat(auto-fit, minmax(48px, 1fr)); gap: 3px; }
+.scan-cell { display: block; padding: 4px; border: 1px solid var(--border); border-radius: 8px; background: #fff; }
 .scan-cell + .scan-cell { margin-top: 4px; }
-.scan-pic { padding: 0; border: 0; background: #111; border-radius: 3px; cursor: pointer; flex: 1 1 0; min-width: 64px; max-width: 200px; aspect-ratio: 1; }
+.scan-pic { padding: 0; border: 0; background: #111; border-radius: 3px; cursor: pointer; width: 100%; aspect-ratio: 1; }
 .scan-pic.on { outline: 3px solid var(--accent); outline-offset: -3px; }
 .scan-pic img { width: 100%; height: 100%; object-fit: contain; border-radius: 3px; display: block; }
 .scan-pic:hover, .scan-pic:focus-visible { outline: 2px solid var(--accent); }
-.scan-cell small { flex-basis: 100%; font-size: 11px; color: var(--ink-muted); }
+.scan-cell small { display: block; font-size: 11px; color: var(--ink-muted); }
 .scan-miss { font-size: 11px; color: var(--ink-muted); text-align: center; border: 1px dashed var(--border); border-radius: 8px; min-width: 120px; vertical-align: middle !important; }
 .file-thumb { width: 28px; height: 20px; object-fit: cover; border-radius: 3px; vertical-align: middle; margin-right: 8px; }
 .photo-fs .photo-nav { position: absolute; top: 50%; transform: translateY(-50%); font-size: 34px; line-height: 1; padding: 8px 14px; color: #fff; background: rgba(0, 0, 0, .45); border: 0; border-radius: 8px; cursor: pointer; }

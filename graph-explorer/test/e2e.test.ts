@@ -912,7 +912,11 @@ test("e2e: an experiment under Browse > Data files shows its 3D scans as a day-b
     assert.equal(await grid.locator("img").count(), 5, "one picture per plant per scan");
     const boxes = await grid.locator("tbody tr").first().locator("td").first().locator(".scan-pic").evaluateAll((els) => els.map((el) => el.getBoundingClientRect()).map((r) => ({ top: Math.round(r.top), w: Math.round(r.width) })));
     assert.equal(new Set(boxes.map((b) => b.top)).size, 1, "a scan's plants share one row");
-    assert.ok(boxes.every((b) => b.w >= 64), "and are no smaller than 64 px");
+    assert.ok(boxes.every((b) => b.w >= 48), "and are no smaller than 48 px");
+    await page.setViewportSize({ width: 560, height: 800 }); // too narrow for one row: the pictures wrap, all the same size
+    const narrow = await grid.locator(".scan-pic").evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().width)));
+    assert.equal(new Set(narrow).size, 1, `every picture the same size when they wrap, got ${narrow}`);
+    await page.setViewportSize({ width: 1280, height: 800 });
     assert.equal(await page.locator("#detailBody input[type=range]").count(), 0, "no size slider");
     assert.equal(await grid.locator("img").first().evaluate((el) => getComputedStyle(el).objectFit), "contain", "the whole plant, not a square crop");
     await grid.locator("tbody tr").nth(1).locator("td").first().locator('img[alt="B1-C1"]').click();
