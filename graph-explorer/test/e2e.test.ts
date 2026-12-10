@@ -890,8 +890,9 @@ test("e2e: an experiment under Browse > Data files shows its 3D scans as a day-b
       { scan: "2_a", scanned: "so-b1", name: "Block 1", date: "2026-01-02T10:00:00Z", tops: [top("so-1", "B1-C1", "t3"), top("so-2", "B1-C2", "t4")] },
       { scan: "2_b", scanned: "so-b2", name: "Block 2", date: "2026-01-02T10:05:00Z", levels: { Treatment: "15C" }, tops: [top("so-3", "B2-C1", "t5")] },
     ].map((s) => ({ levels: { Treatment: "20C" }, ...s })) })));
-    await page.route("**/api/scans/content*", (r) => new URL(r.request().url()).searchParams.get("id")!.startsWith("v-")
-      ? r.fulfill({ status: 200, contentType: "application/octet-stream", body: Buffer.alloc(48) }) : r.fulfill({ status: 200, contentType: "image/png", body: png }));
+    const pictures: string[] = [];
+    await page.route("**/api/scans/content*", (r) => { const id = new URL(r.request().url()).searchParams.get("id")!; if (!id.startsWith("v-")) pictures.push(id); return id.startsWith("v-")
+      ? r.fulfill({ status: 200, contentType: "application/octet-stream", body: Buffer.alloc(48) }) : r.fulfill({ status: 200, contentType: "image/png", body: png }); });
     await page.route("**/api/open*", (r) => r.fulfill(json({ id: "so-1", type: "scientific_object", label: "B1-C1" })));
     await page.route("**/api/node-detail*", (r) => r.fulfill(json({ uri: "so-1", actions: [], relations: [{ label: "In experiments", field: "experiment", items: [{ id: "exp-1", type: "experiment", label: "Exp one", name: "B1-C1", groups: [] }] }] })));
     await page.route("**/api/photos?**", (r) => r.fulfill(json({ photos: [] })));
@@ -909,10 +910,10 @@ test("e2e: an experiment under Browse > Data files shows its 3D scans as a day-b
     assert.deepEqual(await grid.locator("tbody th").allInnerTexts(), ["2 Jan", "1 Jan"], "days down, newest first");
     assert.match(await grid.locator("tbody tr").nth(1).locator("td").nth(1).innerText(), /not scanned/, "Block 2 was not scanned on 1 Jan");
     assert.equal(await grid.locator("img").count(), 5, "one picture per plant per scan");
-    const width = async () => Math.round((await grid.locator(".scan-pic").first().boundingBox())!.width);
-    assert.equal(await width(), 90, "pictures are 90 px to start");
-    await page.locator("#detailBody input[data-pic-size]").evaluate((el: HTMLInputElement) => { el.value = "160"; el.dispatchEvent(new Event("input", { bubbles: true })); });
-    assert.equal(await width(), 160, "the Pictures slider sizes them");
+    const boxes = await grid.locator("tbody tr").first().locator("td").first().locator(".scan-pic").evaluateAll((els) => els.map((el) => el.getBoundingClientRect()).map((r) => ({ top: Math.round(r.top), w: Math.round(r.width) })));
+    assert.equal(new Set(boxes.map((b) => b.top)).size, 1, "a scan's plants share one row");
+    assert.ok(boxes.every((b) => b.w >= 64), "and are no smaller than 64 px");
+    assert.equal(await page.locator("#detailBody input[type=range]").count(), 0, "no size slider");
     assert.equal(await grid.locator("img").first().evaluate((el) => getComputedStyle(el).objectFit), "contain", "the whole plant, not a square crop");
     await grid.locator("tbody tr").nth(1).locator("td").first().locator('img[alt="B1-C1"]').click();
     const fs = page.locator(".scan-fs");
@@ -3336,6 +3337,70 @@ async function openStructuredExperiment(page: import("playwright").Page, base: s
   await idle(page);
   if (tab) { await page.locator(`button.dtab[data-dtab="${tab}"]`).click(); await idle(page); }
 }
+
+test("e2e: the scan grid loads its pictures top down, six at a time, so the first rows are usable first", async () => {
+  await withServerAndBrowser(async (base, page) => {
+    const json = (body: unknown) => ({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+    await page.route("**/api/datafiles*", (r) => r.fulfill(json(new URL(r.request().url()).searchParams.get("experiment") ? [] : [{ id: "cat-datafiles/exp-1", type: "category", label: "Exp one", hint: "15 files" }])));
+    const scan = (d: number) => ({ scan: d + "_a", scanned: "so-b1", name: "Block 1", date: `2026-01-0${d}T10:00:00Z`, tops: [1, 2, 3, 4, 5].map((n) => ({ plant: "so-" + n, name: "B1-C" + n, id: `t${d}-${n}` })) });
+    await page.route("**/api/scans/grid*", (r) => r.fulfill(json({ scans: [scan(1), scan(2), scan(3)] })));
+    const asked: string[] = [], held: (() => void)[] = [];
+    await page.route("**/api/scans/content*", (r) => { asked.push(new URL(r.request().url()).searchParams.get("id")!); held.push(() => r.fulfill({ status: 200, contentType: "image/png", body: png })); });
+    await page.goto(base + "/#browse");
+    await idle(page);
+    await page.click('.row[data-id="cat-data"] .row-open');
+    await page.click('.row[data-id="cat-datafiles"] .row-open');
+    await page.click('.row[data-id="cat-datafiles/exp-1"] .row-open');
+    await page.locator("#detailBody .scan-grid").waitFor();
+    await page.waitForTimeout(300); // what is asked for before any answer
+    assert.deepEqual(asked, ["t3-1", "t3-2", "t3-3", "t3-4", "t3-5", "t2-1"], "the newest day first, in reading order, six at a time");
+    held.splice(0).forEach((go) => go());
+    while (asked.length < 15) { held.splice(0).forEach((go) => go()); await page.waitForTimeout(50); }
+    held.splice(0).forEach((go) => go());
+    assert.deepEqual(asked.slice(6), ["t2-2", "t2-3", "t2-4", "t2-5", "t1-1", "t1-2", "t1-3", "t1-4", "t1-5"]);
+  });
+});
+
+test("e2e: in the scan grid a Ctrl+click or a box selects plants; Show growth then shows them", async () => {
+  await withServerAndBrowser(async (base, page) => {
+    const json = (body: unknown) => ({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+    await page.route("**/api/datafiles*", (r) => r.fulfill(json(new URL(r.request().url()).searchParams.get("experiment") ? [] : [{ id: "cat-datafiles/exp-1", type: "category", label: "Exp one", hint: "7 files" }])));
+    const top = (n: number, d: number) => ({ plant: "so-" + n, name: "B1-C" + n, id: `t${n}-${d}`, view: `v${n}-${d}` });
+    await page.route("**/api/scans/grid*", (r) => r.fulfill(json({ scans: [
+      { scan: "1_a", scanned: "so-b1", name: "Block 1", date: "2026-01-01T10:00:00Z", tops: [top(1, 1), top(2, 1), top(3, 1)] },
+      { scan: "2_a", scanned: "so-b1", name: "Block 1", date: "2026-01-02T10:00:00Z", tops: [top(1, 2), top(2, 2), top(3, 2)] },
+    ] })));
+    await page.route("**/api/scans/content*", (r) => r.fulfill({ status: 200, contentType: "image/png", body: png }));
+    await page.goto(base + "/#browse");
+    await idle(page);
+    await page.click('.row[data-id="cat-data"] .row-open');
+    await page.click('.row[data-id="cat-datafiles"] .row-open');
+    await page.click('.row[data-id="cat-datafiles/exp-1"] .row-open');
+    const grid = page.locator("#detailBody .scan-grid");
+    await grid.waitFor();
+    const selected = () => page.evaluate(() => [...selection.values()].map((v: any) => `${v.type} ${v.id} ${v.label}`).sort());
+    await grid.locator('img[alt="B1-C2"]').first().click({ modifiers: ["Control"] });
+    assert.deepEqual(await selected(), ["scientific_object so-2 B1-C2"], "Ctrl+click picks the plant, and opens nothing");
+    assert.equal(await page.locator(".scan-fs").count(), 0);
+    assert.equal(await grid.locator(".scan-pic.on").count(), 2, "the plant is marked on every scan");
+    await grid.locator('img[alt="B1-C2"]').first().click({ modifiers: ["Control"] });
+    assert.deepEqual(await selected(), [], "a second Ctrl+click drops it");
+    // a box from outside the pictures over the first row's B1-C1 and B1-C2
+    const a = (await grid.locator("tbody tr").first().locator('img[alt="B1-C1"]').boundingBox())!, b = (await grid.locator("tbody tr").first().locator('img[alt="B1-C2"]').boundingBox())!;
+    await page.mouse.move(a.x + 4, a.y - 6);
+    await page.mouse.down();
+    await page.mouse.move(b.x + b.width - 4, b.y + b.height - 4, { steps: 5 });
+    await page.mouse.up();
+    assert.deepEqual(await selected(), ["scientific_object so-1 B1-C1", "scientific_object so-2 B1-C2"]);
+    if (!(await page.locator("#showGrowthBtn").isVisible())) await page.click("#selButton");
+    await page.locator("#showGrowthBtn").click();
+    const strip = page.locator("#growthStrip");
+    await strip.locator(".growth-row").first().waitFor();
+    assert.deepEqual(await strip.locator(".growth-row th").allInnerTexts(), ["B1-C1", "B1-C2"]);
+  });
+});
 
 test("e2e: Show growth: picked plants, levels or a factor show one row per plant with its pictures from oldest to newest scan, in the charts' groups; a picture opens that scan in 3D", async () => {
   await withServerAndBrowser(async (base, page) => {

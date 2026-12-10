@@ -356,16 +356,18 @@ body:not([data-view="browse"]) #graphPane { display: none; }
 .scan-grid th { font-size: 12px; font-weight: 600; color: var(--ink-muted); text-align: left; white-space: nowrap; padding: 2px 4px; }
 .scan-grid tbody th { position: sticky; left: 0; background: var(--surface); z-index: 1; }
 .scan-grid td { vertical-align: top; }
-/* The grid fills the width; a cell's plants wrap inside its column at the Pictures size (--pic). The strip keeps its own size. */
-.scan-grid:not(.growth) { width: 100%; table-layout: fixed; min-width: calc(110px + var(--cols, 1) * (var(--pic, 90px) + 24px)); }
-.scan-grid:not(.growth) th:first-child { width: 110px; }
+/* The grid fills the width; a scan's plants share one row and grow with it (up to 200 px), wrapping only below 64 px. */
+.scan-grid:not(.growth) { width: 100%; table-layout: fixed; min-width: calc(60px + var(--cols, 1) * 90px); }
+.scan-grid:not(.growth) th:first-child { width: 60px; }
+.scan-grid:not(.growth) tbody th { white-space: normal; line-height: 1.25; }
+.scan-grid tbody th small { display: block; font-weight: 400; }
 .scan-cell { display: flex; flex-wrap: wrap; gap: 3px; padding: 4px; border: 1px solid var(--border); border-radius: 8px; background: #fff; }
 .scan-cell + .scan-cell { margin-top: 4px; }
-.scan-pic { padding: 0; border: 0; background: #111; border-radius: 3px; cursor: pointer; width: var(--pic, 90px); height: var(--pic, 90px); }
+.scan-pic { padding: 0; border: 0; background: #111; border-radius: 3px; cursor: pointer; flex: 1 1 0; min-width: 64px; max-width: 200px; aspect-ratio: 1; }
+.scan-pic.on { outline: 3px solid var(--accent); outline-offset: -3px; }
 .scan-pic img { width: 100%; height: 100%; object-fit: contain; border-radius: 3px; display: block; }
 .scan-pic:hover, .scan-pic:focus-visible { outline: 2px solid var(--accent); }
 .scan-cell small { flex-basis: 100%; font-size: 11px; color: var(--ink-muted); }
-.scan-sort input[type="range"] { vertical-align: middle; width: 120px; }
 .scan-miss { font-size: 11px; color: var(--ink-muted); text-align: center; border: 1px dashed var(--border); border-radius: 8px; min-width: 120px; vertical-align: middle !important; }
 .file-thumb { width: 28px; height: 20px; object-fit: cover; border-radius: 3px; vertical-align: middle; margin-right: 8px; }
 .photo-fs .photo-nav { position: absolute; top: 50%; transform: translateY(-50%); font-size: 34px; line-height: 1; padding: 8px 14px; color: #fff; background: rgba(0, 0, 0, .45); border: 0; border-radius: 8px; cursor: pointer; }
@@ -2906,9 +2908,9 @@ function renderDetail() {
 
   // A category page of a type with an explainer (TYPE_INFO) shows it above the usual message.
   const info = p.type === "category" ? typeInfoHtml(TYPE_FOR_CATEGORY[p.id]) : "";
-  if (selection.size === 0) {
-    // An experiment opened under Data files shows its 3D scans here (filled in by loadScanGrid).
-    const grid = p.id.startsWith("cat-datafiles/") && p.id !== "cat-datafiles/none" ? `<div data-scan-grid></div>` : "";
+  // An experiment opened under Data files shows its 3D scans here (filled in by loadScanGrid), also while plants are picked in it.
+  const grid = p.id.startsWith("cat-datafiles/") && p.id !== "cat-datafiles/none" ? `<div data-scan-grid></div>` : "";
+  if (selection.size === 0 || grid) {
     els.detailBody.innerHTML = info + grid + `<div class="detail-empty">Select a row, or click the green &rsaquo; arrow to open one, to see its connections here.</div>`;
     if (grid) loadScanGrid(els.detailBody.querySelector("[data-scan-grid]"), p.id.slice("cat-datafiles/".length));
     wireTypeInfo(els.detailBody);
@@ -3286,8 +3288,16 @@ document.addEventListener("click", ev => {
 }
 
 // Show growth: the picked plants' pictures on every scan date (openGrowthStrip). Needs no variable, only plants, levels or a factor.
-const growthButtonHtml = (grid) => (grid && grid.plan.rows.length ? `<button class="btn" id="showGrowthBtn">Show growth</button>` : "");
-document.addEventListener("click", ev => { if (ev.target.closest("#showGrowthBtn")) { const g = chartableSelection(); if (g) openGrowthStrip(g); } });
+// Outside an experiment's page (Browse > Data files) the picked plants of the experiment open there form one group.
+function growthContext() {
+  const g = chartableSelection();
+  if (g) return g.plan.rows.length ? g : null;
+  const p = currentPane(), plants = [...selection.values()].filter(v => v.type === "scientific_object");
+  if (!p?.id.startsWith("cat-datafiles/") || p.id === "cat-datafiles/none" || !plants.length) return null;
+  return { experiment: p.id.slice("cat-datafiles/".length), st: null, plan: { rows: [{ kind: "plants", charts: [{ plantIds: plants.map(v => v.id) }] }] }, names: new Map(plants.map(v => [v.id, v.label])) };
+}
+const growthButtonHtml = () => (growthContext() ? `<button class="btn" id="showGrowthBtn">Show growth</button>` : "");
+document.addEventListener("click", ev => { if (ev.target.closest("#showGrowthBtn")) { const g = growthContext(); if (g) openGrowthStrip(g); } });
 
 function gridButtonHtml(grid) {
   if (!grid || (!grid.plan.variables.length && !grid.plan.rows.length)) return "";
@@ -5567,7 +5577,7 @@ function renderActionbar() {
         <span class="selection-names">${twice.map(v => `${escapeHtml(v.label)} is picked in ${escapeHtml(where(v))}`).join("; ")}</span></div>
       <div class="selection-summary link-why">Only charts are available while a plant is picked twice. Remove the extra picks to get the usual actions back.</div>
       ${gridButtonHtml(grid)}
-      ${growthButtonHtml(grid)}
+      ${growthButtonHtml()}
       <button class="btn primary" id="dropExtraBtn">Remove extra picks</button>
     `;
     document.getElementById("dropExtraBtn").addEventListener("click", dropExtraPicks);
@@ -5593,7 +5603,7 @@ function renderActionbar() {
     ${canLink && !plan.roles && !plan.profiles ? `<button class="btn primary" id="linkSelectionBtn">${escapeHtml(linkSelectionLabel())}</button>` : ""}
     ${canLink && !plan.noUnlink ? `<button class="btn ghost" id="unlinkSelectionBtn">Unlink selection</button>` : ""}
     ${gridButtonHtml(grid)}
-    ${growthButtonHtml(grid)}
+    ${growthButtonHtml()}
     <div class="newmenu" id="newMenu">
       <button class="btn primary" id="newBtn">+ New</button>
       <div class="newmenu-list" id="newList"></div>
@@ -6023,6 +6033,12 @@ const chipItemOf = c => findItemById(c.dataset.openid) || { id: c.dataset.openid
         const r = c.getBoundingClientRect();
         return r.right > bx.left && r.left < bx.right && r.bottom > bx.top && r.top < bx.bottom;
       }).map(chipItemOf);
+      // …and so are the plants of the scan grid's pictures.
+      const picHits = [...new Map([...document.querySelectorAll(".scan-pic[data-plant]")].filter(el => {
+        const r = el.getBoundingClientRect();
+        return r.right > bx.left && r.left < bx.right && r.bottom > bx.top && r.top < bx.bottom;
+      }).map(scanPicItem).map(i => [i.id, i])).values()];
+      chipHits.push(...picHits);
       if (hit.length || chipHits.length) {
         const items = [...hit.flatMap(id => { const found = addressableItems.get(id); return found ? expandForSelection(found) : []; }), ...chipHits];
         if (alt) items.forEach(m => selection.delete(m.id));
