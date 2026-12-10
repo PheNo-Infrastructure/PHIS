@@ -3877,7 +3877,7 @@ function openChartGrid(restore) {
 
 function renderNodeDetail(focusNode, { local } = { local: false }) {
   const node = NODE_DETAIL[focusNode.id] || null;
-  const label = focusNode.label;
+  const label = node?.extra?.filename || focusNode.label; // a file row adds its object; its page is the file
   const type = focusNode.type;
 
   let html = "";

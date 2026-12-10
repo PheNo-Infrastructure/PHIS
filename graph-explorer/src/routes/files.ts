@@ -21,6 +21,8 @@ async function experimentGroups() {
 // An experiment's files, each named with the object it is on (none when it is on the experiment itself). Its 3D scans are not
 // rows: the page shows them as a grid of pictures (/api/scans/grid), so here are only its other files and photos.
 async function filesIn(experiment: string) {
+  // ponytail: PHIS has no "no experiment" filter on /core/datafiles, so Not in an experiment reads every file (only when that row
+  // is opened). Past tens of thousands of files, cache it per account (accountKey) for a few minutes.
   const rows = experiment === NONE
     ? (await dataFiles("")).filter((f) => !f.provenance?.experiments?.length).map((f) => ({ id: f.uri, type: "data_file", label: f.filename }))
     : (await otherFiles(experiment, null, true)).map((f) => ({ id: f.id, type: "data_file", label: f.targetName ? `${f.name} · ${f.targetName}` : f.name }));

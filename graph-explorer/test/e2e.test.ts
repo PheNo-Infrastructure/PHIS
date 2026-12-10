@@ -858,7 +858,7 @@ test("e2e: Browse > Data files lists one row per experiment and opens one experi
       return r.fulfill(json(exp ? [{ id: "f-1", type: "data_file", label: "a.ply · B1" }, { id: "f-2", type: "data_file", label: "b.xlsx" }]
         : [{ id: "cat-datafiles/exp-1", type: "category", label: "Exp one", hint: "2 files" }, { id: "cat-datafiles/none", type: "category", label: "Not in an experiment", hint: "files with no experiment" }]));
     });
-    await page.route("**/api/node-detail?type=data_file*", (r) => r.fulfill(json({ uri: "f-1", actions: [], facts: [{ label: "Kind", value: "raw file (.ply)" }], relations: [] })));
+    await page.route("**/api/node-detail?type=data_file*", (r) => r.fulfill(json({ uri: "f-1", actions: [], facts: [{ label: "Kind", value: "raw file (.ply)" }], relations: [], extra: { filename: "a.ply" } })));
     await page.route("**/api/scans/grid*", (r) => r.fulfill(json({ scans: [] })));
     await page.goto(base + "/#browse");
     await idle(page);
@@ -873,7 +873,7 @@ test("e2e: Browse > Data files lists one row per experiment and opens one experi
     assert.match(await page.locator("#rowlist").innerText(), /a\.ply · B1[\s\S]*b\.xlsx/);
     await page.click('.row[data-id="f-1"] .row-open');
     await idle(page);
-    assert.equal((await page.locator("#selfChip").innerText()).trim(), "a.ply · B1", "the file opens on its own page");
+    assert.equal((await page.locator("#selfChip").innerText()).trim(), "a.ply", "the file opens on its own page, titled by its name alone (the row adds its object)");
   });
 });
 
