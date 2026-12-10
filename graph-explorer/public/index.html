@@ -367,7 +367,8 @@ body:not([data-view="browse"]) #graphPane { display: none; }
 .scan-pics, .scan-plants { display: grid; grid-template-columns: repeat(var(--n, 5), minmax(0, 1fr)); gap: 3px; }
 .scan-plants { padding: 0 5px; margin-top: 3px; } /* over the cell's pictures: its padding and border */
 .scan-plant { font: inherit; font-size: 10px; font-weight: 400; padding: 1px 0; border: 0; border-radius: 3px; background: var(--surface-2, #eef2f6); color: var(--ink-muted); cursor: pointer; overflow: hidden; text-overflow: ellipsis; }
-.scan-blk { font: inherit; font-weight: 600; padding: 1px 4px; margin-left: -4px; border: 0; border-radius: 4px; background: none; color: inherit; cursor: pointer; }
+.scan-grid:not(.growth) thead th:not(:first-child) { text-align: center; }
+.scan-blk { font: inherit; font-weight: 600; padding: 1px 4px; border: 0; border-radius: 4px; background: none; color: inherit; cursor: pointer; }
 .scan-plant:hover, .scan-blk:hover { background: color-mix(in srgb, var(--accent) 15%, transparent); }
 .scan-plant.on, .scan-blk.on { background: var(--accent); color: #fff; }
 .scan-gap { aspect-ratio: 1; border: 1px dashed var(--border); border-radius: 3px; }
@@ -1814,7 +1815,7 @@ function renderSearchRows() {
     all.addEventListener("click", () => {
       items.forEach(it => selection.set(it.id, it));
       anchorId = null;
-      refreshLeftPane(); renderDetail(); renderActionbar();
+      refreshLeftPane(); renderDetailAfterPick(); renderActionbar();
     });
     els.paneCount.appendChild(all);
   }
@@ -3266,7 +3267,7 @@ function chartAllObjects() {
   if (!vars.length) vars = st.variables.map(v => ({ id: v.id, type: "variable", label: v.label }));
   selection = new Map([...vars, ...allObjects(st).map(x => ({ id: x.id, type: "scientific_object", label: x.label, vias: ["#all"] }))].map(i => [i.id, i]));
   anchorId = null;
-  refreshLeftPane(); renderDetail(); renderActionbar();
+  refreshLeftPane(); renderDetailAfterPick(); renderActionbar();
   openChartGrid();
 }
 document.addEventListener("click", ev => { if (ev.target.closest("#chartAllBtn, .go-all")) chartAllObjects(); });
@@ -4591,7 +4592,13 @@ function togglePlantVia(item, via) {
   }
 }
 
-function hxAfterPick() { refreshLeftPane(); renderDetail(); renderActionbar(); }
+// After the selection changed: a page with a scan grid marks its pictures in place (drawing it again would read every
+// picture again); any other page is drawn again.
+function renderDetailAfterPick() {
+  const grids = [...document.querySelectorAll("#detailBody .scan-host")].filter(h => h.scanMark);
+  if (grids.length) grids.forEach(h => h.scanMark()); else renderDetail();
+}
+function hxAfterPick() { refreshLeftPane(); renderDetailAfterPick(); renderActionbar(); }
 
 // ctrl toggles one thing; shift picks the range, in reading order, between the anchor and this one
 // among things of the same kind in the same factor box (anything else falls back to ctrl).
@@ -5809,7 +5816,7 @@ function selItemEl(item) {
   div.querySelector(".sel-open").addEventListener("click", () => item.type === "category" ? navigateTo([...path, item]) : openRelatedNode(item));
   div.querySelector(".sel-remove").addEventListener("click", () => {
     selection.delete(item.id);
-    refreshLeftPane(); renderDetail(); renderActionbar();
+    refreshLeftPane(); renderDetailAfterPick(); renderActionbar();
   });
   return div;
 }
@@ -5839,7 +5846,7 @@ function renderSelectionList() {
     });
     head.querySelector(".sel-remove").addEventListener("click", () => {
       group.forEach(it => selection.delete(it.id));
-      refreshLeftPane(); renderDetail(); renderActionbar();
+      refreshLeftPane(); renderDetailAfterPick(); renderActionbar();
     });
     els.selList.appendChild(head);
     if (open) group.forEach(item => els.selList.appendChild(selItemEl(item)));
@@ -6057,7 +6064,7 @@ const chipItemOf = c => findItemById(c.dataset.openid) || { id: c.dataset.openid
         if (alt) items.forEach(m => selection.delete(m.id));
         else { if (mod !== "ctrl" && mod !== "shift") selection = new Map(); items.forEach(m => selection.set(m.id, m)); }
         if (hit.length) anchorId = hit[hit.length - 1];
-        refreshLeftPane(); renderDetail(); renderActionbar();
+        refreshLeftPane(); renderDetailAfterPick(); renderActionbar();
       }
     }
     removeBox();

@@ -680,6 +680,8 @@ async function loadScanGrid(at, experiment, owner = null) {
       }).join("")}</tr>`).join("")}</tbody></table></div>`;
     at.style.setProperty("--cols", String(blocks.length));
     at.style.setProperty("--n", String(n));
+    at.classList.add("scan-host");
+    at.scanMark = mark; // the page marks picks in place (renderDetailAfterPick)
     mark();
     loadPicturesInOrder(at);
     at.querySelectorAll("select[data-sort]").forEach((sel) => sel.addEventListener("change", () => { saveScanSort({ [sel.dataset.sort]: sel.value }); draw(); }));

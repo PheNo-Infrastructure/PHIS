@@ -3451,6 +3451,7 @@ test("e2e: in the scan grid a block's name and its plants' labels head its colum
     await grid.locator("thead .scan-blk").click({ modifiers: ["Control"] });
     assert.deepEqual(await selected(), ["scientific_object so-b1 Block 1"]);
     assert.equal(await on(), 5, "every picture of the block is marked");
+    await grid.locator("img").first().evaluate((el) => { (el as any).kept = true; }); // picking and clearing mark the pictures in place: none is read again
     await grid.locator("tbody th").first().click(); // a plain click on something that can't be picked empties the selection
     assert.deepEqual(await selected(), []);
     assert.equal(await on(), 0);
@@ -3468,6 +3469,9 @@ test("e2e: in the scan grid a block's name and its plants' labels head its colum
     await page.mouse.move(b.x + b.width - 4, b.y + b.height - 4, { steps: 5 });
     await page.mouse.up();
     assert.deepEqual(await selected(), ["data_file t1-2 B1-C1 · 2 Jan 2026", "data_file t2-2 B1-C2 · 2 Jan 2026"]);
+    assert.equal(await grid.locator("img").first().evaluate((el) => (el as any).kept), true, "the grid was not drawn again");
+    const centre = await grid.locator("thead th").nth(1).evaluate((th) => { const a = th.getBoundingClientRect(), b = th.querySelector(".scan-blk")!.getBoundingClientRect(); return Math.abs((a.left + a.right) / 2 - (b.left + b.right) / 2); });
+    assert.ok(centre < 3, `the block's name is centred over its column (off by ${centre})`);
     if (!(await page.locator("#showGrowthBtn").isVisible())) await page.click("#selButton");
     await page.locator("#showGrowthBtn").click();
     const strip = page.locator("#growthStrip");
