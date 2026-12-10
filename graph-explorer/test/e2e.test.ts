@@ -3476,13 +3476,43 @@ test("e2e: in the scan grid a block's name and its plants' labels head its colum
     await page.locator("#showGrowthBtn").click();
     const strip = page.locator("#growthStrip");
     await strip.locator(".growth-row").first().waitFor();
-    assert.deepEqual(await strip.locator(".growth-row th").allInnerTexts(), ["B1-C1", "B1-C2"], "the pictures' plants");
+    assert.deepEqual(await strip.locator(".growth-row .growth-name").allInnerTexts(), ["B1-C1", "B1-C2"], "the pictures' plants");
+    assert.deepEqual(await strip.locator(".growth-row").first().locator(".growth-date").allInnerTexts(), ["2 Jan"], "only the scans picked");
+    const big = await strip.locator(".growth-pic").first().evaluate((el) => el.getBoundingClientRect().width);
+    assert.ok(big > 200, `two pictures fill the window (${big} px wide)`);
     await page.keyboard.press("Escape");
     await strip.waitFor({ state: "hidden" });
     await grid.locator("thead .scan-blk").click({ modifiers: ["Control"] });
     await page.locator("#showGrowthBtn").click();
     await strip.locator(".growth-row").first().waitFor();
-    assert.deepEqual(await strip.locator(".growth-row th").allInnerTexts(), ["B1-C1", "B1-C2", "B1-C3"], "a block: its plants");
+    assert.deepEqual(await strip.locator(".growth-row .growth-name").allInnerTexts(), ["B1-C1", "B1-C2", "B1-C3"], "a block: its plants");
+    assert.deepEqual(await strip.locator(".growth-row").first().locator(".growth-date").allInnerTexts(), ["1 Jan", "2 Jan"], "on every date");
+  });
+});
+
+test("e2e: Show growth of one plant on many dates wraps them onto lines so the pictures fill the window", async () => {
+  await withServerAndBrowser(async (base, page) => {
+    const json = (body: unknown) => ({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+    await page.route("**/api/datafiles*", (r) => r.fulfill(json(new URL(r.request().url()).searchParams.get("experiment") ? [] : [{ id: "cat-datafiles/exp-1", type: "category", label: "Exp one", hint: "12 files" }])));
+    await page.route("**/api/scans/grid*", (r) => r.fulfill(json({ scans: Array.from({ length: 12 }, (_, d) => ({ scan: `${d}_a`, scanned: "so-b1", name: "Block 1", date: `2026-01-${String(d + 1).padStart(2, "0")}T10:00:00Z`, tops: [{ plant: "so-1", name: "B1-C1", id: "t" + d, view: "v" + d }] })) })));
+    await page.route("**/api/scans/content*", (r) => r.fulfill({ status: 200, contentType: "image/png", body: png }));
+    await page.setViewportSize({ width: 1600, height: 900 });
+    await page.goto(base + "/#browse");
+    await idle(page);
+    await page.click('.row[data-id="cat-data"] .row-open');
+    await page.click('.row[data-id="cat-datafiles"] .row-open');
+    await page.click('.row[data-id="cat-datafiles/exp-1"] .row-open');
+    await page.locator("#detailBody thead .scan-plant").click({ modifiers: ["Control"] });
+    if (!(await page.locator("#showGrowthBtn").isVisible())) await page.click("#selButton");
+    await page.locator("#showGrowthBtn").click();
+    const pics = page.locator("#growthStrip .growth-pic");
+    await pics.first().waitFor();
+    const boxes = await pics.evaluateAll((els) => els.map((el) => el.getBoundingClientRect()).map((r) => ({ top: Math.round(r.top), w: Math.round(r.width) })));
+    assert.equal(boxes.length, 12);
+    assert.ok(new Set(boxes.map((b) => b.top)).size > 1, "the dates wrap onto more than one line");
+    assert.ok(boxes[0].w > 180, `and the pictures are big (${boxes[0].w} px; 12 across would be about 115)`);
+    assert.deepEqual(await page.locator("#growthStrip .growth-date").first().innerText(), "1 Jan", "each picture names its date");
   });
 });
 
@@ -3506,8 +3536,8 @@ test("e2e: Show growth: picked plants, levels or a factor show one row per plant
     await strip.locator(".growth-row").first().waitFor();
     assert.deepEqual(asked, ["exp-1"]);
     assert.deepEqual(await strip.locator(".growth-group-title").allInnerTexts(), ["GroupID: 1", "GroupID: 2"], "the charts' groups");
-    assert.deepEqual(await strip.locator(".growth-row th").allInnerTexts(), ["PB001", "PB002", "PB003"]);
-    assert.deepEqual(await strip.locator(".growth-days").first().locator("th").allInnerTexts().then((t) => t.map((x) => x.trim())), ["", "1 Jan", "2 Jan"], "oldest first: growth reads left to right");
+    assert.deepEqual(await strip.locator(".growth-row .growth-name").allInnerTexts(), ["PB001", "PB002", "PB003"]);
+    assert.deepEqual(await strip.locator(".growth-row").first().locator(".growth-date").allInnerTexts(), ["1 Jan", "2 Jan"], "oldest first: growth reads left to right");
     assert.equal(await strip.locator(".growth-row").nth(1).locator(".growth-miss").count(), 1, "PB002 was not scanned on 2 Jan");
     await strip.locator(".growth-row").first().locator("img").nth(1).click();
     const fs = page.locator(".scan-fs");

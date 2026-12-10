@@ -343,14 +343,19 @@ body:not([data-view="browse"]) #graphPane { display: none; }
 .photo-fs .photo-cap { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); color: #fff; background: rgba(0, 0, 0, .6); padding: 4px 14px; border-radius: 99px; font-size: 13px; white-space: nowrap; }
 .photo-fs .photo-close { position: absolute; top: 12px; right: 12px; }
 .scan-grid-wrap { overflow-x: auto; padding: 2px; }
-.growth-dialog { --cols: 3; }
+.growth-dialog { width: 96vw; }
 .growth-head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 8px; }
 .growth-head .growth-close { margin-left: auto; }
 .growth-group-title { font-size: 13px; font-weight: 600; margin: 10px 0 2px; }
-.growth .growth-pic { padding: 0; border: 0; background: #111; border-radius: 4px; cursor: pointer; display: block; }
-.growth .growth-pic img { width: 90px; height: 90px; object-fit: contain; border-radius: 4px; display: block; }
-.growth .growth-pic:hover, .growth .growth-pic:focus-visible { outline: 2px solid var(--accent); }
-.growth .growth-miss { width: 90px; text-align: center; color: var(--ink-faint); }
+.growth-row { display: flex; align-items: flex-start; gap: 10px; margin: 4px 0; }
+.growth-name { font-size: 12px; font-weight: 600; color: var(--ink-muted); white-space: nowrap; padding-top: 4px; min-width: var(--gname, 0); }
+.growth-cells { display: grid; grid-template-columns: repeat(var(--gcols, 12), var(--pic, 90px)); gap: 6px; }
+.growth-cell { display: flex; flex-direction: column; align-items: center; }
+.growth-date { font-size: 11px; color: var(--ink-muted); line-height: 16px; }
+.growth-pic { padding: 0; border: 0; background: #111; border-radius: 4px; cursor: pointer; display: block; }
+.growth-pic img { width: var(--pic, 90px); height: var(--pic, 90px); object-fit: contain; border-radius: 4px; display: block; }
+.growth-pic:hover, .growth-pic:focus-visible { outline: 2px solid var(--accent); }
+.growth-miss { width: var(--pic, 90px); height: var(--pic, 90px); display: grid; place-items: center; color: var(--ink-faint); border: 1px dashed var(--border); border-radius: 4px; box-sizing: border-box; }
 .scan-sort { display: flex; gap: 14px; flex-wrap: wrap; font-size: 13px; margin: 4px 0; }
 .scan-grid thead th small { font-weight: 400; }
 .files-tab:not(:has(.rel-group))::after { content: "PHIS holds no data files in this experiment."; color: var(--ink-muted); font-size: 13px; }
@@ -3306,7 +3311,9 @@ function growthContext() {
   // in Browse > Data files: picked plants, a picked block's plants and a picked picture's plant
   const p = currentPane(), plants = [...new Map([...selection.values()].flatMap(v => v.type === "data_file" && v.plant ? [{ id: v.plant, label: v.plantName }] : v.type === "scientific_object" ? v.plants ?? [v] : []).map(v => [v.id, v])).values()];
   if (!p?.id.startsWith("cat-datafiles/") || p.id === "cat-datafiles/none" || !plants.length) return null;
-  return { experiment: p.id.slice("cat-datafiles/".length), st: null, plan: { rows: [{ kind: "plants", charts: [{ plantIds: plants.map(v => v.id) }] }] }, names: new Map(plants.map(v => [v.id, v.label])) };
+  const picks = [...selection.values()], pictures = picks.filter(v => v.type === "data_file" && v.scan);
+  const onlyScans = pictures.length === picks.length ? new Set(pictures.map(v => v.scan)) : null; // pictures alone: just their scans
+  return { experiment: p.id.slice("cat-datafiles/".length), st: null, plan: { rows: [{ kind: "plants", charts: [{ plantIds: plants.map(v => v.id) }] }] }, names: new Map(plants.map(v => [v.id, v.label])), onlyScans };
 }
 const growthButtonHtml = () => (growthContext() ? `<button class="btn" id="showGrowthBtn">Show growth</button>` : "");
 document.addEventListener("click", ev => { if (ev.target.closest("#showGrowthBtn")) { const g = growthContext(); if (g) openGrowthStrip(g); } });

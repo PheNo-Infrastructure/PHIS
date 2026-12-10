@@ -619,7 +619,7 @@ function scanObjectItem(exp, id, name) {
 // A grid picture as the selection holds it: that one scan of the plant (its picture's file), knowing its plant (Show growth).
 function scanPicItem(el) {
   const plant = scanObjectItem(el.dataset.exp, el.dataset.plant, el.dataset.name);
-  return { id: el.dataset.file, type: "data_file", label: el.dataset.label, plant: plant.id, plantName: plant.label };
+  return { id: el.dataset.file, type: "data_file", label: el.dataset.label, plant: plant.id, plantName: plant.label, scan: el.dataset.scan, view: el.dataset.view || null, exp: el.dataset.exp };
 }
 // How the grid is ordered, remembered in this browser: days newest or oldest first; objects by name or by a factor's level.
 const SCAN_SORT_KEY = "ge.scanSort";
@@ -650,7 +650,7 @@ async function loadScanGrid(at, experiment, owner = null) {
       const ti = s.tops.findIndex((t) => t.plant === plant), t = s.tops[ti];
       if (!t) return `<span class="scan-gap" title="${escapeHtml(name)} wasn't scanned then"></span>`;
       const label = `${t.name} · ${new Date(s.date).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}`;
-      return `<button type="button" class="scan-pic" data-i="${scans.indexOf(s)}" data-t="${ti}" data-plant="${escapeHtml(t.plant)}" data-block="${escapeHtml(s.scanned)}" data-file="${escapeHtml(t.id)}" data-name="${escapeHtml(t.name)}" data-label="${escapeHtml(label)}" data-exp="${escapeHtml(experiment)}" title="${escapeHtml(label)}: open its 3D view (Ctrl+click to pick this picture)"><img alt="${escapeHtml(t.name)}" data-src="api/scans/content?id=${encodeURIComponent(t.id)}"></button>`;
+      return `<button type="button" class="scan-pic" data-i="${scans.indexOf(s)}" data-t="${ti}" data-plant="${escapeHtml(t.plant)}" data-block="${escapeHtml(s.scanned)}" data-file="${escapeHtml(t.id)}" data-scan="${escapeHtml(s.scan)}" data-view="${escapeHtml(t.view ?? "")}" data-name="${escapeHtml(t.name)}" data-label="${escapeHtml(label)}" data-exp="${escapeHtml(experiment)}" title="${escapeHtml(label)}: open its 3D view (Ctrl+click to pick this picture)"><img alt="${escapeHtml(t.name)}" data-src="api/scans/content?id=${encodeURIComponent(t.id)}"></button>`;
     }).join("")}</div>
     <small>${new Date(s.date).toLocaleTimeString("en-GB", { timeStyle: "short" })} · ${s.tops.length} ${s.tops.length === 1 ? "plant" : "plants"}</small></div>`;
   const head = (b) => `<th><button type="button" class="scan-blk" data-block="${escapeHtml(b.scanned)}" title="${escapeHtml(b.name)}: open it (Ctrl+click to pick the whole block)">${escapeHtml(b.name)}</button>${level(b) ? `<br><small>${escapeHtml(level(b))}</small>` : ""}
@@ -735,7 +735,8 @@ async function openGrowthStrip(grid) {
   const names = grid.st ? new Map(allObjects(grid.st).map((o) => [o.id, o.label])) : grid.names;
   const dayOf = (s) => new Date(s.date).toLocaleDateString("sv-SE");
   const shots = new Map(); // plant -> day -> the day's last shot
-  for (const s of [...scans].sort((a, b) => a.date.localeCompare(b.date))) for (const t of s.tops) {
+  // picked pictures alone: only their scans; a picked plant or block: every scan of it
+  for (const s of [...scans].sort((a, b) => a.date.localeCompare(b.date))) for (const t of grid.onlyScans && !grid.onlyScans.has(s.scan) ? [] : s.tops) {
     const id = groups.flatMap((g) => g.plants).find((p) => sameId(p, t.plant));
     if (id) (shots.get(id) ?? shots.set(id, new Map()).get(id)).set(dayOf(s), { s, t });
   }
@@ -745,16 +746,36 @@ async function openGrowthStrip(grid) {
   const manyYears = new Set(days.map((d) => d.slice(0, 4))).size > 1;
   const dayName = (d) => new Date(d + "T12:00").toLocaleDateString("en-GB", { day: "numeric", month: "short", ...(manyYears ? { year: "numeric" } : {}) });
   const picked = [];
+  // a row per plant: its pictures oldest first, each with its date, wrapping onto as many lines as make them biggest (fit)
   dlg.querySelector(".growth-body").innerHTML = !days.length ? "" : groups.map((g) => `<div class="growth-group-title">${escapeHtml(g.title)}</div>
-    <div class="scan-grid-wrap"><table class="scan-grid growth"><thead><tr class="growth-days"><th></th>${days.map((d) => `<th>${dayName(d)}</th>`).join("")}</tr></thead>
-    <tbody>${g.plants.map((p) => `<tr class="growth-row"><th>${escapeHtml(names.get(p) ?? p)}</th>${days.map((d) => {
+    ${g.plants.map((p) => `<div class="growth-row"><div class="growth-name">${escapeHtml(names.get(p) ?? p)}</div><div class="growth-cells">${days.map((d) => {
       const shot = shots.get(p)?.get(d);
-      if (!shot) return `<td class="growth-miss">–</td>`;
+      if (!shot) return `<div class="growth-cell"><span class="growth-miss">–</span><span class="growth-date">${dayName(d)}</span></div>`;
       picked.push({ ...shot, name: names.get(p) ?? shot.t.name });
-      return `<td><button type="button" class="growth-pic" data-k="${picked.length - 1}" title="${escapeHtml(shot.t.name)}, ${dayName(d)}: see it in 3D"><img alt="${escapeHtml(shot.t.name)}" data-src="api/scans/content?id=${encodeURIComponent(shot.t.id)}"></button></td>`;
-    }).join("")}</tr>`).join("")}</tbody></table></div>`).join("");
-  loadPicturesInOrder(dlg.querySelector(".growth-body"));
-  dlg.querySelector(".growth-body").addEventListener("click", (e) => {
+      return `<div class="growth-cell"><button type="button" class="growth-pic" data-k="${picked.length - 1}" title="${escapeHtml(shot.t.name)}, ${dayName(d)}: see it in 3D"><img alt="${escapeHtml(shot.t.name)}" data-src="api/scans/content?id=${encodeURIComponent(shot.t.id)}"></button><span class="growth-date">${dayName(d)}</span></div>`;
+    }).join("")}</div></div>`).join("")}`).join("");
+  // the pictures as big as the window allows: each plant's dates on k lines, k chosen so they come out biggest (no smaller
+  // than 60 px; past that it scrolls)
+  const body = dlg.querySelector(".growth-body"), rows = body.querySelectorAll(".growth-row").length;
+  let lastWidth = 0;
+  const fit = () => {
+    if (!dlg.isConnected || !days.length || dlg.clientWidth === lastWidth) return;
+    lastWidth = dlg.clientWidth;
+    const name = Math.max(0, ...[...body.querySelectorAll(".growth-name")].map((el) => el.scrollWidth)) + 16;
+    const width = dlg.clientWidth - 40 - name, height = window.innerHeight * 0.94 - 90 - groups.length * 30;
+    let best = { size: 0, cols: days.length };
+    for (let k = 1; k <= days.length; k++) {
+      const cols = Math.ceil(days.length / k), size = Math.min(width / cols - 6, height / (rows * k) - 22, 480);
+      if (size > best.size) best = { size, cols };
+    }
+    body.style.setProperty("--pic", `${Math.max(60, Math.floor(best.size))}px`);
+    body.style.setProperty("--gcols", String(best.cols));
+    body.style.setProperty("--gname", `${name - 10}px`); // every plant's pictures start at one place
+  };
+  fit();
+  new ResizeObserver(fit).observe(dlg);
+  loadPicturesInOrder(body);
+  body.addEventListener("click", (e) => {
     const b = e.target.closest(".growth-pic");
     if (!b) return;
     const { s, t, name } = picked[b.dataset.k];
