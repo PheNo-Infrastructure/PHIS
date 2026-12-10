@@ -69,7 +69,7 @@ const WIRED_ROUTES: Array<{ path: string; type: string }> = [
   { path: "/api/methods", type: "method" },
   { path: "/api/units", type: "unit" },
   { path: "/api/germplasm", type: "germplasm" },
-  { path: "/api/datafiles", type: "data_file" },
+  { path: "/api/datafiles", type: "category" }, // one row per experiment; its files load when opened
   { path: "/api/provenances", type: "provenance" },
   { path: "/api/events", type: "event" },
   { path: "/api/documents", type: "document" },

@@ -1,6 +1,6 @@
 # Every data file in the portal
 
-Status: design, waiting for the owner's approval (2026-12-10). Nothing built.
+Status: approved and built 2026-12-10 on `graph-explorer/data-files`; checked live on phis-test with throwaway files (removed). Not merged.
 
 ## Why
 
@@ -73,7 +73,8 @@ Opened from Browse and from the files lists. Same layout as other pages:
 
 - One row per experiment, with its file count (`GET /core/datafiles/count?experiments=`); one more row, "Not in an
   experiment", for files with no experiment.
-- Opening one loads all its files (no 500 cap), each row with name and object. Browse's own search finds them.
+- Opening one loads all its files (no 500 cap), each row with name and object. Search does not cover data files (it never
+  did); a file is reached through its experiment.
 - PHIS gives no file size, so size is shown nowhere (the mockups had it).
 
 ### 4. Preparing a native PlantEye `.ply`
