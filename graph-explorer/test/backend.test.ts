@@ -4683,3 +4683,37 @@ test("raw scans as one zip: picked pictures give their scan's original and that 
     assert.match(capped.toString("latin1"), /Block 1\/2026-01-01 1_a\/B1-C2\.png/, "the list names what was left out");
   });
 });
+
+test("the scans zip keeps to its limits: at most 2,000 scans asked, one download at a time per account, files past the zip format's count listed instead of sent", async () => {
+  await withServer(async (base) => {
+    const file = (uri: string, kind: string, target: string) => ({ uri, filename: uri + ".bin", date: "2026-01-01T10:00:00Z", target, provenance: { uri: "prov-raw", experiments: ["exp-1"] }, metadata: { kind, scan: "1_a", scanned: "so-b1" } });
+    const files = [file("o1", "original", "so-b1"), file("t1", "top", "so-1"), file("t2", "top", "so-2")];
+    let release: () => void = () => {};
+    const held = new Promise<void>((r) => { release = r; });
+    globalThis.fetch = (async (url: string) => {
+      if (url.includes("/security/authenticate")) return jsonResponse(200, { result: { token: "tok" } });
+      if (url.includes("/ontology/name_space")) return jsonResponse(200, { result: {} });
+      const path = decodeURIComponent(url.slice(url.indexOf("/rest") + 5));
+      if (path.startsWith("/core/provenances?")) return jsonResponse(200, { result: [{ uri: "prov-raw", name: "PlantEye_RawScans" }] });
+      if (path.startsWith("/core/datafiles?")) return jsonResponse(200, { result: files });
+      if (path.startsWith("/core/scientific_objects?")) return jsonResponse(200, { result: [{ uri: "so-b1", name: "Block 1" }, { uri: "so-1", name: "B1-C1" }, { uri: "so-2", name: "B1-C2" }] });
+      if (path.startsWith("/core/experiments/")) return jsonResponse(200, { result: { name: "x" } });
+      if (path === "/core/datafiles/o1") { await held; return new Response(Buffer.from("o1"), { status: 200 }); }
+      if (/^\/core\/datafiles\/t\d$/.test(path)) return new Response(Buffer.from("t"), { status: 200 });
+      throw new Error(`unexpected fetch: ${path}`);
+    }) as typeof fetch;
+    const ask = (scans: unknown[]) => realFetch(`${base}/api/scans/zip`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ experiment: "exp-1", scans }) });
+    const one = { scan: "1_a", scanned: "so-b1", plants: null };
+    assert.equal((await ask(Array.from({ length: 2001 }, () => one))).status, 400, "too many scans in one ask");
+    const first = (await (await ask([one])).json()).id, second = (await (await ask([one])).json()).id;
+    const running = realFetch(`${base}/api/scans/zip/${first}`); // held on its first file
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal((await realFetch(`${base}/api/scans/zip/${second}`)).status, 429, "one download at a time per account");
+    release();
+    await (await running).arrayBuffer();
+    process.env.SCAN_ZIP_MAX_FILES = "2";
+    const capped = Buffer.from(await (await realFetch(`${base}/api/scans/zip/${(await (await ask([one])).json()).id}`)).arrayBuffer());
+    delete process.env.SCAN_ZIP_MAX_FILES;
+    assert.match(capped.toString("latin1"), /NOT-INCLUDED\.txt[\s\S]*Block 1\/2026-01-01 1_a\/B1-C2\.png/, "the file past the count is listed");
+  });
+});

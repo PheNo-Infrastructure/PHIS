@@ -13,8 +13,11 @@ export function zipWriter(write: (bytes: Uint8Array) => void) {
   const date = ((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate();
   return {
     get bytes() { return bytes; },
+    get count() { return count; },
     add(name: string, data: Uint8Array) {
       const n = Buffer.from(name, "utf8"), crc = crc32(data), at = bytes;
+      // the plain zip format's own limits: past them the zip would be broken, so refuse instead
+      if (count >= 65535 || n.length > 65535 || at + 30 + n.length + data.length >= 2 ** 32) throw new Error("past the zip format's limits");
       const local = Buffer.alloc(30);
       local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4); local.writeUInt16LE(0x0800, 6); local.writeUInt16LE(0, 8);
       local.writeUInt16LE(time, 10); local.writeUInt16LE(date, 12); local.writeUInt32LE(crc, 14);

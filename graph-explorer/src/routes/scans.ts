@@ -2,6 +2,7 @@
 // <scan>.png on each plant (or on the scanned object); the page makes the copies. Photos came with an import. Both are stored
 // through raw-files.ts.
 import { createHash, randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { authedBytes, authedDelete, authedGet, authedGetOne, authedPostText, compactUri, respondOpenSilexErrors, OpenSilexError } from "../opensilex.ts";
 import type { RouteHandler } from "../http.ts";
 import { instrumentPlugins } from "../import/plugins.ts";
@@ -113,14 +114,18 @@ async function extentOf(id: string): Promise<number> {
 // GET on the id it gives, so the browser saves the stream to disk. An id is the account's own and lives 10 minutes.
 // Past the cap (plain zip stays under 4 GiB) the rest is listed in NOT-INCLUDED.txt instead of sent.
 type ZipAsk = { experiment: string; scans: { scan: string; scanned: string; plants: string[] | null }[] };
+// Memory stays one file deep: after each file the stream drains before the next is read, and an abandoned download stops.
+// One download at a time per account; at most 65,533 files (the format's 65,535, less the two notes).
 const zipAsks = new Map<string, { ask: ZipAsk; until: number }>();
+const zipsRunning = new Set<string>();
 async function sendZip(ask: ZipAsk, res: import("node:http").ServerResponse) {
   const cap = Number(process.env.SCAN_ZIP_CAP) || 3.5 * 2 ** 30;
+  const maxFiles = Number(process.env.SCAN_ZIP_MAX_FILES) || 65533;
   const files = await rawFiles(`experiments=${enc(ask.experiment)}`);
   const objects = (await authedGet(`/core/scientific_objects?experiment=${enc(ask.experiment)}&page_size=100000`)).result;
   const names = new Map(await Promise.all(objects.map(async (o) => [await compactUri(String(o.uri)), String(o.name ?? o.uri)] as const)));
   const name = async (uri: string) => names.get(await compactUri(uri)) ?? uri;
-  const safe = (s: string) => s.replace(/[\\/:*?"<>|]/g, "_").replace(/^\.+$/, "_"); // no folder named . or .. (it would leave the zip)
+  const safe = (s: string) => s.replace(/[\\/:*?"<>|]/g, "_").replace(/^\.+$/, "_").slice(0, 120); // no folder named . or .. (it would leave the zip)
   const wanted: { path: string; uri: string; date: string }[] = [];
   for (const a of ask.scans) {
     const scanned = await compactUri(a.scanned), plants = a.plants && new Set(await Promise.all(a.plants.map(compactUri)));
@@ -145,12 +150,15 @@ async function sendZip(ask: ZipAsk, res: import("node:http").ServerResponse) {
   const zip = zipWriter((b) => res.write(b));
   const left: string[] = [], failed: string[] = [];
   for (const w of wanted) {
-    if (zip.bytes >= cap) { left.push(w.path); continue; }
+    if (res.destroyed) return; // the browser gave up: read nothing more
+    if (zip.bytes >= cap || zip.count >= maxFiles) { left.push(w.path); continue; }
     try {
       const bytes = await authedBytes(`/core/datafiles/${enc(w.uri)}`);
       if (zip.bytes + bytes.length > cap) left.push(w.path); else zip.add(w.path, bytes);
     } catch (err) { failed.push(`${w.path}: ${(err as Error).message}`); }
+    if (res.writableNeedDrain) await Promise.race([once(res, "drain"), once(res, "close")]);
   }
+  if (res.destroyed) return;
   if (left.length) zip.add("NOT-INCLUDED.txt", Buffer.from(`Past the download's size cap; ask for these in a smaller download:\n${left.join("\n")}\n`));
   if (failed.length) zip.add("COULD-NOT-READ.txt", Buffer.from(`PHIS did not give these:\n${failed.join("\n")}\n`));
   zip.end();
@@ -192,6 +200,7 @@ export const handleScans: RouteHandler = async (req, res, { pathname, searchPara
     if (pathname === "/api/scans/zip" && req.method === "POST") {
       const ask = (await readJsonBody(req)) as ZipAsk;
       if (!ask?.experiment || !Array.isArray(ask.scans) || !ask.scans.length) throw new OpenSilexError(400, "experiment and scans required");
+      if (ask.scans.length > 2000) throw new OpenSilexError(400, "At most 2,000 scans in one download: pick fewer.");
       for (const [k, v] of zipAsks) if (v.until < Date.now()) zipAsks.delete(k);
       const id = randomUUID();
       zipAsks.set(accountKey(id), { ask, until: Date.now() + 600_000 });
@@ -201,7 +210,10 @@ export const handleScans: RouteHandler = async (req, res, { pathname, searchPara
       const key = accountKey(pathname.slice("/api/scans/zip/".length)), found = zipAsks.get(key);
       zipAsks.delete(key);
       if (!found || found.until < Date.now()) return reply(404, { error: "That download has expired: ask for it again." });
-      return void (await sendZip(found.ask, res));
+      const mine = accountKey("zip");
+      if (zipsRunning.has(mine)) return reply(429, { error: "One download at a time: wait for the one running to finish." });
+      zipsRunning.add(mine);
+      try { return void (await sendZip(found.ask, res)); } finally { zipsRunning.delete(mine); }
     }
     if (pathname === "/api/scans/extent" && req.method === "GET") {
       need("id");
