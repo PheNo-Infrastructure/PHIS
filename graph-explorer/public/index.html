@@ -340,6 +340,7 @@ body:not([data-view="browse"]) #graphPane { display: none; }
 .photo-fs .photo-cap { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); color: #fff; background: rgba(0, 0, 0, .6); padding: 4px 14px; border-radius: 99px; font-size: 13px; white-space: nowrap; }
 .photo-fs .photo-close { position: absolute; top: 12px; right: 12px; }
 .scan-grid-wrap { overflow-x: auto; padding: 2px; }
+.files-tab:not(:has(.rel-group))::after { content: "PHIS holds no data files in this experiment."; color: var(--ink-muted); font-size: 13px; }
 .scan-grid { border-collapse: separate; border-spacing: 6px; }
 .scan-grid th { font-size: 12px; font-weight: 600; color: var(--ink-muted); text-align: left; white-space: nowrap; padding: 2px 4px; }
 .scan-grid tbody th { position: sticky; left: 0; background: var(--surface); z-index: 1; }
@@ -350,6 +351,7 @@ body:not([data-view="browse"]) #graphPane { display: none; }
 .scan-pic img { width: 34px; height: 34px; object-fit: cover; border-radius: 3px; display: block; }
 .scan-pic:hover, .scan-pic:focus-visible { outline: 2px solid var(--accent); }
 .scan-cell small { grid-column: 1 / -1; font-size: 11px; color: var(--ink-muted); }
+.scan-cell .scan-remove { grid-column: 1 / -1; justify-self: start; }
 .scan-miss { font-size: 11px; color: var(--ink-muted); text-align: center; border: 1px dashed var(--border); border-radius: 8px; min-width: 120px; vertical-align: middle !important; }
 .file-thumb { width: 28px; height: 20px; object-fit: cover; border-radius: 3px; vertical-align: middle; margin-right: 8px; }
 .photo-fs .photo-nav { position: absolute; top: 50%; transform: translateY(-50%); font-size: 34px; line-height: 1; padding: 8px 14px; color: #fff; background: rgba(0, 0, 0, .45); border: 0; border-radius: 8px; cursor: pointer; }
@@ -2894,7 +2896,7 @@ function renderDetail() {
     // An experiment opened under Data files shows its 3D scans here (filled in by loadScanGrid).
     const grid = p.id.startsWith("cat-datafiles/") && p.id !== "cat-datafiles/none" ? `<div data-scan-grid></div>` : "";
     els.detailBody.innerHTML = info + grid + `<div class="detail-empty">Select a row, or click the green &rsaquo; arrow to open one, to see its connections here.</div>`;
-    if (grid) loadScanGrid(p.id.slice("cat-datafiles/".length));
+    if (grid) loadScanGrid(els.detailBody.querySelector("[data-scan-grid]"), p.id.slice("cat-datafiles/".length));
     wireTypeInfo(els.detailBody);
     return;
   }
@@ -3151,8 +3153,6 @@ function overviewHtml(id, node) {
       <button class="go-plants go-vars" title="All variables, with a filter">Show all ${st.variables.length} ›</button>
     </div>`;
   }
-  h += `<div class="rel-group" data-exp-scans="${e(id)}"></div>`; // filled in by loadExperimentScans, gone when the experiment has no scans
-  h += `<div class="rel-group" data-exp-files="${e(id)}"></div>`; // filled in by loadOtherFiles, gone when PHIS holds no other files here
   let about = identityHtml(node);
   node.relations.forEach(rel => {
     if (["Scientific objects", "Factors", "Species"].includes(rel.label)) return; // their own tabs
@@ -3170,6 +3170,7 @@ function tabbedExperimentHtml(id, node) {
     ["plants", "Plants", plantIdsOf(st).size + st.other.length],
     ["factors", "Factors", st.factors.length],
     ["species", "Species", rel("Species")?.items.length ?? 0],
+    ["files", "Data files", null],
   ];
   const active = tabs.some(t => t[0] === detailTab[id]) ? detailTab[id] : "overview";
   const none = label => `<div class="rel-group"><div class="rel-label">${label}</div><span class="rel-empty">None.</span></div>`;
@@ -3179,6 +3180,8 @@ function tabbedExperimentHtml(id, node) {
     plants: () => plantsTabHtml(id, st),
     factors: () => rel("Factors") ? relGroupHtml(rel("Factors")) : none("Factors"),
     species: () => rel("Species") ? relGroupHtml(rel("Species")) : none("Species"),
+    // filled in by loadExperimentScans and loadOtherFiles; each box goes when it has nothing
+    files: () => `<div class="files-tab"><div class="rel-group" data-exp-scans="${escapeHtml(id)}"></div><div class="rel-group" data-exp-files="${escapeHtml(id)}"></div></div>`,
   }[active]();
   return `<div class="dtabs">${tabs.map(([k, label, n]) => `<button class="dtab${k === active ? " on" : ""}" data-dtab="${k}">${label}${n == null ? "" : ` <small>${n}</small>`}</button>`).join("")}</div>${body}`;
 }

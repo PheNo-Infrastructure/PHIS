@@ -48,28 +48,16 @@ async function scansOf(object: string, experiment: string) {
   return [...scans.values()].sort((a, b) => a.date.localeCompare(b.date));
 }
 
-// Every scan of an experiment, one row per scan: how many plants have a view of it, and one plant to open it on.
-async function scansIn(experiment: string) {
-  const scans = new Map<string, { scan: string; scanned: string; date: string; plants: Set<string>; object: string }>();
-  for (const f of await rawFiles(`experiments=${enc(experiment)}`)) {
-    const { kind, scan, scanned } = f.metadata ?? {};
-    if (!kind || !scan || !scanned || !KINDS[kind]) continue;
-    const row = scans.get(`${scan} ${scanned}`) ?? scans.set(`${scan} ${scanned}`, { scan, scanned, date: f.date, plants: new Set(), object: scanned }).get(`${scan} ${scanned}`)!;
-    if (f.date < row.date) row.date = f.date;
-    if (kind === "view") { row.plants.add(f.target); if (row.plants.size === 1) row.object = f.target; }
-  }
-  return [...scans.values()].map(({ plants, ...r }) => ({ ...r, plants: plants.size })).sort((a, b) => a.date.localeCompare(b.date));
-}
-
 // Every scan of an experiment for the page's grid of pictures: the scanned object's name and each plant's top-down picture.
 async function scanGrid(experiment: string) {
+  const files = (await rawFiles(`experiments=${enc(experiment)}`)).filter((f) => f.metadata?.scan && f.metadata.scanned && KINDS[f.metadata.kind ?? ""]);
+  if (!files.length) return []; // the objects are read only when there is something to name
   const objects = (await authedGet(`/core/scientific_objects?experiment=${enc(experiment)}&page_size=100000`)).result;
   const names = new Map(await Promise.all(objects.map(async (o) => [await compactUri(String(o.uri)), String(o.name ?? o.uri)] as const)));
   const name = async (uri: string) => names.get(await compactUri(uri)) ?? uri;
   const scans = new Map<string, { scan: string; scanned: string; name: string; date: string; tops: { plant: string; name: string; id: string }[] }>();
-  for (const f of await rawFiles(`experiments=${enc(experiment)}`)) {
-    const { kind, scan, scanned } = f.metadata ?? {};
-    if (!kind || !scan || !scanned || !KINDS[kind]) continue;
+  for (const f of files) {
+    const { kind, scan, scanned } = f.metadata as { kind: string; scan: string; scanned: string };
     const key = `${scan} ${scanned}`;
     const row = scans.get(key) ?? scans.set(key, { scan, scanned, name: await name(scanned), date: f.date, tops: [] }).get(key)!;
     if (f.date < row.date) row.date = f.date;
@@ -95,10 +83,6 @@ export const handleScans: RouteHandler = async (req, res, { pathname, searchPara
     if (pathname === "/api/scans/targets" && req.method === "GET") {
       need("experiment");
       return reply(200, await targets(q("experiment")));
-    }
-    if (pathname === "/api/scans/summary" && req.method === "GET") {
-      need("experiment");
-      return reply(200, { scans: await scansIn(q("experiment")) });
     }
     if (pathname === "/api/scans/grid" && req.method === "GET") {
       need("experiment");

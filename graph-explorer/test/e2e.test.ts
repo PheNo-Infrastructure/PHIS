@@ -877,7 +877,7 @@ test("e2e: Browse > Data files lists one row per experiment and opens one experi
   });
 });
 
-test("e2e: an experiment under Browse > Data files shows its 3D scans as a block-by-day grid of pictures; a picture opens that plant on that scan", async () => {
+test("e2e: an experiment under Browse > Data files shows its 3D scans as a day-by-block grid of pictures; a picture opens that plant on that scan", async () => {
   await withServerAndBrowser(async (base, page) => {
     const json = (body: unknown) => ({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
     const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
@@ -904,11 +904,11 @@ test("e2e: an experiment under Browse > Data files shows its 3D scans as a block
     assert.deepEqual(await page.locator("#rowlist .row").allInnerTexts().then((t) => t.map((x) => x.split("\n")[0].trim())), ["notes.xlsx · Block 1"], "the list keeps the other files; the scans are in the grid");
     const grid = page.locator("#detailBody .scan-grid");
     await grid.waitFor();
-    assert.deepEqual(await grid.locator("thead th").allInnerTexts().then((t) => t.map((x) => x.trim())), ["", "2 Jan", "1 Jan"], "days newest first");
-    assert.deepEqual(await grid.locator("tbody th").allInnerTexts(), ["Block 1", "Block 2"]);
-    assert.match(await grid.locator("tbody tr").nth(1).innerText(), /not scanned/, "Block 2 was not scanned on 1 Jan");
+    assert.deepEqual(await grid.locator("thead th").allInnerTexts().then((t) => t.map((x) => x.trim())), ["", "Block 1", "Block 2"], "the scanned objects across");
+    assert.deepEqual(await grid.locator("tbody th").allInnerTexts(), ["2 Jan", "1 Jan"], "days down, newest first");
+    assert.match(await grid.locator("tbody tr").nth(1).locator("td").nth(1).innerText(), /not scanned/, "Block 2 was not scanned on 1 Jan");
     assert.equal(await grid.locator("img").count(), 5, "one picture per plant per scan");
-    await grid.locator("tbody tr").first().locator("td").nth(1).locator('img[alt="B1-C1"]').click();
+    await grid.locator("tbody tr").nth(1).locator("td").first().locator('img[alt="B1-C1"]').click();
     await page.locator("#scanBox .scan-day").first().waitFor();
     assert.equal(await page.locator('#scanBox .scan-day[aria-pressed="true"]').innerText(), "1 Jan", "the plant opens on the scan that was clicked, not its latest");
   });
@@ -5455,26 +5455,32 @@ test("e2e: browse top level follows PHIS's own menu order", async () => {
   });
 });
 
-test("e2e: an experiment lists its 3D scans by date; a click opens a plant with it; removing asks first, names the plants, and is only offered here", async () => {
+test("e2e: an experiment's Data files tab shows its 3D scans as the day-by-block grid; removing a scan asks first, names the plants, and is only offered here", async () => {
   const noFactor = { truncated: false, variables: [], factors: [], other: [{ id: "so-1", label: "Plant 1" }] };
   await withServerAndBrowser(async (base, page) => {
+    const tops = (n: number) => Array.from({ length: n }, (_, i) => ({ plant: "so-" + (i + 1), name: "B1-C" + (i + 1), id: "t" + i }));
     let scans = [
-      { scan: "1_a", scanned: "so-b", date: "2026-01-01T10:00:00Z", object: "so-1", plants: 48 },
-      { scan: "2_a", scanned: "so-b", date: "2026-01-02T10:00:00Z", object: "so-1", plants: 1 },
+      { scan: "1_a", scanned: "so-b", name: "Block 1", date: "2026-01-01T10:00:00Z", tops: tops(3) },
+      { scan: "2_a", scanned: "so-b", name: "Block 1", date: "2026-01-02T10:00:00Z", tops: tops(1) },
     ];
     const deletes: string[] = [];
-    await page.route("**/api/scans/summary*", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ scans }) }));
+    await page.route("**/api/scans/grid*", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ scans }) }));
+    await page.route("**/api/scans/content*", (r) => r.fulfill({ status: 200, contentType: "image/png", body: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64") }));
     await page.route("**/api/scans?experiment=*", (r) => { deletes.push(r.request().method() + " " + decodeURIComponent(new URL(r.request().url()).search)); scans = scans.slice(1); return r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ deleted: 3 }) }); });
     await openStructuredExperiment(page, base, null, noFactor);
+    assert.equal(await page.locator("[data-exp-scans]").count(), 0, "the Overview does not hold the scans");
+    await page.click('.dtab[data-dtab="files"]');
     const box = page.locator("[data-exp-scans]");
-    await box.locator(".scan-row").first().waitFor();
-    assert.deepEqual(await box.locator(".scan-open").allInnerTexts(), ["1 Jan 2026 48 plants", "2 Jan 2026 1 plant"]);
-    await box.locator(".scan-remove").first().click();
-    await page.getByText("Remove the scan of 1 Jan 2026?").waitFor();
-    assert.match(await page.locator("body").innerText(), /all 48 plants in/);
+    await box.locator(".scan-grid").waitFor();
+    assert.deepEqual(await box.locator("tbody th").allInnerTexts(), ["2 Jan", "1 Jan"]);
+    assert.equal(await box.locator(".scan-pic").count(), 4);
+    assert.equal(await box.locator(".scan-remove").count(), 2, "one Remove per scan, on screen");
+    await box.locator("tbody tr").nth(1).locator(".scan-remove").click();
+    await page.getByText(/Remove the scan of Block 1 on 1 Jan 2026/).waitFor();
+    assert.match(await page.locator("body").innerText(), /all 3 plants in/);
     assert.deepEqual(deletes, [], "nothing is sent before the confirm");
     await page.getByRole("button", { name: "Remove permanently" }).click();
-    await box.locator(".scan-row").nth(1).waitFor({ state: "detached" });
+    await box.locator(".scan-pic").nth(1).waitFor({ state: "detached" });
     assert.deepEqual(deletes, ["DELETE ?experiment=exp-1&scanned=so-b&scan=1_a"]);
   });
 });
@@ -5489,8 +5495,9 @@ test("e2e: an object's page and its experiment's page list the other files PHIS 
     const json = (body: unknown) => ({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
     const asked: string[] = [];
     await page.route("**/api/files?*", (r) => { const q = new URL(r.request().url()).searchParams; asked.push(`${q.get("experiment")} ${q.get("target")}`); return r.fulfill(json({ files: q.get("target") === "so-1" ? files.slice(0, 1) : q.get("target") ? [] : files })); });
-    await page.route("**/api/scans/summary*", (r) => r.fulfill(json({ scans: [] })));
+    await page.route("**/api/scans/grid*", (r) => r.fulfill(json({ scans: [] })));
     await openStructuredExperiment(page, base, null, noFactor);
+    await page.click('.dtab[data-dtab="files"]');
     const exp = page.locator("[data-exp-files]");
     await exp.locator(".scan-row").first().waitFor();
     assert.match((await exp.locator(".rel-label").textContent())!, /^Other files in PHIS · 2 /);
