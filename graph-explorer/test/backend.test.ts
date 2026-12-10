@@ -4504,6 +4504,40 @@ test("scans: an upload becomes a PHIS data file on its target, a repeat is skipp
   });
 });
 
+test("scans from a native original: copies point at it, the scan shows it as its original, prepared says so, delete leaves it", async () => {
+  await withServer(async (base) => {
+    const native = { uri: "nat-1", filename: "2_20260108T115229_full.ply", date: "2026-01-08T11:52:29Z", target: "so-b", provenance: { uri: "prov-other", experiments: ["exp-1"] }, metadata: null };
+    const stored: Record<string, unknown>[] = [];
+    const deletes: string[] = [];
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      if (url.includes("/security/authenticate")) return jsonResponse(200, { result: { token: "tok" } });
+      if (url.includes("/ontology/name_space")) return jsonResponse(200, { result: {} });
+      const path = decodeURIComponent(url.slice(url.indexOf("/rest") + 5));
+      if (init?.method === "DELETE") { deletes.push(path); return jsonResponse(200, { result: "ok" }); }
+      if (path.startsWith("/core/provenances?")) return jsonResponse(200, { result: [{ uri: "prov-raw", name: "PlantEye_RawScans" }] });
+      if (path === "/core/datafiles/nat-1/description") return jsonResponse(200, { result: native });
+      if (path === "/core/datafiles" && init?.method === "POST") {
+        const form = init.body as FormData;
+        stored.push({ ...JSON.parse(String(form.get("description"))), uri: "c-" + (stored.length + 1), filename: (form.get("file") as File).name });
+        return jsonResponse(201, { result: ["c-" + stored.length] });
+      }
+      if (path.startsWith("/core/datafiles?")) return jsonResponse(200, { result: [native, ...stored].filter((f) => !path.includes("provenances=prov-raw") || (f as { provenance: { uri: string } }).provenance.uri === "prov-raw") });
+      throw new Error(`unexpected fetch: ${path}`);
+    }) as typeof fetch;
+    const send = (target: string, kind: string) => realFetch(`${base}/api/scans/file?instrument=hortcontrol&experiment=exp-1&scanned=so-b&date=2026-01-08T11:52:29Z&scan=2_20260108T115229&original=nat-1&target=${target}&kind=${kind}`, { method: "POST", body: "x" });
+    assert.deepEqual(await (await realFetch(`${base}/api/scans/prepared?file=nat-1`)).json(), { prepared: false });
+    for (const [t, k] of [["so-1", "view"], ["so-1", "top"]]) assert.equal((await send(t, k)).status, 201);
+    assert.deepEqual(stored[0].metadata, { kind: "view", scan: "2_20260108T115229", scanned: "so-b", original: "nat-1" });
+    const { scans } = await (await realFetch(`${base}/api/scans?object=so-1&experiment=exp-1`)).json();
+    assert.equal(scans.length, 1);
+    assert.equal(scans[0].original, "nat-1", "Download the original gets the native file");
+    assert.deepEqual(await (await realFetch(`${base}/api/scans/prepared?file=nat-1`)).json(), { prepared: true, experiment: "exp-1", scanned: "so-b", scan: "2_20260108T115229", object: "so-1" });
+    const gone = await (await realFetch(`${base}/api/scans?experiment=exp-1&scanned=so-b&scan=2_20260108T115229`, { method: "DELETE" })).json();
+    assert.equal(gone.deleted, 2);
+    assert.ok(!deletes.some((d) => d.includes("nat-1")), "the native original is never deleted");
+  });
+});
+
 test("scans summary: one row per scan of the experiment, the plants that have a view of it and one to open it on", async () => {
   await withServer(async (base) => {
     const file = (name: string, kind: string, scan: string, target: string, date: string) => ({ uri: name, filename: name, date, target, provenance: { uri: "prov-raw", experiments: ["exp-1"] }, metadata: { kind, scan, scanned: "so-b" } });

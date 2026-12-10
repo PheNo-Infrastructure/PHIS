@@ -43,6 +43,7 @@ async function scansOf(object: string, experiment: string) {
     if (!scans.has(key) && originals.includes(f)) continue;
     const row = scans.get(key) ?? scans.set(key, { scan, date: f.date, experiment, scanned: scanned ?? object }).get(key)!;
     row[kind as "view" | "top" | "original"] = f.uri;
+    if (f.metadata?.original && !row.original) row.original = f.metadata.original; // made from a file uploaded in PHIS itself
   }
   return [...scans.values()].sort((a, b) => a.date.localeCompare(b.date));
 }
@@ -107,6 +108,17 @@ export const handleScans: RouteHandler = async (req, res, { pathname, searchPara
       });
       return void res.end(bytes);
     }
+    if (pathname === "/api/scans/prepared" && req.method === "GET") {
+      // Whether a file uploaded in PHIS itself has been made into a scan here: its copies name it as their original.
+      need("file");
+      const d = (await authedGetOne(`/core/datafiles/${enc(q("file"))}/description`)).result;
+      const experiment = String((d.provenance as { experiments?: string[] } | null)?.experiments?.[0] ?? "");
+      const me = await compactUri(q("file"));
+      const copies = [];
+      if (experiment) for (const f of await rawFiles(`experiments=${enc(experiment)}`)) if (f.metadata?.original && (await compactUri(f.metadata.original)) === me) copies.push(f);
+      const view = copies.find((f) => f.metadata?.kind === "view") ?? copies[0];
+      return reply(200, view ? { prepared: true, experiment, scanned: view.metadata!.scanned, scan: view.metadata!.scan, object: view.target } : { prepared: false });
+    }
     if (pathname === "/api/scans/file" && req.method === "POST") {
       need("instrument", "experiment", "target", "scanned", "date", "scan", "kind");
       const plugin = (await instrumentPlugins()).find((p) => p.key === q("instrument") && p.rawProvenance);
@@ -130,7 +142,7 @@ export const handleScans: RouteHandler = async (req, res, { pathname, searchPara
       if (there) return reply(200, { skipped: true });
       return reply(201, { id: await storeRawFile({
         provenance: prov, experiment: q("experiment"), target: q("target"), date: q("date"), filename, bytes: body,
-        metadata: { kind: q("kind"), scan: q("scan"), scanned: q("scanned"), ...(q("kind") === "original" ? { sha256 } : {}) },
+        metadata: { kind: q("kind"), scan: q("scan"), scanned: q("scanned"), ...(q("kind") === "original" ? { sha256 } : q("original") ? { original: q("original") } : {}) },
       }) });
     }
     if (pathname === "/api/scans" && req.method === "DELETE") {
