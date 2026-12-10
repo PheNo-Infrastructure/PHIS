@@ -617,6 +617,61 @@ async function loadScanGrid(at, experiment, owner = null) {
   };
 }
 
+// Show growth: the plants picked in an experiment (in the chart grid's groups), one row each, with their top-down picture on
+// every day the experiment scanned them, oldest first, so growth reads left to right. A picture opens that scan in 3D.
+async function openGrowthStrip(grid) {
+  document.getElementById("growthStrip")?.remove();
+  const dlg = document.createElement("dialog");
+  dlg.className = "grid-dialog growth-dialog";
+  dlg.id = "growthStrip";
+  dlg.innerHTML = `<div class="growth-head"><b>Growth</b><span class="page-note">Reading the scans…</span><button type="button" class="btn small growth-close">Close</button></div><div class="growth-body"></div>`;
+  document.body.appendChild(dlg);
+  dlg.addEventListener("close", () => dlg.remove());
+  dlg.addEventListener("cancel", (e) => { if (dlg.querySelector(".scan-fs")) e.preventDefault(); }); // Escape closes the 3D view first
+  dlg.querySelector(".growth-close").addEventListener("click", () => dlg.close());
+  dlg.showModal();
+  const note = dlg.querySelector(".page-note");
+  let scans;
+  try { scans = (await scanJson(`api/scans/grid?experiment=${encodeURIComponent(grid.experiment)}`)).scans; }
+  catch (err) { note.textContent = `The scans couldn't be read: ${err.message}`; return; }
+  if (!dlg.isConnected) return;
+  // single plants picked on their own form one group, as their charts do
+  const groups = grid.plan.rows.flatMap((r) => (r.kind === "plants" ? [{ title: "Plants", plants: r.charts.flatMap((c) => c.plantIds) }] : r.charts.map((c) => ({ title: c.title, plants: c.plantIds }))));
+  const names = new Map(allObjects(grid.st).map((o) => [o.id, o.label]));
+  const dayOf = (s) => new Date(s.date).toLocaleDateString("sv-SE");
+  const shots = new Map(); // plant -> day -> the day's last shot
+  for (const s of [...scans].sort((a, b) => a.date.localeCompare(b.date))) for (const t of s.tops) {
+    const id = groups.flatMap((g) => g.plants).find((p) => sameId(p, t.plant));
+    if (id) (shots.get(id) ?? shots.set(id, new Map()).get(id)).set(dayOf(s), { s, t });
+  }
+  const days = [...new Set([...shots.values()].flatMap((m) => [...m.keys()]))].sort();
+  const plants = new Set(groups.flatMap((g) => g.plants));
+  note.textContent = days.length ? `${plants.size} ${plants.size === 1 ? "plant" : "plants"} on ${days.length} scan ${days.length === 1 ? "day" : "days"} · click a picture to see it in 3D` : "No 3D scans of these plants in this experiment.";
+  const manyYears = new Set(days.map((d) => d.slice(0, 4))).size > 1;
+  const dayName = (d) => new Date(d + "T12:00").toLocaleDateString("en-GB", { day: "numeric", month: "short", ...(manyYears ? { year: "numeric" } : {}) });
+  const picked = [];
+  dlg.querySelector(".growth-body").innerHTML = !days.length ? "" : groups.map((g) => `<div class="growth-group-title">${escapeHtml(g.title)}</div>
+    <div class="scan-grid-wrap"><table class="scan-grid growth"><thead><tr class="growth-days"><th></th>${days.map((d) => `<th>${dayName(d)}</th>`).join("")}</tr></thead>
+    <tbody>${g.plants.map((p) => `<tr class="growth-row"><th>${escapeHtml(names.get(p) ?? p)}</th>${days.map((d) => {
+      const shot = shots.get(p)?.get(d);
+      if (!shot) return `<td class="growth-miss">–</td>`;
+      picked.push({ ...shot, name: names.get(p) ?? shot.t.name });
+      return `<td><button type="button" class="growth-pic" data-k="${picked.length - 1}" title="${escapeHtml(shot.t.name)}, ${dayName(d)}: see it in 3D"><img loading="lazy" alt="${escapeHtml(shot.t.name)}" src="api/scans/content?id=${encodeURIComponent(shot.t.id)}"></button></td>`;
+    }).join("")}</tr>`).join("")}</tbody></table></div>`).join("");
+  dlg.querySelector(".growth-body").addEventListener("click", (e) => {
+    const b = e.target.closest(".growth-pic");
+    if (!b) return;
+    const { s, t, name } = picked[b.dataset.k];
+    const plantPage = () => { dlg.close(); scanWanted = s.scan; openFromPhis("scientific_object", t.plant).catch(() => showToast("That plant could not be opened.", 6000)); };
+    if (!t.view) return plantPage();
+    fullscreenScan(async () => {
+      const res = await fetch(`api/scans/content?id=${encodeURIComponent(t.view)}`);
+      if (!res.ok) throw new Error(`PHIS answered ${res.status}`);
+      return new Uint8Array(await res.arrayBuffer());
+    }, { parent: dlg, caption: `${name} · ${new Date(s.date).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}`, button: ["Plant page", plantPage] });
+  });
+}
+
 // A data file's own buttons: View (an image, full screen) or Download (as stored); for a scan uploaded in PHIS itself, Prepare 3D view
 // once (the same copies an import makes, each naming the file as its original), then Open 3D view.
 async function loadFileActions(item, file) {

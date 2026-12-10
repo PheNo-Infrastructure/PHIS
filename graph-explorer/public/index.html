@@ -341,6 +341,14 @@ body:not([data-view="browse"]) #graphPane { display: none; }
 .photo-fs .photo-cap { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); color: #fff; background: rgba(0, 0, 0, .6); padding: 4px 14px; border-radius: 99px; font-size: 13px; white-space: nowrap; }
 .photo-fs .photo-close { position: absolute; top: 12px; right: 12px; }
 .scan-grid-wrap { overflow-x: auto; padding: 2px; }
+.growth-dialog { --cols: 3; }
+.growth-head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 8px; }
+.growth-head .growth-close { margin-left: auto; }
+.growth-group-title { font-size: 13px; font-weight: 600; margin: 10px 0 2px; }
+.growth .growth-pic { padding: 0; border: 0; background: #111; border-radius: 4px; cursor: pointer; display: block; }
+.growth .growth-pic img { width: 90px; height: 90px; object-fit: cover; border-radius: 4px; display: block; }
+.growth .growth-pic:hover, .growth .growth-pic:focus-visible { outline: 2px solid var(--accent); }
+.growth .growth-miss { width: 90px; text-align: center; color: var(--ink-faint); }
 .scan-sort { display: flex; gap: 14px; flex-wrap: wrap; font-size: 13px; margin: 4px 0; }
 .scan-grid thead th small { font-weight: 400; }
 .files-tab:not(:has(.rel-group))::after { content: "PHIS holds no data files in this experiment."; color: var(--ink-muted); font-size: 13px; }
@@ -3274,6 +3282,10 @@ document.addEventListener("click", ev => {
   });
 }
 
+// Show growth: the picked plants' pictures on every scan date (openGrowthStrip). Needs no variable, only plants, levels or a factor.
+const growthButtonHtml = (grid) => (grid && grid.plan.rows.length ? `<button class="btn" id="showGrowthBtn">Show growth</button>` : "");
+document.addEventListener("click", ev => { if (ev.target.closest("#showGrowthBtn")) { const g = chartableSelection(); if (g) openGrowthStrip(g); } });
+
 function gridButtonHtml(grid) {
   if (!grid || (!grid.plan.variables.length && !grid.plan.rows.length)) return "";
   if (!grid.plan.variables.length) return `<div class="selection-summary link-why">Pick a variable to chart (Variables tab).</div>`;
@@ -5552,6 +5564,7 @@ function renderActionbar() {
         <span class="selection-names">${twice.map(v => `${escapeHtml(v.label)} is picked in ${escapeHtml(where(v))}`).join("; ")}</span></div>
       <div class="selection-summary link-why">Only charts are available while a plant is picked twice. Remove the extra picks to get the usual actions back.</div>
       ${gridButtonHtml(grid)}
+      ${growthButtonHtml(grid)}
       <button class="btn primary" id="dropExtraBtn">Remove extra picks</button>
     `;
     document.getElementById("dropExtraBtn").addEventListener("click", dropExtraPicks);
@@ -5577,6 +5590,7 @@ function renderActionbar() {
     ${canLink && !plan.roles && !plan.profiles ? `<button class="btn primary" id="linkSelectionBtn">${escapeHtml(linkSelectionLabel())}</button>` : ""}
     ${canLink && !plan.noUnlink ? `<button class="btn ghost" id="unlinkSelectionBtn">Unlink selection</button>` : ""}
     ${gridButtonHtml(grid)}
+    ${growthButtonHtml(grid)}
     <div class="newmenu" id="newMenu">
       <button class="btn primary" id="newBtn">+ New</button>
       <div class="newmenu-list" id="newList"></div>

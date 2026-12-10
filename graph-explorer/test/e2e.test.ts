@@ -3332,6 +3332,39 @@ async function openStructuredExperiment(page: import("playwright").Page, base: s
   if (tab) { await page.locator(`button.dtab[data-dtab="${tab}"]`).click(); await idle(page); }
 }
 
+test("e2e: Show growth: picked plants, levels or a factor show one row per plant with its pictures from oldest to newest scan, in the charts' groups; a picture opens that scan in 3D", async () => {
+  await withServerAndBrowser(async (base, page) => {
+    const json = (body: unknown) => ({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+    const top = (n: number, d: number) => ({ plant: "so-p" + n, name: "PB00" + n, id: `t${n}-${d}`, view: `v${n}-${d}` });
+    const asked: string[] = [];
+    await page.route("**/api/scans/grid*", (r) => { asked.push(new URL(r.request().url()).searchParams.get("experiment")!); return r.fulfill(json({ scans: [
+      { scan: "2_a", scanned: "so-b", name: "Block 1", date: "2026-01-02T10:00:00Z", tops: [top(1, 2), top(3, 2)] },
+      { scan: "1_a", scanned: "so-b", name: "Block 1", date: "2026-01-01T10:00:00Z", tops: [top(1, 1), top(2, 1), top(3, 1)] },
+    ] })); });
+    await page.route("**/api/scans/content*", (r) => new URL(r.request().url()).searchParams.get("id")!.startsWith("v")
+      ? r.fulfill({ status: 200, contentType: "application/octet-stream", body: Buffer.alloc(32) }) : r.fulfill({ status: 200, contentType: "image/png", body: png }));
+    await openStructuredExperiment(page, base, "plants");
+    assert.equal(await page.locator("#showGrowthBtn").count(), 0, "nothing picked yet");
+    await page.locator('.hx-head[data-id="fac-g"]').click({ modifiers: ["Control"] });
+    await page.locator("#showGrowthBtn").click(); // no variable needed: the pictures are the point
+    const strip = page.locator("#growthStrip");
+    await strip.locator(".growth-row").first().waitFor();
+    assert.deepEqual(asked, ["exp-1"]);
+    assert.deepEqual(await strip.locator(".growth-group-title").allInnerTexts(), ["GroupID: 1", "GroupID: 2"], "the charts' groups");
+    assert.deepEqual(await strip.locator(".growth-row th").allInnerTexts(), ["PB001", "PB002", "PB003"]);
+    assert.deepEqual(await strip.locator(".growth-days").first().locator("th").allInnerTexts().then((t) => t.map((x) => x.trim())), ["", "1 Jan", "2 Jan"], "oldest first: growth reads left to right");
+    assert.equal(await strip.locator(".growth-row").nth(1).locator(".growth-miss").count(), 1, "PB002 was not scanned on 2 Jan");
+    await strip.locator(".growth-row").first().locator("img").nth(1).click();
+    const fs = page.locator(".scan-fs");
+    await fs.locator(".scan-fs-cap", { hasText: "2 points" }).waitFor();
+    assert.match(await fs.locator(".scan-fs-cap").innerText(), /^PB001 · 2 Jan 2026/);
+    await fs.getByRole("button", { name: "Close" }).click();
+    assert.equal(await page.locator(".scan-fs").count(), 0);
+    assert.ok(await strip.isVisible(), "closing the 3D view goes back to the strip");
+  });
+});
+
 test("e2e: an experiment's page has tabs with counts; the Overview holds the factors, variables and a folded About, not the long lists", async () => {
   await withServerAndBrowser(async (base, page) => {
     await openStructuredExperiment(page, base, null);

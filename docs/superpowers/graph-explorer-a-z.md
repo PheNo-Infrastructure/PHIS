@@ -153,6 +153,10 @@ Source: the owner's meeting notes (management 9 Nov, data portal discussion 13 N
 | **Treatment and genotype mapped to PHIS objects; Horten version metadata field** | 16 Oct | Factor/germplasm reuse is built (2026-11-10); the metadata field is open, ask where Thomas and Marius want it. |
 | **Nomenclature, variable names** | 13 Nov | Thomas and Marius come back to us. |
 
+## TODO: the experiment Overview (owner, 2026-12-10)
+
+The owner finds the experiment page's Overview has become a bit overwhelming. Give it a second look (what belongs there, what can fold or move to a tab).
+
 ## TODO: the selection and raw files (owner, 2026-12-10: "like them all")
 
 Build one at a time, each on its own short branch, in this order:
