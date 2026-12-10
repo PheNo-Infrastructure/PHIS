@@ -6679,3 +6679,26 @@ test("e2e: several selected: the detail pane counts them by kind", async () => {
     assert.deepEqual(errors, []);
   });
 });
+
+test("e2e: a Browse list past 500 shows the first 500, the true count, and 'Show more' adds the next 500", async () => {
+  await withServerAndBrowser(async (base, page) => {
+    const devices = Array.from({ length: 1020 }, (_, i) => ({ id: `dev-${i}`, type: "device", label: `ZZ device ${String(i).padStart(4, "0")}` }));
+    await page.route("**/api/devices", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(devices) }));
+    await page.goto(base + "/#browse");
+    await idle(page);
+    await openRow(page, "Scientific Organization");
+    await openRow(page, "Devices");
+    await idle(page);
+    assert.match(await page.locator("#paneCount").innerText(), /1020 items/);
+    assert.equal(await page.locator("#rowlist .row[data-id^='dev-']").count(), 500);
+    const more = page.locator("#rowlist .more-rows");
+    assert.match(await more.innerText(), /Show 500 more \(520 not shown\)/);
+    await more.click();
+    await idle(page);
+    assert.equal(await page.locator("#rowlist .row[data-id^='dev-']").count(), 1000);
+    await page.locator("#rowlist .more-rows").click();
+    await idle(page);
+    assert.equal(await page.locator("#rowlist .row[data-id^='dev-']").count(), 1020);
+    assert.equal(await page.locator("#rowlist .more-rows").count(), 0);
+  });
+});

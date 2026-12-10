@@ -4757,3 +4757,24 @@ test("the zip takes picked files too (any data file, by its name, under Files/),
     assert.deepEqual(names, ["Files/notes.xlsx", "Files/notes (2).xlsx"], "two files of one name both kept");
   });
 });
+
+test("a Browse list reads every page PHIS has, not only the first 500", async () => {
+  await withServer(async (base) => {
+    const asked: string[] = [];
+    globalThis.fetch = (async (url: string) => {
+      if (url.includes("/security/authenticate")) return jsonResponse(200, { result: { token: "tok" } });
+      if (url.includes("/ontology/name_space")) return jsonResponse(200, { result: {} });
+      const path = decodeURIComponent(url.slice(url.indexOf("/rest") + 5));
+      if (path.startsWith("/core/devices?")) {
+        asked.push(path);
+        const page = Number(new URLSearchParams(path.split("?")[1]).get("page") ?? 0);
+        const n = page === 0 || page === 1 ? 500 : page === 2 ? 20 : 0;
+        return jsonResponse(200, { result: Array.from({ length: n }, (_, i) => ({ uri: `d-${page}-${i}`, name: `Device ${page * 500 + i}` })), metadata: { pagination: { totalCount: 1020 } } });
+      }
+      throw new Error(`unexpected fetch: ${path}`);
+    }) as typeof fetch;
+    const rows = await (await realFetch(`${base}/api/devices`)).json();
+    assert.equal(rows.length, 1020);
+    assert.equal(asked.length, 3, "page by page until a short one");
+  });
+});

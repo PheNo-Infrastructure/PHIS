@@ -1769,8 +1769,19 @@ function renderRows() {
   rowOrder = items.map(it => it.id);
   addressableItems = new Map(items.map(it => [it.id, it]));
   if (!items.length) return emptyHint(filesLoading.has(p.id) ? "Loading…" : EMPTY_HINTS[p.id] || (p.id.startsWith("cat-datafiles/") ? "No other files: its 3D scans are shown beside this list." : "Nothing here yet."));
-  items.forEach(item => els.rowlist.appendChild(rowEl(item)));
+  // A long list draws 500 rows at a time (drawing thousands at once freezes the page); the count and
+  // Select all still cover every row.
+  const shown = rowsShown.get(p.id) ?? 500;
+  items.slice(0, shown).forEach(item => els.rowlist.appendChild(rowEl(item)));
+  if (items.length > shown) {
+    const more = document.createElement("button");
+    more.className = "btn ghost small search-more more-rows";
+    more.textContent = `Show 500 more (${items.length - shown} not shown)`;
+    more.addEventListener("click", () => { rowsShown.set(p.id, shown + 500); renderRows(); });
+    els.rowlist.appendChild(more);
+  }
 }
+const rowsShown = new Map(); // pane id -> rows drawn
 
 /* ---------------- search (spec "Search as a way to select") ----------------
    The top bar asks api/search (OpenSILEX's own name filters, 20 a type with totals) ~250 ms after

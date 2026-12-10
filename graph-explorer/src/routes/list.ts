@@ -99,7 +99,7 @@ export async function toRows(route: ListRoute, items: RawItem[]): Promise<Row[]>
 // An object can be in several experiments and the list does not say which, so ask each experiment for its objects (one scan
 // each, in turn: a run over 10 experiments took about half a second). object uri -> the experiments' uris.
 async function experimentsOfObjects(): Promise<Map<string, string[]>> {
-  const experiments = (await authedGet("/core/experiments?page_size=500")).result as RawItem[];
+  const experiments = (await allPages("/core/experiments?page_size=500", false)) as RawItem[];
   const of = new Map<string, string[]>();
   for (const e of experiments) {
     const objects = (await authedGet(`/core/scientific_objects?experiment=${encodeURIComponent(String(e.uri))}&page_size=100000`)).result as RawItem[];
@@ -108,11 +108,27 @@ async function experimentsOfObjects(): Promise<Map<string, string[]>> {
   return of;
 }
 
+// Every page of a paged list (page_size=500 or pageSize=500 in its url), until a short page: Browse shows all PHIS has.
+// ponytail: stops at 100,000 rows; past that a Browse list needs reading as it scrolls.
+async function allPages(url: string, post: boolean): Promise<unknown> {
+  const size = url.match(/[?&](?:page_size|pageSize)=(\d+)/);
+  const read = async (u: string) => (post ? ((await authedPost(u, {})) as unknown as { result: unknown }).result : (await authedGet(u)).result);
+  if (!size) return read(url);
+  const out: unknown[] = [];
+  for (let page = 0; out.length < 100_000; page++) {
+    const rows = await read(`${url}&page=${page}`);
+    if (!Array.isArray(rows)) return page ? out : rows;
+    out.push(...rows);
+    if (rows.length < Number(size[1])) break;
+  }
+  return out;
+}
+
 export const handleList: RouteHandler = async (req, res, { pathname }) => {
   const route = req.method === "GET" ? listRoutes[pathname] : undefined;
   if (!route) return false;
 
-  const raw = route.post ? ((await authedPost(route.url, {})) as unknown as { result: RawItem[] }).result : (await authedGet(route.url)).result;
+  const raw = await allPages(route.url, !!route.post);
   const items = route.rows && Array.isArray(raw) ? route.rows(raw) : raw;
   if (!Array.isArray(items)) throw new Error(`OpenSILEX response for ${req.url} did not contain a result list`);
   // Body is fully built BEFORE writeHead so a bad shape here still lands in the catch block
