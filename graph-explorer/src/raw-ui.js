@@ -424,7 +424,9 @@ async function loadScans(item) {
       <div class="scan-tools">${SCAN_BACKGROUNDS.map(([id, name]) => `<button type="button" class="scan-bg" data-bg="${id}" title="${name} background" aria-label="${name} background"></button>`).join("")}<button type="button" class="scan-full" aria-label="Full screen" title="Full screen"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg></button></div></div>` : `<p class="page-note">The 3D views are on its plants.</p>`}`;
   const q = (s) => at.querySelector(s);
   const viewer = viewable ? scanViewer(q(".scan-canvas")) : null;
-  let shown = 0, current = scans.length - 1;
+  const wanted = scans.findIndex((s) => s.scan === scanWanted);
+  scanWanted = null;
+  let shown = 0, current = wanted >= 0 ? wanted : scans.length - 1;
   const when = () => dates[current].toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" });
   const show = async () => {
     const mine = ++shown, s = scans[current];
@@ -547,6 +549,39 @@ async function loadOtherFiles(item) {
     let shown = 0;
     at.querySelectorAll(".scan-row").forEach((r) => { r.hidden = !!q && !r.dataset.find.includes(q); if (!r.hidden) shown++; });
     at.querySelector(".box-count").textContent = `${shown} of ${files.length}`;
+  });
+}
+
+// An experiment's 3D scans as a grid of pictures: the scanned objects (blocks) down the side, scan days across, newest first.
+// A cell holds each plant's top-down picture of that scan; a picture opens that plant on that scan.
+let scanWanted = null; // the scan the next plant page opens on (loadScans)
+async function loadScanGrid(experiment) {
+  const at = els.detailBody.querySelector("[data-scan-grid]");
+  if (!at) return;
+  let scans;
+  try { scans = (await scanJson(`api/scans/grid?experiment=${encodeURIComponent(experiment)}`)).scans; }
+  catch { return; } // the page is whole without them
+  if (!at.isConnected || !scans.length) return;
+  at.nextElementSibling?.classList.contains("detail-empty") && at.nextElementSibling.remove();
+  const dayOf = (s) => new Date(s.date).toLocaleDateString("sv-SE"); // YYYY-MM-DD, local
+  const days = [...new Set(scans.map(dayOf))].sort().reverse();
+  const manyYears = new Set(days.map((d) => d.slice(0, 4))).size > 1;
+  const dayName = (d) => new Date(d + "T12:00").toLocaleDateString("en-GB", { day: "numeric", month: "short", ...(manyYears ? { year: "numeric" } : {}) });
+  const blocks = [...new Map(scans.map((s) => [s.scanned, s.name])).entries()].sort((a, b) => a[1].localeCompare(b[1], "en", { numeric: true }));
+  const cell = (s) => `<div class="scan-cell">${s.tops.map((t) => `<button type="button" class="scan-pic" data-plant="${escapeHtml(t.plant)}" data-scan="${escapeHtml(s.scan)}" title="${escapeHtml(t.name)}: open its 3D view"><img loading="lazy" alt="${escapeHtml(t.name)}" src="api/scans/content?id=${encodeURIComponent(t.id)}"></button>`).join("")}
+    <small>${new Date(s.date).toLocaleTimeString("en-GB", { timeStyle: "short" })} · ${s.tops.length} ${s.tops.length === 1 ? "plant" : "plants"}</small></div>`;
+  at.innerHTML = `<div class="rel-label">3D scans · ${scans.length} ${scans.length === 1 ? "scan" : "scans"} of ${blocks.length} ${blocks.length === 1 ? "object" : "objects"} on ${days.length} ${days.length === 1 ? "day" : "days"}, newest first</div>
+    <p class="page-note">Click a plant to open its 3D view of that scan.</p>
+    <div class="scan-grid-wrap"><table class="scan-grid"><thead><tr><th></th>${days.map((d) => `<th>${dayName(d)}</th>`).join("")}</tr></thead>
+    <tbody>${blocks.map(([id, name]) => `<tr><th>${escapeHtml(name)}</th>${days.map((d) => {
+      const here = scans.filter((s) => s.scanned === id && dayOf(s) === d);
+      return here.length ? `<td>${here.map(cell).join("")}</td>` : `<td class="scan-miss">not scanned</td>`;
+    }).join("")}</tr>`).join("")}</tbody></table></div>`;
+  at.addEventListener("click", (e) => {
+    const pic = e.target.closest(".scan-pic");
+    if (!pic) return;
+    scanWanted = pic.dataset.scan;
+    openFromPhis("scientific_object", pic.dataset.plant).catch(() => showToast("That plant could not be opened.", 6000));
   });
 }
 

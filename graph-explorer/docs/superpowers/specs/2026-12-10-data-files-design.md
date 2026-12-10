@@ -98,3 +98,7 @@ Opened from Browse and from the files lists. Same layout as other pages:
   keep that unless it turns out to miss native ones that block the delete).
 - Tests: the file page, both lists, the Browse grouping, and one prepare on a throwaway native upload on phis-test
   (delete only the URIs created).
+
+## Change after the first look (owner, 2026-12-10)
+
+An experiment under Browse > Data files listed every file of its scans (an original, a 3D copy and a picture per plant), which read as noise. Now its 3D scans are a grid of pictures in the detail pane: scanned objects down the side, scan days across (newest first), each cell holding every plant's top-down picture; a picture opens that plant on that scan. The list keeps only the experiment's other files and photos. Chosen from four ideas (grid, gallery by day, growth slider, no scans in Browse) after a mockup on test 6.

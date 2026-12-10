@@ -859,6 +859,7 @@ test("e2e: Browse > Data files lists one row per experiment and opens one experi
         : [{ id: "cat-datafiles/exp-1", type: "category", label: "Exp one", hint: "2 files" }, { id: "cat-datafiles/none", type: "category", label: "Not in an experiment", hint: "files with no experiment" }]));
     });
     await page.route("**/api/node-detail?type=data_file*", (r) => r.fulfill(json({ uri: "f-1", actions: [], facts: [{ label: "Kind", value: "raw file (.ply)" }], relations: [] })));
+    await page.route("**/api/scans/grid*", (r) => r.fulfill(json({ scans: [] })));
     await page.goto(base + "/#browse");
     await idle(page);
     await page.click('.row[data-id="cat-data"] .row-open');
@@ -873,6 +874,43 @@ test("e2e: Browse > Data files lists one row per experiment and opens one experi
     await page.click('.row[data-id="f-1"] .row-open');
     await idle(page);
     assert.equal((await page.locator("#selfChip").innerText()).trim(), "a.ply · B1", "the file opens on its own page");
+  });
+});
+
+test("e2e: an experiment under Browse > Data files shows its 3D scans as a block-by-day grid of pictures; a picture opens that plant on that scan", async () => {
+  await withServerAndBrowser(async (base, page) => {
+    const json = (body: unknown) => ({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+    await page.route("**/api/datafiles*", (r) => r.fulfill(json(new URL(r.request().url()).searchParams.get("experiment")
+      ? [{ id: "f-x", type: "data_file", label: "notes.xlsx · Block 1" }]
+      : [{ id: "cat-datafiles/exp-1", type: "category", label: "Exp one", hint: "7 files" }])));
+    const top = (plant: string, name: string, id: string) => ({ plant, name, id });
+    await page.route("**/api/scans/grid*", (r) => r.fulfill(json({ scans: [
+      { scan: "1_a", scanned: "so-b1", name: "Block 1", date: "2026-01-01T10:00:00Z", tops: [top("so-1", "B1-C1", "t1"), top("so-2", "B1-C2", "t2")] },
+      { scan: "2_a", scanned: "so-b1", name: "Block 1", date: "2026-01-02T10:00:00Z", tops: [top("so-1", "B1-C1", "t3"), top("so-2", "B1-C2", "t4")] },
+      { scan: "2_b", scanned: "so-b2", name: "Block 2", date: "2026-01-02T10:05:00Z", tops: [top("so-3", "B2-C1", "t5")] },
+    ] })));
+    await page.route("**/api/scans/content*", (r) => r.fulfill({ status: 200, contentType: "image/png", body: png }));
+    await page.route("**/api/open*", (r) => r.fulfill(json({ id: "so-1", type: "scientific_object", label: "B1-C1" })));
+    await page.route("**/api/node-detail*", (r) => r.fulfill(json({ uri: "so-1", actions: [], relations: [{ label: "In experiments", field: "experiment", items: [{ id: "exp-1", type: "experiment", label: "Exp one", name: "B1-C1", groups: [] }] }] })));
+    await page.route("**/api/photos?**", (r) => r.fulfill(json({ photos: [] })));
+    await page.route("**/api/scans?object=*", (r) => r.fulfill(json({ scans: [1, 2].map((d) => ({ scan: d + "_a", date: "2026-01-0" + d + "T10:00:00Z", experiment: "exp-1", scanned: "so-b1", original: "o" + d })) })));
+    await page.goto(base + "/#browse");
+    await idle(page);
+    await page.click('.row[data-id="cat-data"] .row-open');
+    await page.click('.row[data-id="cat-datafiles"] .row-open');
+    await page.click('.row[data-id="cat-datafiles/exp-1"] .row-open');
+    await idle(page);
+    assert.deepEqual(await page.locator("#rowlist .row").allInnerTexts().then((t) => t.map((x) => x.split("\n")[0].trim())), ["notes.xlsx · Block 1"], "the list keeps the other files; the scans are in the grid");
+    const grid = page.locator("#detailBody .scan-grid");
+    await grid.waitFor();
+    assert.deepEqual(await grid.locator("thead th").allInnerTexts().then((t) => t.map((x) => x.trim())), ["", "2 Jan", "1 Jan"], "days newest first");
+    assert.deepEqual(await grid.locator("tbody th").allInnerTexts(), ["Block 1", "Block 2"]);
+    assert.match(await grid.locator("tbody tr").nth(1).innerText(), /not scanned/, "Block 2 was not scanned on 1 Jan");
+    assert.equal(await grid.locator("img").count(), 5, "one picture per plant per scan");
+    await grid.locator("tbody tr").first().locator("td").nth(1).locator('img[alt="B1-C1"]').click();
+    await page.locator("#scanBox .scan-day").first().waitFor();
+    assert.equal(await page.locator('#scanBox .scan-day[aria-pressed="true"]').innerText(), "1 Jan", "the plant opens on the scan that was clicked, not its latest");
   });
 });
 

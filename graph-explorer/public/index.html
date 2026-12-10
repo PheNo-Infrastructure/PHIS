@@ -339,6 +339,18 @@ body:not([data-view="browse"]) #graphPane { display: none; }
 .photo-fs img { max-width: 100%; max-height: 100%; object-fit: contain; }
 .photo-fs .photo-cap { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); color: #fff; background: rgba(0, 0, 0, .6); padding: 4px 14px; border-radius: 99px; font-size: 13px; white-space: nowrap; }
 .photo-fs .photo-close { position: absolute; top: 12px; right: 12px; }
+.scan-grid-wrap { overflow-x: auto; padding: 2px; }
+.scan-grid { border-collapse: separate; border-spacing: 6px; }
+.scan-grid th { font-size: 12px; font-weight: 600; color: var(--ink-muted); text-align: left; white-space: nowrap; padding: 2px 4px; }
+.scan-grid tbody th { position: sticky; left: 0; background: var(--surface); z-index: 1; }
+.scan-grid td { vertical-align: top; }
+.scan-cell { display: grid; grid-template-columns: repeat(5, 34px); gap: 2px; padding: 4px; border: 1px solid var(--border); border-radius: 8px; background: #fff; }
+.scan-cell + .scan-cell { margin-top: 4px; }
+.scan-pic { padding: 0; border: 0; background: #111; border-radius: 3px; cursor: pointer; width: 34px; height: 34px; }
+.scan-pic img { width: 34px; height: 34px; object-fit: cover; border-radius: 3px; display: block; }
+.scan-pic:hover, .scan-pic:focus-visible { outline: 2px solid var(--accent); }
+.scan-cell small { grid-column: 1 / -1; font-size: 11px; color: var(--ink-muted); }
+.scan-miss { font-size: 11px; color: var(--ink-muted); text-align: center; border: 1px dashed var(--border); border-radius: 8px; min-width: 120px; vertical-align: middle !important; }
 .file-thumb { width: 28px; height: 20px; object-fit: cover; border-radius: 3px; vertical-align: middle; margin-right: 8px; }
 .photo-fs .photo-nav { position: absolute; top: 50%; transform: translateY(-50%); font-size: 34px; line-height: 1; padding: 8px 14px; color: #fff; background: rgba(0, 0, 0, .45); border: 0; border-radius: 8px; cursor: pointer; }
 .photo-fs .photo-nav.prev { left: 12px; } .photo-fs .photo-nav.next { right: 12px; }
@@ -1716,7 +1728,7 @@ function renderRows() {
   els.rowlist.innerHTML = "";
   rowOrder = items.map(it => it.id);
   addressableItems = new Map(items.map(it => [it.id, it]));
-  if (!items.length) return emptyHint(filesLoading.has(p.id) ? "Loading…" : EMPTY_HINTS[p.id] || "Nothing here yet.");
+  if (!items.length) return emptyHint(filesLoading.has(p.id) ? "Loading…" : EMPTY_HINTS[p.id] || (p.id.startsWith("cat-datafiles/") ? "No other files: its 3D scans are shown beside this list." : "Nothing here yet."));
   items.forEach(item => els.rowlist.appendChild(rowEl(item)));
 }
 
@@ -2879,7 +2891,10 @@ function renderDetail() {
   // A category page of a type with an explainer (TYPE_INFO) shows it above the usual message.
   const info = p.type === "category" ? typeInfoHtml(TYPE_FOR_CATEGORY[p.id]) : "";
   if (selection.size === 0) {
-    els.detailBody.innerHTML = info + `<div class="detail-empty">Select a row, or click the green &rsaquo; arrow to open one, to see its connections here.</div>`;
+    // An experiment opened under Data files shows its 3D scans here (filled in by loadScanGrid).
+    const grid = p.id.startsWith("cat-datafiles/") && p.id !== "cat-datafiles/none" ? `<div data-scan-grid></div>` : "";
+    els.detailBody.innerHTML = info + grid + `<div class="detail-empty">Select a row, or click the green &rsaquo; arrow to open one, to see its connections here.</div>`;
+    if (grid) loadScanGrid(p.id.slice("cat-datafiles/".length));
     wireTypeInfo(els.detailBody);
     return;
   }

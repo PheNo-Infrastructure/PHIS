@@ -4402,7 +4402,7 @@ test("data file page: facts, and links to its object, experiment and provenance;
   });
 });
 
-test("browse data files: one row per experiment with files, then Not in an experiment; an experiment's rows name the object", async () => {
+test("browse data files: one row per experiment with files, then Not in an experiment; an experiment's rows are its files but the scan copies, naming the object", async () => {
   await withServer(async (base) => {
     const f = (uri: string, filename: string, target: string, experiments: string[]) => ({ uri, filename, target, date: "2026-01-01T00:00:00Z", provenance: { uri: "p", experiments } });
     globalThis.fetch = (async (url: string) => {
@@ -4412,7 +4412,10 @@ test("browse data files: one row per experiment with files, then Not in an exper
       if (path.startsWith("/core/experiments?")) return jsonResponse(200, { result: [{ uri: "exp-2", name: "Exp two" }, { uri: "exp-1", name: "Exp one" }] });
       if (path.startsWith("/core/datafiles/count?")) return jsonResponse(200, { result: path.includes("exp-1") ? 2 : 0 });
       if (path.startsWith("/core/scientific_objects?experiment=exp-1")) return jsonResponse(200, { result: [{ uri: "so-1", name: "B1" }] });
-      if (path.startsWith("/core/datafiles?experiments=exp-1")) return jsonResponse(200, { result: [f("f-2", "b.xlsx", "exp-1", ["exp-1"]), f("f-1", "a.ply", "so-1", ["exp-1"])] });
+      if (path.startsWith("/core/provenances?")) return jsonResponse(200, { result: [{ uri: "prov-raw", name: "PlantEye_RawScans" }] });
+      if (path.startsWith("/core/datafiles?experiments=exp-1")) return jsonResponse(200, { result: [f("f-2", "b.xlsx", "exp-1", ["exp-1"]), f("f-1", "a.ply", "so-1", ["exp-1"]),
+        { ...f("s-1", "1_a.view", "so-1", ["exp-1"]), provenance: { uri: "prov-raw", experiments: ["exp-1"] }, metadata: { kind: "view", scan: "1_a", scanned: "so-1" } },
+        { ...f("ph-1", "c.jpg", "so-1", ["exp-1"]), provenance: { uri: "prov-raw", experiments: ["exp-1"] }, metadata: { kind: "photo" } }] });
       if (path.startsWith("/core/datafiles?")) return jsonResponse(200, { result: [f("f-1", "a.ply", "so-1", ["exp-1"]), f("f-3", "loose.pdf", "x", [])] });
       throw new Error(`unexpected fetch: ${path}`);
     }) as typeof fetch;
@@ -4421,7 +4424,8 @@ test("browse data files: one row per experiment with files, then Not in an exper
       { id: "cat-datafiles/none", type: "category", label: "Not in an experiment", hint: "files with no experiment" },
     ]);
     const rows = await (await realFetch(`${base}/api/datafiles?experiment=exp-1`)).json();
-    assert.deepEqual(rows, [{ id: "f-1", type: "data_file", label: "a.ply · B1" }, { id: "f-2", type: "data_file", label: "b.xlsx" }]);
+    assert.deepEqual(rows, [{ id: "f-1", type: "data_file", label: "a.ply · B1" }, { id: "f-2", type: "data_file", label: "b.xlsx" }, { id: "ph-1", type: "data_file", label: "c.jpg · B1" }],
+      "the scan copy is in the grid, not here; a photo stays");
     assert.deepEqual(await (await realFetch(`${base}/api/datafiles?experiment=none`)).json(), [{ id: "f-3", type: "data_file", label: "loose.pdf" }]);
   });
 });
@@ -4559,6 +4563,30 @@ test("scans summary: one row per scan of the experiment, the plants that have a 
       { scan: "1_a", scanned: "so-b", date: "2026-01-01T10:00:00Z", object: "so-3", plants: 1 },
       { scan: "2_a", scanned: "so-b", date: "2026-01-02T10:00:00Z", object: "so-1", plants: 2 },
     ], "oldest first; the photo is not a scan; the png and the original are not plants");
+  });
+});
+
+test("scans grid: one entry per scan with the scanned object's name and each plant's top-down picture, plants in name order", async () => {
+  await withServer(async (base) => {
+    const file = (uri: string, kind: string, scan: string, target: string, date: string) => ({ uri, filename: uri, date, target, provenance: { uri: "prov-raw", experiments: ["exp-1"] }, metadata: { kind, scan, scanned: "so-b" } });
+    globalThis.fetch = (async (url: string) => {
+      if (url.includes("/security/authenticate")) return jsonResponse(200, { result: { token: "tok" } });
+      if (url.includes("/ontology/name_space")) return jsonResponse(200, { result: {} });
+      const path = decodeURIComponent(url.slice(url.indexOf("/rest") + 5));
+      if (path.startsWith("/core/provenances?")) return jsonResponse(200, { result: [{ uri: "prov-raw", name: "PlantEye_RawScans" }] });
+      if (path.startsWith("/core/scientific_objects?experiment=exp-1")) return jsonResponse(200, { result: [{ uri: "so-b", name: "Block 1" }, { uri: "so-1", name: "B1-C10" }, { uri: "so-2", name: "B1-C2" }] });
+      if (path.startsWith("/core/datafiles?")) return jsonResponse(200, { result: [
+        file("1_a.ply", "original", "1_a", "so-b", "2026-01-01T10:00:05Z"), file("1_a-1.view", "view", "1_a", "so-1", "2026-01-01T10:00:00Z"),
+        file("1_a-1.png", "top", "1_a", "so-1", "2026-01-01T10:00:00Z"), file("1_a-2.png", "top", "1_a", "so-2", "2026-01-01T10:00:00Z"),
+        { ...file("x.jpg", "photo", "p", "so-1", "2026-01-03T10:00:00Z") },
+      ] });
+      throw new Error("unexpected fetch: " + path);
+    }) as typeof fetch;
+    const res = await realFetch(base + "/api/scans/grid?experiment=exp-1");
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), { scans: [
+      { scan: "1_a", scanned: "so-b", name: "Block 1", date: "2026-01-01T10:00:00Z", tops: [{ plant: "so-2", name: "B1-C2", id: "1_a-2.png" }, { plant: "so-1", name: "B1-C10", id: "1_a-1.png" }] },
+    ] }, "the photo is not a scan; the earliest file dates the scan");
   });
 });
 

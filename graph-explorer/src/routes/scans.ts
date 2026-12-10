@@ -61,6 +61,24 @@ async function scansIn(experiment: string) {
   return [...scans.values()].map(({ plants, ...r }) => ({ ...r, plants: plants.size })).sort((a, b) => a.date.localeCompare(b.date));
 }
 
+// Every scan of an experiment for the page's grid of pictures: the scanned object's name and each plant's top-down picture.
+async function scanGrid(experiment: string) {
+  const objects = (await authedGet(`/core/scientific_objects?experiment=${enc(experiment)}&page_size=100000`)).result;
+  const names = new Map(await Promise.all(objects.map(async (o) => [await compactUri(String(o.uri)), String(o.name ?? o.uri)] as const)));
+  const name = async (uri: string) => names.get(await compactUri(uri)) ?? uri;
+  const scans = new Map<string, { scan: string; scanned: string; name: string; date: string; tops: { plant: string; name: string; id: string }[] }>();
+  for (const f of await rawFiles(`experiments=${enc(experiment)}`)) {
+    const { kind, scan, scanned } = f.metadata ?? {};
+    if (!kind || !scan || !scanned || !KINDS[kind]) continue;
+    const key = `${scan} ${scanned}`;
+    const row = scans.get(key) ?? scans.set(key, { scan, scanned, name: await name(scanned), date: f.date, tops: [] }).get(key)!;
+    if (f.date < row.date) row.date = f.date;
+    if (kind === "top") row.tops.push({ plant: f.target, name: await name(f.target), id: f.uri });
+  }
+  for (const s of scans.values()) s.tops.sort((a, b) => a.name.localeCompare(b.name, "en", { numeric: true }));
+  return [...scans.values()].sort((a, b) => a.date.localeCompare(b.date));
+}
+
 export const handleScans: RouteHandler = async (req, res, { pathname, searchParams }) => {
   if (pathname !== "/api/scans" && !pathname.startsWith("/api/scans/") && pathname !== "/api/photos") return false;
   const q = (k: string) => searchParams.get(k) ?? "";
@@ -81,6 +99,10 @@ export const handleScans: RouteHandler = async (req, res, { pathname, searchPara
     if (pathname === "/api/scans/summary" && req.method === "GET") {
       need("experiment");
       return reply(200, { scans: await scansIn(q("experiment")) });
+    }
+    if (pathname === "/api/scans/grid" && req.method === "GET") {
+      need("experiment");
+      return reply(200, { scans: await scanGrid(q("experiment")) });
     }
     if (pathname === "/api/scans" && req.method === "GET") {
       need("object", "experiment");

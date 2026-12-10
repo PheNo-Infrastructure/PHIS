@@ -18,20 +18,12 @@ async function experimentGroups() {
   ];
 }
 
-// An experiment's files, each named with the object it is on (none when it is on the experiment itself).
+// An experiment's files, each named with the object it is on (none when it is on the experiment itself). Its 3D scans are not
+// rows: the page shows them as a grid of pictures (/api/scans/grid), so here are only its other files and photos.
 async function filesIn(experiment: string) {
-  let files: DataFile[], names = new Map<string, string>();
-  if (experiment === NONE) {
-    files = (await dataFiles("")).filter((f) => !f.provenance?.experiments?.length);
-  } else {
-    const objects = (await authedGet(`/core/scientific_objects?experiment=${enc(experiment)}&page_size=100000`)).result as RawItem[];
-    names = new Map(await Promise.all(objects.map(async (o) => [await compactUri(String(o.uri)), String(o.name ?? o.uri)] as const)));
-    files = await dataFiles(`experiments=${enc(experiment)}`);
-  }
-  const rows = await Promise.all(files.map(async (f) => {
-    const on = names.get(await compactUri(f.target ?? ""));
-    return { id: f.uri, type: "data_file", label: on ? `${f.filename} · ${on}` : f.filename };
-  }));
+  const rows = experiment === NONE
+    ? (await dataFiles("")).filter((f) => !f.provenance?.experiments?.length).map((f) => ({ id: f.uri, type: "data_file", label: f.filename }))
+    : (await otherFiles(experiment, null, true)).map((f) => ({ id: f.id, type: "data_file", label: f.targetName ? `${f.name} · ${f.targetName}` : f.name }));
   return rows.sort((a, b) => a.label.localeCompare(b.label, "en", { numeric: true }));
 }
 
@@ -41,7 +33,7 @@ const IMAGE = /\.(jpe?g|png)$/i;
 // The files PHIS holds in an experiment (or on one object there) that the page's 3D scans and photos do not show already:
 // not the portal's own files, and not a native original the portal has made a scan of (its copies name it as their original).
 // The whole experiment is read even for one object: a block's prepared .ply is marked by copies that sit on its plants.
-async function otherFiles(experiment: string, target: string | null) {
+async function otherFiles(experiment: string, target: string | null, keepPhotos = false) {
   const raw = new Set<string>();
   for (const plugin of await instrumentPlugins()) {
     const uri = plugin.rawProvenance && (await rawProvenance(plugin, false));
@@ -50,7 +42,7 @@ async function otherFiles(experiment: string, target: string | null) {
   const files = await dataFiles(`experiments=${enc(experiment)}`);
   const portal = new Set<string>(), prepared = new Set<string>();
   for (const f of files) {
-    if (!raw.has(await compactUri(f.provenance?.uri ?? "")) || !PORTAL_KINDS.has(f.metadata?.kind ?? "")) continue;
+    if (!raw.has(await compactUri(f.provenance?.uri ?? "")) || !PORTAL_KINDS.has(f.metadata?.kind ?? "") || (keepPhotos && f.metadata?.kind === "photo")) continue;
     portal.add(f.uri);
     if (f.metadata?.original) prepared.add(await compactUri(f.metadata.original));
   }
