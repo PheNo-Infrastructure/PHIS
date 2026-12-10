@@ -86,6 +86,25 @@ async function scanGrid(experiment: string) {
   return [...scans.values()].sort((a, b) => a.date.localeCompare(b.date));
 }
 
+// A scan's extent seen from above: its 3D copy's larger side across (x or y, in its own units), which is what the top
+// picture's longer side spans. The growth strip sizes the pictures by it, so all are on one scale. Files never change, so
+// each is read once; the description is still asked every time, so an account that can't see the file gets nothing.
+const extents = new Map<string, number>(); // ponytail: unbounded, a number per scan copy; an LRU if it ever matters
+async function extentOf(id: string): Promise<number> {
+  await authedGetOne(`/core/datafiles/${enc(id)}/description`);
+  const known = extents.get(id);
+  if (known !== undefined) return known;
+  const b = await authedBytes(`/core/datafiles/${enc(id)}`), v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (let i = 0; i + 16 <= b.length; i += 16) {
+    const x = v.getFloat32(i, true), y = v.getFloat32(i + 4, true);
+    if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+  }
+  const extent = b.length >= 16 ? Math.max(x1 - x0, y1 - y0) : 0;
+  extents.set(id, extent);
+  return extent;
+}
+
 export const handleScans: RouteHandler = async (req, res, { pathname, searchParams }) => {
   if (pathname !== "/api/scans" && !pathname.startsWith("/api/scans/") && pathname !== "/api/photos") return false;
   const q = (k: string) => searchParams.get(k) ?? "";
@@ -117,6 +136,10 @@ export const handleScans: RouteHandler = async (req, res, { pathname, searchPara
         .map((f) => ({ id: f.uri, name: f.filename, date: f.date, view: f.metadata?.view }))
         .sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name, "en", { numeric: true }));
       return reply(200, { photos });
+    }
+    if (pathname === "/api/scans/extent" && req.method === "GET") {
+      need("id");
+      return reply(200, { extent: await extentOf(q("id")) });
     }
     if (pathname === "/api/scans/content" && req.method === "GET") {
       need("id");

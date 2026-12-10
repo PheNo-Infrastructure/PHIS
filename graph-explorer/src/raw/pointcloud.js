@@ -75,9 +75,6 @@ export function topView(p, size = 1200) {
   return { width, height, rgba };
 }
 
-// A timelapse of one plant: each scan's viewing copy moved so its stem base (the middle of its lowest points, the bottom 3%
-// of its height) sits on one spot, then all moved together so the whole series sits in the middle. One scale (`radius`, the
-// farthest point of any date) for all, so the plant grows on screen instead of each scan filling it.
 // ICP about the vertical: the turn (cos, sin) and sideways shift that best lay the points src onto dst (both [x, y, z]
 // lists, src already roughly placed). Each round pairs every point with its nearest within reach (a grid of that size)
 // and keeps the closest 80%, so new growth with nothing to pair finds no partner and does not pull. Eight starting turns
@@ -149,6 +146,9 @@ function icpYaw(src, dst) {
 }
 const cellKey = (p, cell) => (Math.floor(p[0] / cell) * 4096 + Math.floor(p[1] / cell)) * 4096 + Math.floor(p[2] / cell);
 
+// A timelapse of one plant: each date's viewing copy placed (centred, turned by PCA, then ICP onto the date before; see
+// below), standing on its lowest point, the tallest date's middle at the centre. One scale (`radius`, the farthest point
+// of any date) for all, so the plant grows on screen instead of each scan filling it.
 export function alignSeries(views) {
   const dv = (b) => new DataView(b.buffer, b.byteOffset, b.byteLength);
   const at = (v, i, j) => v.getFloat32(i * 16 + j * 4, true);

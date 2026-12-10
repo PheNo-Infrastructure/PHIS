@@ -4622,3 +4622,24 @@ test("experiment delete: an object that still has parts when its turn comes (a P
     assert.ok(gone.some((p) => p.startsWith("/core/scientific_objects/so-block")));
   });
 });
+
+test("a scan's extent seen from above (for the growth strip's one scale): its 3D copy's larger side across, read once, only for an account that can see the file", async () => {
+  await withServer(async (base) => {
+    let reads = 0;
+    const view = Buffer.alloc(3 * 16);
+    [[-10, 0, 0], [30, 5, 7], [0, -20, 3]].forEach((p, i) => p.forEach((x, j) => view.writeFloatLE(x, i * 16 + j * 4)));
+    globalThis.fetch = (async (url: string) => {
+      if (url.includes("/security/authenticate")) return jsonResponse(200, { result: { token: "tok" } });
+      if (url.includes("/ontology/name_space")) return jsonResponse(200, { result: {} });
+      const path = decodeURIComponent(url.slice(url.indexOf("/rest") + 5));
+      if (path === "/core/datafiles/v-1/description") return jsonResponse(200, { result: { uri: "v-1", filename: "a.view" } });
+      if (path === "/core/datafiles/v-2/description") return jsonResponse(403, { result: {}, metadata: { status: [{ message: "no" }] } });
+      if (path === "/core/datafiles/v-1") { reads++; return new Response(view, { status: 200 }); }
+      throw new Error(`unexpected fetch: ${path}`);
+    }) as typeof fetch;
+    assert.deepEqual(await (await realFetch(`${base}/api/scans/extent?id=v-1`)).json(), { extent: 40 }, "x from -10 to 30 (y spans 25)");
+    assert.deepEqual(await (await realFetch(`${base}/api/scans/extent?id=v-1`)).json(), { extent: 40 });
+    assert.equal(reads, 1, "the file is read once");
+    assert.notEqual((await realFetch(`${base}/api/scans/extent?id=v-2`)).status, 200, "a file this account can't see gives nothing");
+  });
+});

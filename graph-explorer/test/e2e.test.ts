@@ -3497,6 +3497,7 @@ test("e2e: Show growth of one plant on many dates wraps them onto lines so the p
     await page.route("**/api/datafiles*", (r) => r.fulfill(json(new URL(r.request().url()).searchParams.get("experiment") ? [] : [{ id: "cat-datafiles/exp-1", type: "category", label: "Exp one", hint: "12 files" }])));
     await page.route("**/api/scans/grid*", (r) => r.fulfill(json({ scans: Array.from({ length: 12 }, (_, d) => ({ scan: `${d}_a`, scanned: "so-b1", name: "Block 1", date: `2026-01-${String(d + 1).padStart(2, "0")}T10:00:00Z`, tops: [{ plant: "so-1", name: "B1-C1", id: "t" + d, view: "v" + d }] })) })));
     await page.route("**/api/scans/content*", (r) => r.fulfill({ status: 200, contentType: "image/png", body: png }));
+    await page.route("**/api/scans/extent*", (r) => r.fulfill(json({ extent: 10 * (Number(new URL(r.request().url()).searchParams.get("id")!.slice(1)) + 1) }))); // grows 10 to 120
     await page.setViewportSize({ width: 1600, height: 900 });
     await page.goto(base + "/#browse");
     await idle(page);
@@ -3513,6 +3514,12 @@ test("e2e: Show growth of one plant on many dates wraps them onto lines so the p
     assert.ok(new Set(boxes.map((b) => b.top)).size > 1, "the dates wrap onto more than one line");
     assert.ok(boxes[0].w > 180, `and the pictures are big (${boxes[0].w} px; 12 across would be about 115)`);
     assert.deepEqual(await page.locator("#growthStrip .growth-date").first().innerText(), "1 Jan", "each picture names its date");
+    const img = (i: number) => pics.nth(i).locator("img").evaluate((el) => el.getBoundingClientRect().width);
+    await page.waitForFunction(() => { const imgs = document.querySelectorAll("#growthStrip .growth-pic img"); return imgs[0].getBoundingClientRect().width < imgs[11].getBoundingClientRect().width / 5; });
+    const [first, last] = [await img(0), await img(11)];
+    assert.ok(Math.abs(first / last - 1 / 12) < 0.02, `on one scale: the first is a twelfth of the last (${first} vs ${last})`);
+    await page.locator("#growthStrip .growth-scale input").uncheck();
+    assert.equal(Math.round(await img(0)), Math.round(await img(11)), "Same scale off: each fills its box");
   });
 });
 

@@ -719,7 +719,7 @@ async function openGrowthStrip(grid) {
   const dlg = document.createElement("dialog");
   dlg.className = "grid-dialog growth-dialog";
   dlg.id = "growthStrip";
-  dlg.innerHTML = `<div class="growth-head"><b>Growth</b><span class="page-note">Reading the scans…</span><button type="button" class="btn small growth-close">Close</button></div><div class="growth-body"></div>`;
+  dlg.innerHTML = `<div class="growth-head"><b>Growth</b><span class="page-note">Reading the scans…</span><label class="growth-scale" title="Every picture drawn to one scale, so the plants' sizes compare; off, each fills its box"><input type="checkbox" checked> Same scale</label><button type="button" class="btn small growth-close">Close</button></div><div class="growth-body"></div>`;
   document.body.appendChild(dlg);
   dlg.addEventListener("close", () => dlg.remove());
   dlg.addEventListener("cancel", (e) => { if (dlg.querySelector(".scan-fs")) e.preventDefault(); }); // Escape closes the 3D view first
@@ -752,7 +752,7 @@ async function openGrowthStrip(grid) {
       const shot = shots.get(p)?.get(d);
       if (!shot) return `<div class="growth-cell"><span class="growth-miss">–</span><span class="growth-date">${dayName(d)}</span></div>`;
       picked.push({ ...shot, name: names.get(p) ?? shot.t.name });
-      return `<div class="growth-cell"><button type="button" class="growth-pic" data-k="${picked.length - 1}" title="${escapeHtml(shot.t.name)}, ${dayName(d)}: see it in 3D"><img alt="${escapeHtml(shot.t.name)}" data-src="api/scans/content?id=${encodeURIComponent(shot.t.id)}"></button><span class="growth-date">${dayName(d)}</span></div>`;
+      return `<div class="growth-cell"><button type="button" class="growth-pic" data-k="${picked.length - 1}" data-view="${escapeHtml(shot.t.view ?? "")}" title="${escapeHtml(shot.t.name)}, ${dayName(d)}: see it in 3D"><img alt="${escapeHtml(shot.t.name)}" data-src="api/scans/content?id=${encodeURIComponent(shot.t.id)}"></button><span class="growth-date">${dayName(d)}</span></div>`;
     }).join("")}</div></div>`).join("")}`).join("");
   // the pictures as big as the window allows: each plant's dates on k lines, k chosen so they come out biggest (no smaller
   // than 60 px; past that it scrolls)
@@ -775,6 +775,26 @@ async function openGrowthStrip(grid) {
   fit();
   new ResizeObserver(fit).observe(dlg);
   loadPicturesInOrder(body);
+  // One scale: each scan's real size across (api/scans/extent, from its 3D copy) sets its picture's size against the
+  // biggest shown, read top down a few at a time; the pictures settle as the sizes come in. Off: each fills its box.
+  const scale = dlg.querySelector(".growth-scale input"), sizes = new Map();
+  const applyScale = () => {
+    const max = Math.max(0, ...sizes.values());
+    body.querySelectorAll(".growth-pic").forEach((b) => {
+      const e = sizes.get(b.dataset.view);
+      b.style.setProperty("--r", scale.checked && e && max ? String(e / max) : "1");
+    });
+  };
+  scale.addEventListener("change", applyScale);
+  const views = [...new Set([...body.querySelectorAll(".growth-pic[data-view]")].map((b) => b.dataset.view).filter(Boolean))];
+  let nextView = 0;
+  const readSizes = async () => {
+    while (nextView < views.length && dlg.isConnected) {
+      const id = views[nextView++];
+      try { sizes.set(id, (await scanJson(`api/scans/extent?id=${encodeURIComponent(id)}`)).extent); applyScale(); } catch { /* that picture keeps its box */ }
+    }
+  };
+  for (let k = 0; k < 6; k++) readSizes();
   body.addEventListener("click", (e) => {
     const b = e.target.closest(".growth-pic");
     if (!b) return;

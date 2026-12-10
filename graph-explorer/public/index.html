@@ -352,8 +352,9 @@ body:not([data-view="browse"]) #graphPane { display: none; }
 .growth-cells { display: grid; grid-template-columns: repeat(var(--gcols, 12), var(--pic, 90px)); gap: 6px; }
 .growth-cell { display: flex; flex-direction: column; align-items: center; }
 .growth-date { font-size: 11px; color: var(--ink-muted); line-height: 16px; }
-.growth-pic { padding: 0; border: 0; background: #111; border-radius: 4px; cursor: pointer; display: block; }
-.growth-pic img { width: var(--pic, 90px); height: var(--pic, 90px); object-fit: contain; border-radius: 4px; display: block; }
+.growth-pic { padding: 0; border: 0; background: #111; border-radius: 4px; cursor: pointer; display: grid; place-items: center; width: var(--pic, 90px); height: var(--pic, 90px); }
+.growth-scale { font-size: 13px; display: flex; align-items: center; gap: 4px; }
+.growth-pic img { width: calc(var(--pic, 90px) * var(--r, 1)); height: calc(var(--pic, 90px) * var(--r, 1)); object-fit: contain; border-radius: 4px; display: block; }
 .growth-pic:hover, .growth-pic:focus-visible { outline: 2px solid var(--accent); }
 .growth-miss { width: var(--pic, 90px); height: var(--pic, 90px); display: grid; place-items: center; color: var(--ink-faint); border: 1px dashed var(--border); border-radius: 4px; box-sizing: border-box; }
 .scan-sort { display: flex; gap: 14px; flex-wrap: wrap; font-size: 13px; margin: 4px 0; }
