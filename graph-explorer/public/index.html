@@ -1597,7 +1597,19 @@ function itemsForPane() {
   // Items with a `parent` (a germplasm's species — see the backend's list.ts) sit under it: a
   // category lists only the parentless ones, an opened node lists its own children.
   if (p.type !== "category") return categoryRows(p).filter(i => i.parent === p.id);
+  if (p.id.startsWith("cat-datafiles/") && !CATEGORY_ITEMS[p.id]) loadFilesOf(p.id);
   return (CATEGORY_ITEMS[p.id] || []).filter(i => !i.parent);
+}
+// An experiment's data files are read when it is opened in Browse (Data files lists one row per experiment), not at page start.
+const filesLoading = new Set();
+function loadFilesOf(id) {
+  if (filesLoading.has(id)) return;
+  filesLoading.add(id);
+  fetch(`api/datafiles?experiment=${encodeURIComponent(id.slice("cat-datafiles/".length))}`)
+    .then(r => (r.ok ? r.json() : Promise.reject(new Error(`PHIS answered ${r.status}`))))
+    .then(items => { CATEGORY_ITEMS[id] = items; })
+    .catch(err => { CATEGORY_ITEMS[id] = []; showToast(`Couldn't read these files: ${err.message}`, 6000); })
+    .finally(() => { filesLoading.delete(id); render(); });
 }
 function categoryRows(item) { return CATEGORY_ITEMS[CATEGORY_FOR_TYPE[item.type]] || []; }
 
@@ -1689,7 +1701,7 @@ function emptyHint(text) {
 // What an empty category says instead of "Nothing here yet" — where the thing is, or why there is nothing.
 const EMPTY_HINTS = {
   "cat-tabular": "Measured values aren't listed on their own: open an experiment — its Variables tab and chart grid show them — or a plant, whose page lists its measurements.",
-  "cat-datafiles": "PHIS holds no data files yet, and this app doesn't import them. Look in PHIS if you expect some.",
+  "cat-datafiles": "No data files in PHIS.",
   "cat-documents": "PHIS holds no documents yet, and this app doesn't manage them. Look in PHIS if you expect some.",
 };
 function renderRows() {
@@ -1703,7 +1715,7 @@ function renderRows() {
   els.rowlist.innerHTML = "";
   rowOrder = items.map(it => it.id);
   addressableItems = new Map(items.map(it => [it.id, it]));
-  if (!items.length) return emptyHint(EMPTY_HINTS[p.id] || "Nothing here yet.");
+  if (!items.length) return emptyHint(filesLoading.has(p.id) ? "Loading…" : EMPTY_HINTS[p.id] || "Nothing here yet.");
   items.forEach(item => els.rowlist.appendChild(rowEl(item)));
 }
 

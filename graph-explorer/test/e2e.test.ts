@@ -848,6 +848,34 @@ test("e2e: a PHIS name containing HTML is shown as text everywhere (rows, title,
   });
 });
 
+test("e2e: Browse > Data files lists one row per experiment and opens one experiment's files", async () => {
+  await withServerAndBrowser(async (base, page) => {
+    const asked: string[] = [];
+    const json = (body: unknown) => ({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
+    await page.route("**/api/datafiles*", (r) => {
+      const exp = new URL(r.request().url()).searchParams.get("experiment");
+      if (exp) asked.push(exp);
+      return r.fulfill(json(exp ? [{ id: "f-1", type: "data_file", label: "a.ply · B1" }, { id: "f-2", type: "data_file", label: "b.xlsx" }]
+        : [{ id: "cat-datafiles/exp-1", type: "category", label: "Exp one", hint: "2 files" }, { id: "cat-datafiles/none", type: "category", label: "Not in an experiment", hint: "files with no experiment" }]));
+    });
+    await page.route("**/api/node-detail?type=data_file*", (r) => r.fulfill(json({ uri: "f-1", actions: [], facts: [{ label: "Kind", value: "raw file (.ply)" }], relations: [] })));
+    await page.goto(base + "/#browse");
+    await idle(page);
+    await page.click('.row[data-id="cat-data"] .row-open');
+    await page.click('.row[data-id="cat-datafiles"] .row-open');
+    await idle(page);
+    assert.match(await page.locator("#rowlist").innerText(), /Exp one\s+2 files[\s\S]*Not in an experiment/);
+    assert.deepEqual(asked, [], "no experiment's files are read before one is opened");
+    await page.click('.row[data-id="cat-datafiles/exp-1"] .row-open');
+    await idle(page);
+    assert.deepEqual(asked, ["exp-1"]);
+    assert.match(await page.locator("#rowlist").innerText(), /a\.ply · B1[\s\S]*b\.xlsx/);
+    await page.click('.row[data-id="f-1"] .row-open');
+    await idle(page);
+    assert.equal((await page.locator("#selfChip").innerText()).trim(), "a.ply · B1", "the file opens on its own page");
+  });
+});
+
 test("e2e: Browse lists the parts of a variable (entities, characteristics, methods, units), and a factor + a unit offers 'Link selection'", async () => {
   await withServerAndBrowser(async (base, page) => {
     for (const [path, name] of [["entities", "Plant"], ["characteristics", "Height"], ["methods", "3D scan"], ["units", "DegreeCelsius"]]) {
