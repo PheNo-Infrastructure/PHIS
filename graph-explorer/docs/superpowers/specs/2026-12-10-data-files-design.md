@@ -42,7 +42,7 @@ The owner asked for native TraitFinder `.ply` files to be "as close as possible 
 | Question | Considered | Chosen |
 |---|---|---|
 | Files in the graph | each file a node / one "N files" node per object / out of the graph | out of the graph (GraphDB only) |
-| Browse > Data files | flat list with object and experiment on each row / grouped by experiment | grouped by experiment (my call; owner had no preference). Scientific objects in Browse are grouped the same way |
+| Browse > Data files | flat list with object and experiment on each row / grouped by experiment | grouped by experiment (my call; owner had no preference). An experiment's files load only when it is opened, so the page start stays light |
 | 3D for a native `.ply` | view on the fly, no writes / prepare once: make the portal's copies | prepare once (owner: as close as possible to portal uploads) |
 | Making a native original look like a portal one | relabel it in place / a second PHIS record on the same stored file / leave it and let the copies point at it | leave it; copies point at it. PHIS has no update for a data file, and a second record shares the bytes (see anti-goals) |
 
@@ -54,7 +54,7 @@ Opened from Browse and from the files lists. Same layout as other pages:
 
 - kicker `data file · <type>`, name = file name, Open in PHIS link, **View** (images, full screen like photos) or
   **Download** (everything else, byte for byte).
-- facts: date, size, kind (by extension), stored by (`the portal` when its provenance and labels say so, else
+- facts: date, kind (by extension), stored by (`the portal` when its provenance and labels say so, else
   `uploaded in PHIS`).
 - links, each a chip that opens its page: About (the target: object or experiment), Experiment, Provenance.
 - extra details: the file's `metadata` as key/value.
@@ -66,14 +66,15 @@ Opened from Browse and from the files lists. Same layout as other pages:
   2026-12-10). Experiment page: under 3D scans.
 - Lists every file with that target (object page) or in that experiment (experiment page) that the 3D scans and photos
   blocks do not already show. A prepared native original is shown by 3D scans, so it leaves this list.
-- Row: picture for images, name, object (experiment page only), date, size, View or Download; the row opens the file's
+- Row: picture for images, name, object (experiment page only), date, View or Download; the row opens the file's
   page. Find box and count past 6 rows. Left out when empty.
 
 ### 3. Browse > Data files
 
-- One row per experiment, with its file count; one more row for files in no experiment.
-- Opening one lists all its files (no 500 cap; loads as you scroll, like the import's Inspect windows), each row with
-  name, object and date, and a find box.
+- One row per experiment, with its file count (`GET /core/datafiles/count?experiments=`); one more row, "Not in an
+  experiment", for files with no experiment.
+- Opening one loads all its files (no 500 cap), each row with name and object. Browse's own search finds them.
+- PHIS gives no file size, so size is shown nowhere (the mockups had it).
 
 ### 4. Preparing a native PlantEye `.ply`
 
