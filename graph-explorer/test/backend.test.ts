@@ -4543,19 +4543,24 @@ test("scans from a native original: copies point at it, the scan shows it as its
   });
 });
 
-test("scans grid: one entry per scan with the scanned object's name and each plant's top-down picture and 3D view, plants in name order", async () => {
+test("scans grid: one entry per scan with the scanned object's name, its factor levels, and each plant's top-down picture and 3D view, plants in name order", async () => {
   await withServer(async (base) => {
-    const file = (uri: string, kind: string, scan: string, target: string, date: string) => ({ uri, filename: uri, date, target, provenance: { uri: "prov-raw", experiments: ["exp-1"] }, metadata: { kind, scan, scanned: "so-b" } });
+    const file = (uri: string, kind: string, scan: string, target: string, date: string, scanned = "so-b") => ({ uri, filename: uri, date, target, provenance: { uri: "prov-raw", experiments: ["exp-1"] }, metadata: { kind, scan, scanned } });
     globalThis.fetch = (async (url: string) => {
       if (url.includes("/security/authenticate")) return jsonResponse(200, { result: { token: "tok" } });
       if (url.includes("/ontology/name_space")) return jsonResponse(200, { result: {} });
       const path = decodeURIComponent(url.slice(url.indexOf("/rest") + 5));
       if (path.startsWith("/core/provenances?")) return jsonResponse(200, { result: [{ uri: "prov-raw", name: "PlantEye_RawScans" }] });
-      if (path.startsWith("/core/scientific_objects?experiment=exp-1")) return jsonResponse(200, { result: [{ uri: "so-b", name: "Block 1" }, { uri: "so-1", name: "B1-C10" }, { uri: "so-2", name: "B1-C2" }] });
+      if (path === "/core/experiments/exp-1/factors") return jsonResponse(200, { result: [{ uri: "f-t", name: "Treatment", levels: [{ uri: "l-15", name: "15C" }, { uri: "l-20", name: "20C" }] }] });
+      if (path === "/core/experiments/exp-1") return jsonResponse(200, { result: { uri: "exp-1", factors: [] } });
+      if (path.includes("factor_levels=l-15")) return jsonResponse(200, { result: [{ uri: "so-1" }, { uri: "so-2" }, { uri: "so-3" }] });
+      if (path.includes("factor_levels=l-20")) return jsonResponse(200, { result: [{ uri: "so-4" }] });
+      if (path.startsWith("/core/scientific_objects?experiment=exp-1")) return jsonResponse(200, { result: [{ uri: "so-b", name: "Block 1" }, { uri: "so-c", name: "Block 2" }, { uri: "so-1", name: "B1-C10" }, { uri: "so-2", name: "B1-C2" }, { uri: "so-3", name: "B2-C1" }, { uri: "so-4", name: "B2-C2" }] });
       if (path.startsWith("/core/datafiles?experiments=exp-2")) return jsonResponse(200, { result: [] });
       if (path.startsWith("/core/datafiles?")) return jsonResponse(200, { result: [
         file("1_a.ply", "original", "1_a", "so-b", "2026-01-01T10:00:05Z"), file("1_a-1.view", "view", "1_a", "so-1", "2026-01-01T10:00:00Z"),
         file("1_a-1.png", "top", "1_a", "so-1", "2026-01-01T10:00:00Z"), file("1_a-2.png", "top", "1_a", "so-2", "2026-01-01T10:00:00Z"),
+        file("1_b-3.png", "top", "1_b", "so-3", "2026-01-01T11:00:00Z", "so-c"), file("1_b-4.png", "top", "1_b", "so-4", "2026-01-01T11:00:00Z", "so-c"),
         { ...file("x.jpg", "photo", "p", "so-1", "2026-01-03T10:00:00Z") },
       ] });
       throw new Error("unexpected fetch: " + path);
@@ -4563,8 +4568,9 @@ test("scans grid: one entry per scan with the scanned object's name and each pla
     const res = await realFetch(base + "/api/scans/grid?experiment=exp-1");
     assert.equal(res.status, 200);
     assert.deepEqual(await res.json(), { scans: [
-      { scan: "1_a", scanned: "so-b", name: "Block 1", date: "2026-01-01T10:00:00Z", tops: [{ plant: "so-2", name: "B1-C2", id: "1_a-2.png" }, { plant: "so-1", name: "B1-C10", id: "1_a-1.png", view: "1_a-1.view" }] },
-    ] }, "the photo is not a scan; the earliest file dates the scan");
+      { scan: "1_a", scanned: "so-b", name: "Block 1", date: "2026-01-01T10:00:00Z", levels: { Treatment: "15C" }, tops: [{ plant: "so-2", name: "B1-C2", id: "1_a-2.png" }, { plant: "so-1", name: "B1-C10", id: "1_a-1.png", view: "1_a-1.view" }] },
+      { scan: "1_b", scanned: "so-c", name: "Block 2", date: "2026-01-01T11:00:00Z", levels: { Treatment: "mixed" }, tops: [{ plant: "so-3", name: "B2-C1", id: "1_b-3.png" }, { plant: "so-4", name: "B2-C2", id: "1_b-4.png" }] },
+    ] }, "the photo is not a scan; the earliest file dates the scan; a block takes its plants' level, or mixed");
     assert.deepEqual(await (await realFetch(base + "/api/scans/grid?experiment=exp-2")).json(), { scans: [] }, "no scans: the objects are not read");
   });
 });

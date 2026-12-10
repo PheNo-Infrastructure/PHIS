@@ -153,6 +153,18 @@ Source: the owner's meeting notes (management 9 Nov, data portal discussion 13 N
 | **Treatment and genotype mapped to PHIS objects; Horten version metadata field** | 16 Oct | Factor/germplasm reuse is built (2026-11-10); the metadata field is open, ask where Thomas and Marius want it. |
 | **Nomenclature, variable names** | 13 Nov | Thomas and Marius come back to us. |
 
+## TODO: the selection and raw files (owner, 2026-12-10: "like them all")
+
+Build one at a time, each on its own short branch, in this order:
+
+1. **Growth strip**: select plants, then Show growth: a row per plant with its top-down picture on every scan date; a click opens that 3D view.
+2. **Selected files as items**: a file row ctrl-clicks into the selection; Download and Prepare 3D view apply to them.
+3. **Download raw files**: select plants, blocks or experiments (optionally a date range) and get one zip of the original scans and pictures, by object and date. Owner chose a zip streamed by the portal (option A), with a warning above a set size and a hard cap.
+4. **Compare in 3D**: 2 to 4 plants, or one plant on several dates, side by side, turning together.
+5. **Remove scans in bulk**: last, with the strictest confirm (lists every scan and plant, the count is typed to go ahead); PHIS cannot restore them.
+
+Also: the scan grid could follow the usual click rules (ctrl-click a picture selects the plant, a heading its object).
+
 ## TODO: large lists (owner, 2026-12-10)
 
 Every Browse list reads one PHIS page of 500 (`src/routes/list.ts`) and stops there: on phis-test Data files showed 500 of 2,725, and objects, germplasm and persons are capped the same way. Browse must show the full state of the platform: load further as you scroll (as the import's Inspect windows do) with a find box and a true count. Data files get this in the data-files work; the other lists are a separate step, not started.

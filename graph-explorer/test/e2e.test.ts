@@ -888,8 +888,8 @@ test("e2e: an experiment under Browse > Data files shows its 3D scans as a day-b
     await page.route("**/api/scans/grid*", (r) => r.fulfill(json({ scans: [
       { scan: "1_a", scanned: "so-b1", name: "Block 1", date: "2026-01-01T10:00:00Z", tops: [top("so-1", "B1-C1", "t1"), top("so-2", "B1-C2", "t2")] },
       { scan: "2_a", scanned: "so-b1", name: "Block 1", date: "2026-01-02T10:00:00Z", tops: [top("so-1", "B1-C1", "t3"), top("so-2", "B1-C2", "t4")] },
-      { scan: "2_b", scanned: "so-b2", name: "Block 2", date: "2026-01-02T10:05:00Z", tops: [top("so-3", "B2-C1", "t5")] },
-    ] })));
+      { scan: "2_b", scanned: "so-b2", name: "Block 2", date: "2026-01-02T10:05:00Z", levels: { Treatment: "15C" }, tops: [top("so-3", "B2-C1", "t5")] },
+    ].map((s) => ({ levels: { Treatment: "20C" }, ...s })) })));
     await page.route("**/api/scans/content*", (r) => new URL(r.request().url()).searchParams.get("id")!.startsWith("v-")
       ? r.fulfill({ status: 200, contentType: "application/octet-stream", body: Buffer.alloc(48) }) : r.fulfill({ status: 200, contentType: "image/png", body: png }));
     await page.route("**/api/open*", (r) => r.fulfill(json({ id: "so-1", type: "scientific_object", label: "B1-C1" })));
@@ -914,7 +914,18 @@ test("e2e: an experiment under Browse > Data files shows its 3D scans as a day-b
     await fs.locator(".scan-fs-cap", { hasText: "3 points" }).waitFor();
     assert.match(await fs.locator(".scan-fs-cap").innerText(), /^B1-C1 · 1 Jan 2026/, "the plant and the scan it shows");
     assert.equal(await page.locator("#scanBox").count(), 0, "straight to the 3D view, not the plant's page");
-    await fs.getByRole("button", { name: "Plant page" }).click();
+    await fs.getByRole("button", { name: "Close" }).click();
+    // Sorting: objects by a factor's level (shown in the heading), days oldest first; remembered in this browser
+    await grid.locator("..").locator("..").locator('select[data-sort="objects"]').selectOption("Treatment");
+    assert.deepEqual(await page.locator("#detailBody .scan-grid thead th").allInnerTexts().then((t) => t.map((x) => x.trim())), ["", "Block 2\n15C", "Block 1\n20C"]);
+    await page.locator('#detailBody select[data-sort="days"]').selectOption("oldest");
+    assert.deepEqual(await page.locator("#detailBody .scan-grid tbody th").allInnerTexts(), ["1 Jan", "2 Jan"]);
+    await page.reload(); // the page comes back where it was
+    await page.locator("#detailBody .scan-grid").waitFor();
+    assert.deepEqual(await page.locator("#detailBody .scan-grid tbody th").allInnerTexts(), ["1 Jan", "2 Jan"], "the order is remembered");
+    await page.locator("#detailBody .scan-grid tbody tr").first().locator("td").nth(1).locator('img[alt="B1-C1"]').click();
+    await page.locator(".scan-fs .scan-fs-cap", { hasText: "3 points" }).waitFor();
+    await page.locator(".scan-fs").getByRole("button", { name: "Plant page" }).click();
     assert.equal(await page.locator(".scan-fs").count(), 0);
     await page.locator("#scanBox .scan-day").first().waitFor();
     assert.equal(await page.locator('#scanBox .scan-day[aria-pressed="true"]').innerText(), "1 Jan", "the plant opens on the scan that was clicked, not its latest");

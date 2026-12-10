@@ -548,6 +548,9 @@ async function loadOtherFiles(item) {
 // A cell holds each plant's top-down picture of that scan; a picture opens that plant on that scan. On the experiment's own
 // page (owner given) each scan also has Remove…, and the box goes when there are no scans.
 let scanWanted = null; // the scan the next plant page opens on (loadScans)
+// How the grid is ordered, remembered in this browser: days newest or oldest first; objects by name or by a factor's level.
+const SCAN_SORT_KEY = "ge.scanSort";
+const scanSort = () => { try { return { days: "newest", objects: "name", ...JSON.parse(localStorage.getItem(SCAN_SORT_KEY) ?? "{}") }; } catch { return { days: "newest", objects: "name" }; } };
 async function loadScanGrid(at, experiment, owner = null) {
   if (!at) return;
   let scans;
@@ -557,20 +560,36 @@ async function loadScanGrid(at, experiment, owner = null) {
   if (!scans.length) { if (owner) at.remove(); return; }
   at.nextElementSibling?.classList.contains("detail-empty") && at.nextElementSibling.remove();
   const dayOf = (s) => new Date(s.date).toLocaleDateString("sv-SE"); // YYYY-MM-DD, local
-  const days = [...new Set(scans.map(dayOf))].sort().reverse();
-  const manyYears = new Set(days.map((d) => d.slice(0, 4))).size > 1;
+  const allDays = [...new Set(scans.map(dayOf))].sort();
+  const manyYears = new Set(allDays.map((d) => d.slice(0, 4))).size > 1;
   const dayName = (d) => new Date(d + "T12:00").toLocaleDateString("en-GB", { day: "numeric", month: "short", ...(manyYears ? { year: "numeric" } : {}) });
-  const blocks = [...new Map(scans.map((s) => [s.scanned, s.name])).entries()].sort((a, b) => a[1].localeCompare(b[1], "en", { numeric: true }));
+  const factors = [...new Set(scans.flatMap((s) => Object.keys(s.levels ?? {})))].sort();
+  const natural = (a, b) => a.localeCompare(b, "en", { numeric: true });
   const cell = (s) => `<div class="scan-cell">${s.tops.map((t, ti) => `<button type="button" class="scan-pic" data-i="${scans.indexOf(s)}" data-t="${ti}" title="${escapeHtml(t.name)}: open its 3D view"><img loading="lazy" alt="${escapeHtml(t.name)}" src="api/scans/content?id=${encodeURIComponent(t.id)}"></button>`).join("")}
     <small>${new Date(s.date).toLocaleTimeString("en-GB", { timeStyle: "short" })} · ${s.tops.length} ${s.tops.length === 1 ? "plant" : "plants"}</small>
     ${owner ? `<button type="button" class="btn ghost small scan-remove" data-i="${scans.indexOf(s)}">Remove…</button>` : ""}</div>`;
-  at.innerHTML = `<div class="rel-label">3D scans · ${scans.length} ${scans.length === 1 ? "scan" : "scans"} of ${blocks.length} ${blocks.length === 1 ? "object" : "objects"} on ${days.length} ${days.length === 1 ? "day" : "days"}, newest first</div>
-    <p class="page-note">Click a plant to see that scan of it in 3D, full screen.</p>
-    <div class="scan-grid-wrap"><table class="scan-grid"><thead><tr><th></th>${blocks.map(([, name]) => `<th>${escapeHtml(name)}</th>`).join("")}</tr></thead>
-    <tbody>${days.map((d) => `<tr><th>${dayName(d)}</th>${blocks.map(([id]) => {
-      const here = scans.filter((s) => s.scanned === id && dayOf(s) === d);
-      return here.length ? `<td>${here.map(cell).join("")}</td>` : `<td class="scan-miss">not scanned</td>`;
-    }).join("")}</tr>`).join("")}</tbody></table></div>`;
+  const draw = () => {
+    const sort = scanSort(), by = factors.includes(sort.objects) ? sort.objects : null;
+    const days = sort.days === "oldest" ? allDays : [...allDays].reverse();
+    const level = (s) => (by && s.levels?.[by]) || "";
+    // by a factor: its level, then the name; an object with no level goes last
+    const blocks = [...new Map(scans.map((s) => [s.scanned, s])).values()]
+      .sort((a, b) => (by ? (!level(a) - !level(b)) || natural(level(a), level(b)) : 0) || natural(a.name, b.name));
+    at.innerHTML = `<div class="rel-label">3D scans · ${scans.length} ${scans.length === 1 ? "scan" : "scans"} of ${blocks.length} ${blocks.length === 1 ? "object" : "objects"} on ${days.length} ${days.length === 1 ? "day" : "days"}</div>
+      <div class="scan-sort"><label>Days <select data-sort="days"><option value="newest">newest first</option><option value="oldest"${sort.days === "oldest" ? " selected" : ""}>oldest first</option></select></label>
+        <label>Objects <select data-sort="objects"><option value="name">by name</option>${factors.map((f) => `<option value="${escapeHtml(f)}"${f === by ? " selected" : ""}>by ${escapeHtml(f)}</option>`).join("")}</select></label></div>
+      <p class="page-note">Click a plant to see that scan of it in 3D, full screen.</p>
+      <div class="scan-grid-wrap"><table class="scan-grid"><thead><tr><th></th>${blocks.map((b) => `<th>${escapeHtml(b.name)}${level(b) ? `<br><small>${escapeHtml(level(b))}</small>` : ""}</th>`).join("")}</tr></thead>
+      <tbody>${days.map((d) => `<tr><th>${dayName(d)}</th>${blocks.map((b) => {
+        const here = scans.filter((s) => s.scanned === b.scanned && dayOf(s) === d);
+        return here.length ? `<td>${here.map(cell).join("")}</td>` : `<td class="scan-miss">not scanned</td>`;
+      }).join("")}</tr>`).join("")}</tbody></table></div>`;
+    at.querySelectorAll("select[data-sort]").forEach((sel) => sel.addEventListener("change", () => {
+      try { localStorage.setItem(SCAN_SORT_KEY, JSON.stringify({ ...scanSort(), [sel.dataset.sort]: sel.value })); } catch { /* not remembered, still sorted */ }
+      draw();
+    }));
+  };
+  draw();
   at.onclick = async (e) => {
     const gone = e.target.closest(".scan-remove");
     if (gone) {

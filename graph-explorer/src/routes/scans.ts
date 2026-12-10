@@ -7,6 +7,7 @@ import type { RouteHandler } from "../http.ts";
 import { instrumentPlugins } from "../import/plugins.ts";
 import { dataFiles, rawFiles, rawProvenance, storeRawFile, type DataFile } from "../raw-files.ts";
 import { csvRows } from "./graph.ts";
+import { factorsOf } from "../experiment-factors.ts";
 
 const enc = encodeURIComponent;
 const MAX_FILE = 104857600; // PHIS refuses a data file this big or bigger
@@ -55,7 +56,7 @@ async function scanGrid(experiment: string) {
   const objects = (await authedGet(`/core/scientific_objects?experiment=${enc(experiment)}&page_size=100000`)).result;
   const names = new Map(await Promise.all(objects.map(async (o) => [await compactUri(String(o.uri)), String(o.name ?? o.uri)] as const)));
   const name = async (uri: string) => names.get(await compactUri(uri)) ?? uri;
-  const scans = new Map<string, { scan: string; scanned: string; name: string; date: string; tops: { plant: string; name: string; id?: string; view?: string }[] }>();
+  const scans = new Map<string, { scan: string; scanned: string; name: string; date: string; levels?: Record<string, string>; tops: { plant: string; name: string; id?: string; view?: string }[] }>();
   for (const f of files) {
     const { kind, scan, scanned } = f.metadata as { kind: string; scan: string; scanned: string };
     const key = `${scan} ${scanned}`;
@@ -69,6 +70,19 @@ async function scanGrid(experiment: string) {
   }
   for (const s of scans.values()) s.tops = s.tops.filter((t) => t.id); // a plant is shown by its picture
   for (const s of scans.values()) s.tops.sort((a, b) => a.name.localeCompare(b.name, "en", { numeric: true }));
+  // Each factor's level of the scanned object, for sorting the grid: its own, else its plants' when they all share one ("mixed" when not).
+  for (const f of await factorsOf(experiment)) {
+    const levelOf = new Map<string, string>();
+    for (const l of f.levels ?? []) {
+      const objects = (await authedGet(`/core/scientific_objects?experiment=${enc(experiment)}&factor_levels=${enc(l.uri)}&page_size=100000`)).result;
+      for (const o of objects) levelOf.set(await compactUri(String(o.uri)), String(l.name));
+    }
+    for (const s of scans.values()) {
+      const plants = new Set(s.tops.map((t) => levelOf.get(t.plant)).filter(Boolean));
+      const level = levelOf.get(await compactUri(s.scanned)) ?? (plants.size === 1 ? [...plants][0] : plants.size ? "mixed" : "");
+      if (level) (s.levels ??= {})[f.name] = level;
+    }
+  }
   return [...scans.values()].sort((a, b) => a.date.localeCompare(b.date));
 }
 
