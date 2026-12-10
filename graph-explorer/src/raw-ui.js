@@ -124,14 +124,16 @@ async function openScanFullscreen(read, group, part, base = read.samples.get(gro
 }
 
 // A full-screen 3D view: load gives the viewing copy (16 bytes a point). A caption names what is shown, and an optional
-// extra button (label, action) leads on from it; Close or Escape ends it.
-async function fullscreenScan(load, { parent = document.body, caption = "", button = null } = {}) {
+// extra button (label, action) leads on from it; Close or Escape ends it. Or a timelapse: `series` is one plant's scans
+// ({ views: view file ids oldest first, captions, at }), all read and aligned (alignSeries), with a date slider and Play.
+async function fullscreenScan(load, { parent = document.body, caption = "", button = null, series = null } = {}) {
   const host = document.createElement("div");
   host.className = "scan-fs";
   host.dataset.background = localStorage.getItem("scanBackground") ?? "page";
   host.innerHTML = `<div class="scan-stage"><canvas class="scan-canvas" aria-label="3D view of the scan: drag to rotate, right-drag to move, scroll to zoom, double-click to reset"></canvas><span class="scan-held" hidden></span><span class="scan-how" hidden>Ctrl + scroll to zoom</span><p class="scan-fs-note">Reading the scan…</p>
     <div class="scan-tools"><label class="scan-fs-ndvi"><input type="checkbox"> Colour by NDVI</label>${SCAN_BACKGROUNDS.map(([id, name]) => `<button type="button" class="scan-bg" data-bg="${id}" title="${name} background" aria-label="${name} background"></button>`).join("")}${button ? `<button type="button" class="btn small scan-fs-go">${escapeHtml(button[0])}</button>` : ""}<button type="button" class="btn small scan-fs-close">Close</button></div>
-    ${caption ? `<span class="scan-fs-cap"></span>` : ""}</div>`;
+    ${series && series.views.length > 1 ? `<div class="scan-fs-series"><button type="button" class="btn small scan-fs-play">Play</button><input type="range" min="0" max="${series.views.length - 1}" value="${series.at}" aria-label="Scan date"></div>` : ""}
+    ${caption || series ? `<span class="scan-fs-cap"></span>` : ""}</div>`;
   parent.appendChild(host);
   const cap = host.querySelector(".scan-fs-cap");
   if (cap) cap.textContent = caption; // inside a window when it was opened from one: anything outside it is behind it
@@ -152,6 +154,31 @@ async function fullscreenScan(load, { parent = document.body, caption = "", butt
   if (!viewer) { note.textContent = "This browser can't draw 3D."; return; }
   host.querySelector(".scan-fs-ndvi input").addEventListener("change", (e) => viewer.colourByNdvi(e.target.checked));
   try {
+    if (series) {
+      let read = 0;
+      const views = await Promise.all(series.views.map(async (id) => { const b = await fetchView(id); note.textContent = `Reading the scans… ${++read} of ${series.views.length}`; return b; }));
+      if (!host.isConnected) return;
+      const { frames, radius } = alignSeries(views);
+      const slider = host.querySelector(".scan-fs-series input"), play = host.querySelector(".scan-fs-play");
+      let at = series.at, timer = null;
+      const show = (i) => {
+        at = i;
+        viewer.show(frames[i], radius);
+        cap.textContent = `${series.captions[i]} · ${(frames[i].length / 16).toLocaleString("en")} points`;
+        if (slider) slider.value = String(i);
+      };
+      const stop = () => { clearInterval(timer); timer = null; if (play) play.textContent = "Play"; };
+      slider?.addEventListener("input", () => { stop(); show(Number(slider.value)); });
+      play?.addEventListener("click", () => {
+        if (timer) return stop();
+        if (at === frames.length - 1) show(0); // from the start again
+        play.textContent = "Pause";
+        timer = setInterval(() => (!host.isConnected || at >= frames.length - 1 ? stop() : show(at + 1)), 700);
+      });
+      show(at);
+      note.hidden = true;
+      return;
+    }
     const bytes = await load();
     if (!host.isConnected) return;
     viewer.show(bytes);
@@ -399,13 +426,14 @@ function scanViewer(canvas) {
   }, { passive: false });
   canvas.addEventListener("dblclick", () => { yaw = 0; pitch = 0.6; zoom = 1; panx = pany = 0; draw(); }); // back to the whole plant
   return {
-    show(bytes) {
+    show(bytes, fixedRadius = null) { // a timelapse passes one scale for all its dates
       data = bytes;
       gl.bufferData(gl.ARRAY_BUFFER, bytes, gl.STATIC_DRAW);
       points = bytes.length / 16;
       const f = new DataView(bytes.buffer, bytes.byteOffset);
       radius = 1;
-      for (let i = 0; i < points; i++) radius = Math.max(radius, Math.hypot(f.getFloat32(i * 16, true), f.getFloat32(i * 16 + 4, true), f.getFloat32(i * 16 + 8, true)));
+      if (fixedRadius) radius = fixedRadius;
+      else for (let i = 0; i < points; i++) radius = Math.max(radius, Math.hypot(f.getFloat32(i * 16, true), f.getFloat32(i * 16 + 4, true), f.getFloat32(i * 16 + 8, true)));
       draw();
     },
     colourByNdvi(on) { ndvi = on ? 1 : 0; draw(); },
@@ -547,6 +575,20 @@ async function loadOtherFiles(item) {
 // A cell holds each plant's top-down picture of that scan; a picture opens that plant on that scan. On the experiment's own
 // page (owner given) the box goes when there are no scans. Removing scans is left to the selection (roadmap).
 let scanWanted = null; // the scan the next plant page opens on (loadScans)
+const fetchView = async (id) => {
+  const res = await fetch(`api/scans/content?id=${encodeURIComponent(id)}`);
+  if (!res.ok) throw new Error(`PHIS answered ${res.status}`);
+  return new Uint8Array(await res.arrayBuffer());
+};
+// One plant's scans that have a 3D copy, oldest first, for a timelapse opened on the one clicked.
+function plantSeries(scans, plant, scan) {
+  const shots = scans.flatMap((s) => s.tops.filter((t) => t.plant === plant && t.view).map((t) => ({ s, t }))).sort((a, b) => a.s.date.localeCompare(b.s.date));
+  return {
+    views: shots.map((x) => x.t.view),
+    captions: shots.map((x) => `${x.t.name} · ${new Date(x.s.date).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}`),
+    at: Math.max(0, shots.findIndex((x) => x.s.scan === scan)),
+  };
+}
 // Pictures load in reading order, six at a time, so the top rows are there first (lazy loading picks its own order).
 function loadPicturesInOrder(root) {
   const imgs = [...root.querySelectorAll("img[data-src]")];
@@ -623,11 +665,7 @@ async function loadScanGrid(at, experiment, owner = null) {
     const s = scans[pic.dataset.i], t = s.tops[pic.dataset.t];
     const plantPage = () => { scanWanted = s.scan; openFromPhis("scientific_object", t.plant).catch(() => showToast("That plant could not be opened.", 6000)); };
     if (!t.view) return plantPage(); // no 3D copy of it: its page says why
-    fullscreenScan(async () => {
-      const res = await fetch(`api/scans/content?id=${encodeURIComponent(t.view)}`);
-      if (!res.ok) throw new Error(`PHIS answered ${res.status}`);
-      return new Uint8Array(await res.arrayBuffer());
-    }, { caption: `${t.name} · ${new Date(s.date).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}`, button: ["Plant page", plantPage] });
+    fullscreenScan(null, { series: plantSeries(scans, t.plant, s.scan), button: ["Plant page", plantPage] });
   };
 }
 
@@ -679,11 +717,7 @@ async function openGrowthStrip(grid) {
     const { s, t, name } = picked[b.dataset.k];
     const plantPage = () => { dlg.close(); scanWanted = s.scan; openFromPhis("scientific_object", t.plant).catch(() => showToast("That plant could not be opened.", 6000)); };
     if (!t.view) return plantPage();
-    fullscreenScan(async () => {
-      const res = await fetch(`api/scans/content?id=${encodeURIComponent(t.view)}`);
-      if (!res.ok) throw new Error(`PHIS answered ${res.status}`);
-      return new Uint8Array(await res.arrayBuffer());
-    }, { parent: dlg, caption: `${name} · ${new Date(s.date).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}`, button: ["Plant page", plantPage] });
+    fullscreenScan(null, { parent: dlg, series: plantSeries(scans, t.plant, s.scan), button: ["Plant page", plantPage] });
   });
 }
 

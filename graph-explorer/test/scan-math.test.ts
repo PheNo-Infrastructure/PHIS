@@ -111,3 +111,19 @@ test("gather makes one file for the import out of a ZIP in a ZIP, a folder or lo
   for await (const f of untar(scans.file.stream())) names.push(f.name);
   assert.deepEqual(names, ["a.txt"]);
 });
+
+test("a timelapse's scans are aligned: each anchored at its stem base (the lowest points), one shared scale, real sizes kept", async () => {
+  const { alignSeries } = await import("../src/raw/pointcloud.js");
+  const view = (pts: number[][]) => { const b = new Uint8Array(pts.length * 16), v = new DataView(b.buffer); pts.forEach((p, i) => p.forEach((x, j) => v.setFloat32(i * 16 + j * 4, x, true))); return b; };
+  const read = (b: Uint8Array) => { const v = new DataView(b.buffer, b.byteOffset); return Array.from({ length: b.length / 16 }, (_, i) => [0, 1, 2].map((j) => v.getFloat32(i * 16 + j * 4, true))); };
+  const small = view([[10, 5, -20], [10, 5, 20], [30, 5, 0]]); // 40 high, stem base at (10, 5, -20)
+  const big = view([[-4, 2, -40], [-4, 2, 40], [60, 2, 0], [-60, 2, 10]]); // 80 high, stem base at (-4, 2, -40)
+  const { frames, radius } = alignSeries([small, big]);
+  const [a, b] = frames.map(read);
+  assert.deepEqual(a[0], b[0], "the stem bases land on the same spot");
+  assert.equal(a[1][2] - a[0][2], 40, "heights are kept");
+  assert.equal(b[1][2] - b[0][2], 80);
+  const far = Math.max(...[...a, ...b].map((p) => Math.hypot(...p)));
+  assert.ok(Math.abs(radius - far) < 1e-6, "one scale: the farthest point of any date");
+  assert.equal(frames[0].length, small.length, "colours and NDVI bytes travel with the points");
+});

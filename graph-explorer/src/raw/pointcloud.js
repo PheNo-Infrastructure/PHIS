@@ -74,3 +74,38 @@ export function topView(p, size = 1200) {
   }
   return { width, height, rgba };
 }
+
+// A timelapse of one plant: each scan's viewing copy moved so its stem base (the middle of its lowest points, the bottom 3%
+// of its height) sits on one spot, then all moved together so the whole series sits in the middle. One scale (`radius`, the
+// farthest point of any date) for all, so the plant grows on screen instead of each scan filling it.
+export function alignSeries(views) {
+  const dv = (b) => new DataView(b.buffer, b.byteOffset, b.byteLength);
+  const bases = views.map((b) => {
+    const v = dv(b), n = b.length / 16;
+    let lo = Infinity, hi = -Infinity;
+    for (let i = 0; i < n; i++) { const z = v.getFloat32(i * 16 + 8, true); lo = Math.min(lo, z); hi = Math.max(hi, z); }
+    const cut = lo + (hi - lo) * 0.03;
+    let x = 0, y = 0, k = 0;
+    for (let i = 0; i < n; i++) if (v.getFloat32(i * 16 + 8, true) <= cut) { x += v.getFloat32(i * 16, true); y += v.getFloat32(i * 16 + 4, true); k++; }
+    return [x / (k || 1), y / (k || 1), lo];
+  });
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  views.forEach((b, f) => {
+    const v = dv(b);
+    for (let i = 0; i < b.length / 16; i++) for (let j = 0; j < 3; j++) {
+      const x = v.getFloat32(i * 16 + j * 4, true) - bases[f][j];
+      lo[j] = Math.min(lo[j], x); hi[j] = Math.max(hi[j], x);
+    }
+  });
+  const mid = lo.map((x, j) => (x + hi[j]) / 2);
+  let radius = 1;
+  const frames = views.map((b, f) => {
+    const out = b.slice(), v = dv(out);
+    for (let i = 0; i < out.length / 16; i++) {
+      for (let j = 0; j < 3; j++) v.setFloat32(i * 16 + j * 4, v.getFloat32(i * 16 + j * 4, true) - bases[f][j] - mid[j], true);
+      radius = Math.max(radius, Math.hypot(v.getFloat32(i * 16, true), v.getFloat32(i * 16 + 4, true), v.getFloat32(i * 16 + 8, true)));
+    }
+    return out;
+  });
+  return { frames, radius };
+}

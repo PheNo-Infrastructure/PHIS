@@ -3342,6 +3342,40 @@ async function openStructuredExperiment(page: import("playwright").Page, base: s
   if (tab) { await page.locator(`button.dtab[data-dtab="${tab}"]`).click(); await idle(page); }
 }
 
+test("e2e: a plant's 3D view in full screen is a timelapse: a date slider over all its scans, Play runs to the last, all aligned", async () => {
+  await withServerAndBrowser(async (base, page) => {
+    const json = (body: unknown) => ({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+    const view = (n: number) => { const b = Buffer.alloc(n * 16); for (let i = 0; i < n; i++) b.writeFloatLE(i * 10, i * 16 + 8); return b; }; // a stem n points high
+    await page.route("**/api/datafiles*", (r) => r.fulfill(json(new URL(r.request().url()).searchParams.get("experiment") ? [] : [{ id: "cat-datafiles/exp-1", type: "category", label: "Exp one", hint: "9 files" }])));
+    const scan = (d: number) => ({ scan: d + "_a", scanned: "so-b1", name: "Block 1", date: `2026-01-0${d}T10:00:00Z`, tops: [{ plant: "so-1", name: "B1-C1", id: "t" + d, view: "v" + d }] });
+    await page.route("**/api/scans/grid*", (r) => r.fulfill(json({ scans: [scan(1), scan(2), scan(3)] })));
+    const views: string[] = [];
+    await page.route("**/api/scans/content*", (r) => { const id = new URL(r.request().url()).searchParams.get("id")!; if (id.startsWith("v")) views.push(id); return id.startsWith("v")
+      ? r.fulfill({ status: 200, contentType: "application/octet-stream", body: view(2 * Number(id.slice(1))) }) : r.fulfill({ status: 200, contentType: "image/png", body: png }); });
+    await page.goto(base + "/#browse");
+    await idle(page);
+    await page.click('.row[data-id="cat-data"] .row-open');
+    await page.click('.row[data-id="cat-datafiles"] .row-open');
+    await page.click('.row[data-id="cat-datafiles/exp-1"] .row-open');
+    await page.locator("#detailBody .scan-grid").waitFor();
+    await page.locator("#detailBody .scan-grid tbody tr").nth(1).locator("img").click(); // 2 Jan (newest first)
+    const fs = page.locator(".scan-fs"), cap = fs.locator(".scan-fs-cap"), slider = fs.locator(".scan-fs-series input[type=range]");
+    await cap.filter({ hasText: "4 points" }).waitFor();
+    assert.match(await cap.innerText(), /^B1-C1 · 2 Jan 2026/);
+    assert.deepEqual(views.sort(), ["v1", "v2", "v3"], "every date of the plant is loaded, to align them");
+    assert.equal(await slider.getAttribute("max"), "2");
+    assert.equal(await slider.inputValue(), "1", "opened on the date that was clicked");
+    await fs.getByRole("button", { name: "Play" }).click();
+    await cap.filter({ hasText: "3 Jan 2026" }).waitFor();
+    await fs.getByRole("button", { name: "Play" }).waitFor(); // at the last date it stops
+    assert.match(await cap.innerText(), /6 points/);
+    await slider.evaluate((el: HTMLInputElement) => { el.value = "0"; el.dispatchEvent(new Event("input", { bubbles: true })); });
+    await cap.filter({ hasText: "1 Jan 2026" }).waitFor();
+    assert.match(await cap.innerText(), /2 points/);
+  });
+});
+
 test("e2e: the scan grid loads its pictures top down, six at a time, so the first rows are usable first", async () => {
   await withServerAndBrowser(async (base, page) => {
     const json = (body: unknown) => ({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
