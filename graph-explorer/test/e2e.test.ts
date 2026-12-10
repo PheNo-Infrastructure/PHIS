@@ -3484,6 +3484,14 @@ test("e2e: in the scan grid a block's name and its plants' labels head its colum
     await page.mouse.up();
     assert.deepEqual(await selected(), ["data_file t1-2 B1-C1 · 2 Jan 2026", "data_file t2-2 B1-C2 · 2 Jan 2026"]);
     assert.equal(await grid.locator("img").first().evaluate((el) => (el as any).kept), true, "the grid was not drawn again");
+    // Download: the scans the picks stand for, as one zip the portal streams
+    const asked: unknown[] = [];
+    await page.route("**/api/scans/zip", (r) => { asked.push(r.request().postDataJSON()); return r.fulfill(json({ id: "z" + asked.length })); });
+    if (!(await page.locator("#scanZipBtn").isVisible())) await page.click("#selButton");
+    assert.equal(await page.locator("#scanZipBtn").innerText(), "Download 1 scan", "two pictures of one scan");
+    const [download] = await Promise.all([page.waitForEvent("download"), page.click("#scanZipBtn")]);
+    assert.match(download.url(), /\/api\/scans\/zip\/z1$/, "the browser saves the portal's stream (a download skips page routes; the zip itself is the backend test's)");
+    assert.deepEqual(asked[0], { experiment: "exp-1", scans: [{ scan: "2_a", scanned: "so-b1", plants: ["so-1", "so-2"] }] }, "its original and those two plants' pictures");
     const centre = await grid.locator("thead th").nth(1).evaluate((th) => { const a = th.getBoundingClientRect(), b = th.querySelector(".scan-blk")!.getBoundingClientRect(); return Math.abs((a.left + a.right) / 2 - (b.left + b.right) / 2); });
     assert.ok(centre < 3, `the block's name is centred over its column (off by ${centre})`);
     if (!(await page.locator("#showGrowthBtn").isVisible())) await page.click("#selButton");

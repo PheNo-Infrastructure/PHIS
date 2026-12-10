@@ -4643,3 +4643,43 @@ test("a scan's extent seen from above (for the growth strip's one scale): its 3D
     assert.notEqual((await realFetch(`${base}/api/scans/extent?id=v-2`)).status, 200, "a file this account can't see gives nothing");
   });
 });
+
+test("raw scans as one zip: picked pictures give their scan's original and that plant's picture, a picked block every plant's; asked for by POST, fetched once by GET under the same account; past the cap the rest is listed, not sent", async () => {
+  await withServer(async (base) => {
+    const file = (uri: string, kind: string, scan: string, target: string, filename: string) => ({ uri, filename, date: `2026-01-0${scan[0]}T10:00:00Z`, target, provenance: { uri: "prov-raw", experiments: ["exp-1"] }, metadata: { kind, scan, scanned: "so-b1" } });
+    const files = [
+      file("o1", "original", "1_a", "so-b1", "1_a_full.ply"), file("t1-1", "top", "1_a", "so-1", "1_a.png"), file("t1-2", "top", "1_a", "so-2", "1_a.png"), file("v1-1", "view", "1_a", "so-1", "1_a.view"),
+      file("o2", "original", "2_a", "so-b1", "2_a_full.ply"), file("t2-1", "top", "2_a", "so-1", "2_a.png"), file("t2-2", "top", "2_a", "so-2", "2_a.png"),
+    ];
+    globalThis.fetch = (async (url: string) => {
+      if (url.includes("/security/authenticate")) return jsonResponse(200, { result: { token: "tok" } });
+      if (url.includes("/ontology/name_space")) return jsonResponse(200, { result: {} });
+      const path = decodeURIComponent(url.slice(url.indexOf("/rest") + 5));
+      if (path.startsWith("/core/provenances?")) return jsonResponse(200, { result: [{ uri: "prov-raw", name: "PlantEye_RawScans" }] });
+      if (path.startsWith("/core/datafiles?")) return jsonResponse(200, { result: files });
+      if (path.startsWith("/core/scientific_objects?")) return jsonResponse(200, { result: [{ uri: "so-b1", name: "Block 1" }, { uri: "so-1", name: "B1-C1" }, { uri: "so-2", name: "B1-C2" }] });
+      if (path.startsWith("/core/experiments/exp-1")) return jsonResponse(200, { result: { uri: "exp-1", name: "test 6" } });
+      const m = path.match(/^\/core\/datafiles\/([^/?]+)$/);
+      if (m) return new Response(Buffer.from(`bytes of ${m[1]}`), { status: 200 });
+      throw new Error(`unexpected fetch: ${path}`);
+    }) as typeof fetch;
+    const ask = async (body: unknown) => (await (await realFetch(`${base}/api/scans/zip`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })).json()).id as string;
+    const id = await ask({ experiment: "exp-1", scans: [{ scan: "2_a", scanned: "so-b1", plants: ["so-2"] }, { scan: "1_a", scanned: "so-b1", plants: null }] });
+    const res = await realFetch(`${base}/api/scans/zip/${id}`);
+    assert.equal(res.headers.get("content-type"), "application/zip");
+    assert.match(res.headers.get("content-disposition")!, /attachment; filename="test_6 scans\.zip"/);
+    const zip = Buffer.from(await res.arrayBuffer());
+    const names: string[] = [];
+    for (let p = zip.indexOf("PK\x01\x02"); p >= 0; p = zip.indexOf("PK\x01\x02", p + 4)) names.push(zip.toString("utf8", p + 46, p + 46 + zip.readUInt16LE(p + 28)));
+    assert.deepEqual(names, [
+      "Block 1/2026-01-01 1_a/1_a_full.ply", "Block 1/2026-01-01 1_a/B1-C1.png", "Block 1/2026-01-01 1_a/B1-C2.png",
+      "Block 1/2026-01-02 2_a/2_a_full.ply", "Block 1/2026-01-02 2_a/B1-C2.png",
+    ], "by object and date, oldest first; the 3D viewing copies are the portal's and stay out");
+    assert.equal((await realFetch(`${base}/api/scans/zip/${id}`)).status, 404, "a download is fetched once");
+    process.env.SCAN_ZIP_CAP = "30";
+    const capped = Buffer.from(await (await realFetch(`${base}/api/scans/zip/${await ask({ experiment: "exp-1", scans: [{ scan: "1_a", scanned: "so-b1", plants: null }] })}`)).arrayBuffer());
+    delete process.env.SCAN_ZIP_CAP;
+    assert.match(capped.toString("latin1"), /NOT-INCLUDED\.txt/);
+    assert.match(capped.toString("latin1"), /Block 1\/2026-01-01 1_a\/B1-C2\.png/, "the list names what was left out");
+  });
+});

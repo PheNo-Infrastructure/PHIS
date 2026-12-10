@@ -3318,6 +3318,14 @@ function growthContext() {
   const onlyScans = pictures.length === picks.length ? new Set(pictures.map(v => v.scan)) : null; // pictures alone: just their scans
   return { experiment: p.id.slice("cat-datafiles/".length), st: null, plan: { rows: [{ kind: "plants", charts: [{ plantIds: plants.map(v => v.id) }] }] }, names: new Map(plants.map(v => [v.id, v.label])), onlyScans };
 }
+// What picks on a scan grid can do together (scanPicks): download them; more to come.
+function scanButtonsHtml() {
+  const p = scanPicks();
+  if (!p) return "";
+  const n = p.picked.length;
+  return `<button class="btn" id="scanZipBtn" title="One zip of these scans: each scan's original from the scanner and the picked plants' pictures, by object and date">Download ${n} ${n === 1 ? "scan" : "scans"}</button>`;
+}
+document.addEventListener("click", ev => { if (ev.target.closest("#scanZipBtn")) downloadScans(); });
 const growthButtonHtml = () => (growthContext() ? `<button class="btn" id="showGrowthBtn">Show growth</button>` : "");
 document.addEventListener("click", ev => { if (ev.target.closest("#showGrowthBtn")) { const g = growthContext(); if (g) openGrowthStrip(g); } });
 
@@ -5605,7 +5613,7 @@ function renderActionbar() {
         <span class="selection-names">${twice.map(v => `${escapeHtml(v.label)} is picked in ${escapeHtml(where(v))}`).join("; ")}</span></div>
       <div class="selection-summary link-why">Only charts are available while a plant is picked twice. Remove the extra picks to get the usual actions back.</div>
       ${gridButtonHtml(grid)}
-      ${growthButtonHtml()}
+      ${growthButtonHtml()}${scanButtonsHtml()}
       <button class="btn primary" id="dropExtraBtn">Remove extra picks</button>
     `;
     document.getElementById("dropExtraBtn").addEventListener("click", dropExtraPicks);
@@ -5631,7 +5639,7 @@ function renderActionbar() {
     ${canLink && !plan.roles && !plan.profiles ? `<button class="btn primary" id="linkSelectionBtn">${escapeHtml(linkSelectionLabel())}</button>` : ""}
     ${canLink && !plan.noUnlink ? `<button class="btn ghost" id="unlinkSelectionBtn">Unlink selection</button>` : ""}
     ${gridButtonHtml(grid)}
-    ${growthButtonHtml()}
+    ${growthButtonHtml()}${scanButtonsHtml()}
     <div class="newmenu" id="newMenu">
       <button class="btn primary" id="newBtn">+ New</button>
       <div class="newmenu-list" id="newList"></div>

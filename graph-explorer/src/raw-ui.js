@@ -710,6 +710,7 @@ async function loadScanGrid(at, experiment, owner = null) {
     at.style.setProperty("--cols", String(blocks.length));
     at.style.setProperty("--n", String(n));
     at.classList.add("scan-host");
+    at.scanData = { experiment, scans }; // what the selection's scan actions work on (scanPicks)
     at.scanMark = mark; // the page marks picks in place (renderDetailAfterPick)
     mark();
     loadPicturesInOrder(at);
@@ -739,6 +740,47 @@ async function loadScanGrid(at, experiment, owner = null) {
     if (!t.view) return plantPage(); // no 3D copy of it: its page says why
     fullscreenScan(null, { series: plantSeries(scans, t.plant, s.scan, experiment), button: ["Plant page", plantPage] });
   };
+}
+
+// The scans the selection stands for on the page's scan grid: a picked picture its scan (that plant), a picked plant every
+// scan of it, a picked block every scan of it (all plants: plants null). Oldest first. Null when there is no grid or no pick.
+function scanPicks() {
+  const d = document.querySelector("#detailBody .scan-host")?.scanData;
+  if (!d) return null;
+  const by = new Map(); // a scan -> the picked plants' ids, or null for all
+  const add = (s, plant) => {
+    if (by.get(s) === null) return;
+    if (plant === null) by.set(s, null); else by.set(s, new Set([...(by.get(s) ?? []), plant]));
+  };
+  for (const v of selection.values()) {
+    if (v.type === "data_file" && v.scan) {
+      for (const s of d.scans) { const t = s.scan === v.scan && s.tops.find((x) => sameId(x.plant, v.plant)); if (t) add(s, t.plant); }
+    } else if (v.type === "scientific_object") {
+      for (const s of d.scans) {
+        if (sameId(s.scanned, v.id)) add(s, null);
+        else { const t = s.tops.find((x) => sameId(x.plant, v.id)); if (t) add(s, t.plant); }
+      }
+    }
+  }
+  if (!by.size) return null;
+  const picked = d.scans.filter((s) => by.has(s)).map((s) => ({ scan: s.scan, scanned: s.scanned, plants: by.get(s) && [...by.get(s)], s }));
+  return { experiment: d.experiment, scans: d.scans, picked };
+}
+
+// Download: one zip of the picked scans, streamed by the portal to the browser's downloads. Many scans: asked first (PHIS
+// gives no sizes; an original is often tens of MB). The portal stops at its cap and lists the rest in the zip.
+async function downloadScans() {
+  const p = scanPicks();
+  if (!p) return;
+  const n = p.picked.length;
+  if (n > 20 && !(await confirmDialog(`Download ${n} scans?`, [`Each scan's original is the scanner's own file, often tens of MB: ${n} scans can come to several GB.`, "The zip stops at 3.5 GB; whatever is left is listed in it, for a second download."], "Download"))) return;
+  try {
+    const { id } = await scanJson("api/scans/zip", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ experiment: p.experiment, scans: p.picked.map(({ scan, scanned, plants }) => ({ scan, scanned, plants })) }) });
+    const a = document.createElement("a");
+    a.href = `api/scans/zip/${encodeURIComponent(id)}`; a.download = "";
+    document.body.appendChild(a); a.click(); a.remove();
+    showToast(`Downloading ${n} ${n === 1 ? "scan" : "scans"}: your browser shows its progress.`, 6000);
+  } catch (err) { showToast(`The download couldn't start: ${err.message}`, 8000); }
 }
 
 // Show growth: the plants picked in an experiment (in the chart grid's groups), one row each, with their top-down picture on

@@ -1,13 +1,16 @@
 // Raw files for the page. 3D scans, per scan: <scan>.ply (the scanner's file, on the scanned object), and <scan>.view and
 // <scan>.png on each plant (or on the scanned object); the page makes the copies. Photos came with an import. Both are stored
 // through raw-files.ts.
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { authedBytes, authedDelete, authedGet, authedGetOne, authedPostText, compactUri, respondOpenSilexErrors, OpenSilexError } from "../opensilex.ts";
 import type { RouteHandler } from "../http.ts";
 import { instrumentPlugins } from "../import/plugins.ts";
 import { dataFiles, rawFiles, rawProvenance, storeRawFile, type DataFile } from "../raw-files.ts";
 import { csvRows } from "./graph.ts";
 import { factorsOf } from "../experiment-factors.ts";
+import { readJsonBody } from "../http.ts";
+import { accountKey } from "../session.ts";
+import { zipWriter } from "../zip.ts";
 
 const enc = encodeURIComponent;
 const MAX_FILE = 104857600; // PHIS refuses a data file this big or bigger
@@ -105,6 +108,55 @@ async function extentOf(id: string): Promise<number> {
   return extent;
 }
 
+// Raw scans as one zip, by object and date: for each scan asked for, the scanner's original and the picked plants' top
+// pictures (plants null: all of them). Asked for by POST (JSON, so no other site can make the page ask), fetched once by
+// GET on the id it gives, so the browser saves the stream to disk. An id is the account's own and lives 10 minutes.
+// Past the cap (plain zip stays under 4 GiB) the rest is listed in NOT-INCLUDED.txt instead of sent.
+type ZipAsk = { experiment: string; scans: { scan: string; scanned: string; plants: string[] | null }[] };
+const zipAsks = new Map<string, { ask: ZipAsk; until: number }>();
+async function sendZip(ask: ZipAsk, res: import("node:http").ServerResponse) {
+  const cap = Number(process.env.SCAN_ZIP_CAP) || 3.5 * 2 ** 30;
+  const files = await rawFiles(`experiments=${enc(ask.experiment)}`);
+  const objects = (await authedGet(`/core/scientific_objects?experiment=${enc(ask.experiment)}&page_size=100000`)).result;
+  const names = new Map(await Promise.all(objects.map(async (o) => [await compactUri(String(o.uri)), String(o.name ?? o.uri)] as const)));
+  const name = async (uri: string) => names.get(await compactUri(uri)) ?? uri;
+  const safe = (s: string) => s.replace(/[\\/:*?"<>|]/g, "_").replace(/^\.+$/, "_"); // no folder named . or .. (it would leave the zip)
+  const wanted: { path: string; uri: string; date: string }[] = [];
+  for (const a of ask.scans) {
+    const scanned = await compactUri(a.scanned), plants = a.plants && new Set(await Promise.all(a.plants.map(compactUri)));
+    const mine = [];
+    for (const f of files) if (f.metadata?.scan === a.scan && f.metadata.scanned && (await compactUri(f.metadata.scanned)) === scanned) mine.push(f);
+    if (!mine.length) continue;
+    const date = mine.map((f) => f.date).sort()[0], folder = `${safe(await name(a.scanned))}/${date.slice(0, 10)} ${safe(a.scan)}`;
+    const original = mine.find((f) => f.metadata?.kind === "original");
+    const native = mine.find((f) => f.metadata?.original)?.metadata?.original; // made from a file uploaded in PHIS itself
+    if (original) wanted.push({ path: `${folder}/${safe(original.filename)}`, uri: original.uri, date });
+    else if (native) {
+      const d = (await authedGetOne(`/core/datafiles/${enc(native)}/description`)).result;
+      wanted.push({ path: `${folder}/${safe(String(d.filename ?? "original"))}`, uri: native, date });
+    }
+    const tops = [];
+    for (const f of mine) if (f.metadata?.kind === "top" && (!plants || plants.has(await compactUri(f.target)))) tops.push({ path: `${folder}/${safe(await name(f.target))}.png`, uri: f.uri, date });
+    wanted.push(...tops.sort((x, y) => x.path.localeCompare(y.path, "en", { numeric: true })));
+  }
+  wanted.sort((x, y) => x.date.localeCompare(y.date)); // oldest first; within a scan as listed
+  const exp = (await authedGetOne(`/core/experiments/${enc(ask.experiment)}`).catch(() => ({ result: {} }))).result as { name?: string };
+  res.writeHead(200, { "Content-Type": "application/zip", "Content-Disposition": `attachment; filename="${safe(String(exp.name ?? "experiment")).replace(/[^\w.-]/g, "_")} scans.zip"`, "X-Content-Type-Options": "nosniff" });
+  const zip = zipWriter((b) => res.write(b));
+  const left: string[] = [], failed: string[] = [];
+  for (const w of wanted) {
+    if (zip.bytes >= cap) { left.push(w.path); continue; }
+    try {
+      const bytes = await authedBytes(`/core/datafiles/${enc(w.uri)}`);
+      if (zip.bytes + bytes.length > cap) left.push(w.path); else zip.add(w.path, bytes);
+    } catch (err) { failed.push(`${w.path}: ${(err as Error).message}`); }
+  }
+  if (left.length) zip.add("NOT-INCLUDED.txt", Buffer.from(`Past the download's size cap; ask for these in a smaller download:\n${left.join("\n")}\n`));
+  if (failed.length) zip.add("COULD-NOT-READ.txt", Buffer.from(`PHIS did not give these:\n${failed.join("\n")}\n`));
+  zip.end();
+  res.end();
+}
+
 export const handleScans: RouteHandler = async (req, res, { pathname, searchParams }) => {
   if (pathname !== "/api/scans" && !pathname.startsWith("/api/scans/") && pathname !== "/api/photos") return false;
   const q = (k: string) => searchParams.get(k) ?? "";
@@ -136,6 +188,20 @@ export const handleScans: RouteHandler = async (req, res, { pathname, searchPara
         .map((f) => ({ id: f.uri, name: f.filename, date: f.date, view: f.metadata?.view }))
         .sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name, "en", { numeric: true }));
       return reply(200, { photos });
+    }
+    if (pathname === "/api/scans/zip" && req.method === "POST") {
+      const ask = (await readJsonBody(req)) as ZipAsk;
+      if (!ask?.experiment || !Array.isArray(ask.scans) || !ask.scans.length) throw new OpenSilexError(400, "experiment and scans required");
+      for (const [k, v] of zipAsks) if (v.until < Date.now()) zipAsks.delete(k);
+      const id = randomUUID();
+      zipAsks.set(accountKey(id), { ask, until: Date.now() + 600_000 });
+      return reply(200, { id });
+    }
+    if (pathname.startsWith("/api/scans/zip/") && req.method === "GET") {
+      const key = accountKey(pathname.slice("/api/scans/zip/".length)), found = zipAsks.get(key);
+      zipAsks.delete(key);
+      if (!found || found.until < Date.now()) return reply(404, { error: "That download has expired: ask for it again." });
+      return void (await sendZip(found.ask, res));
     }
     if (pathname === "/api/scans/extent" && req.method === "GET") {
       need("id");
