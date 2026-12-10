@@ -162,6 +162,8 @@ async function fullscreenScan(load, { parent = document.body, caption = "", butt
       let read = 0;
       const views = await Promise.all(series.views.map(async (id) => { const b = await fetchView(id); note.textContent = `Reading the scans… ${++read} of ${series.views.length}`; return b; }));
       if (!host.isConnected) return;
+      note.textContent = "Lining up the dates…";
+      await new Promise((r) => setTimeout(r, 30)); // let the note show: the fitting takes a moment
       const { frames, radius } = alignSeries(views);
       const slider = host.querySelector(".scan-fs-series input"), play = host.querySelector(".scan-fs-play");
       let at = series.at, timer = null;
@@ -664,7 +666,7 @@ async function loadScanGrid(at, experiment, owner = null) {
       const item = scanPicItem(pic), had = [...selection.keys()].find((k) => sameId(k, item.id));
       if (had) selection.delete(had); else selection.set(item.id, item);
       at.querySelectorAll(".scan-pic").forEach((b) => b.classList.toggle("on", [...selection.keys()].some((k) => sameId(k, b.dataset.plant))));
-      renderActionbar();
+      renderSelectionList(); renderActionbar();
       return;
     }
     const s = scans[pic.dataset.i], t = s.tops[pic.dataset.t];

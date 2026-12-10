@@ -3430,6 +3430,7 @@ test("e2e: in the scan grid a Ctrl+click or a box selects plants; Show growth th
     assert.deepEqual(await selected(), ["scientific_object so-2 B1-C2"], "Ctrl+click picks the plant, and opens nothing");
     assert.equal(await page.locator(".scan-fs").count(), 0);
     assert.equal(await grid.locator(".scan-pic.on").count(), 2, "the plant is marked on every scan");
+    assert.deepEqual(await page.locator("#selectionPane .sel-label").evaluateAll((els) => els.map((e) => e.textContent)), ["B1-C2"], "and listed in the Selection pane");
     await grid.locator('img[alt="B1-C2"]').first().click({ modifiers: ["Control"] });
     assert.deepEqual(await selected(), [], "a second Ctrl+click drops it");
     // a box from outside the pictures over the first row's B1-C1 and B1-C2
@@ -3444,6 +3445,12 @@ test("e2e: in the scan grid a Ctrl+click or a box selects plants; Show growth th
     const strip = page.locator("#growthStrip");
     await strip.locator(".growth-row").first().waitFor();
     assert.deepEqual(await strip.locator(".growth-row th").allInnerTexts(), ["B1-C1", "B1-C2"]);
+    await page.keyboard.press("Escape");
+    await strip.waitFor({ state: "hidden" });
+    await grid.locator("tbody th").first().click(); // a plain click on something that can't be picked empties the selection
+    assert.deepEqual(await selected(), []);
+    assert.equal(await grid.locator(".scan-pic.on").count(), 0);
+    assert.equal(await page.locator("#selectionPane .sel-label").count(), 0);
   });
 });
 

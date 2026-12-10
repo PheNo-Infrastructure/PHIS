@@ -6015,6 +6015,8 @@ const chipItemOf = c => findItemById(c.dataset.openid) || { id: c.dataset.openid
       else if (downHx) {
         if (mod === "plain") openRelatedNode(hxItem(downHx)); // plain click opens, like a chip
         else hxPick(downHx, mod);
+      } else if (mod === "plain" && !alt && selection.size && !e.target.closest("a, label, #selectionPane, #actionbar, .scan-fs, .photo-fs")) {
+        selection = new Map(); anchorId = null; hxAnchor = null; hxAfterPick(); // a plain click on nothing pickable lets go of the selection
       }
     } else if (box && downFac) {
       const rect = box.getBoundingClientRect();

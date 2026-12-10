@@ -112,7 +112,7 @@ test("gather makes one file for the import out of a ZIP in a ZIP, a folder or lo
   assert.deepEqual(names, ["a.txt"]);
 });
 
-test("a timelapse's scans are aligned: each anchored at its stem base (the lowest points), one shared scale, real sizes kept", async () => {
+test("a timelapse's scans are aligned: each standing on its lowest point, one shared scale, real sizes kept", async () => {
   const { alignSeries } = await import("../src/raw/pointcloud.js");
   const view = (pts: number[][]) => { const b = new Uint8Array(pts.length * 16), v = new DataView(b.buffer); pts.forEach((p, i) => p.forEach((x, j) => v.setFloat32(i * 16 + j * 4, x, true))); return b; };
   const read = (b: Uint8Array) => { const v = new DataView(b.buffer, b.byteOffset); return Array.from({ length: b.length / 16 }, (_, i) => [0, 1, 2].map((j) => v.getFloat32(i * 16 + j * 4, true))); };
@@ -120,10 +120,40 @@ test("a timelapse's scans are aligned: each anchored at its stem base (the lowes
   const big = view([[-4, 2, -40], [-4, 2, 40], [60, 2, 0], [-60, 2, 10]]); // 80 high, stem base at (-4, 2, -40)
   const { frames, radius } = alignSeries([small, big]);
   const [a, b] = frames.map(read);
-  assert.deepEqual(a[0], b[0], "the stem bases land on the same spot");
+  assert.equal(a[0][2], b[0][2], "the lowest points land at one height");
   assert.equal(a[1][2] - a[0][2], 40, "heights are kept");
   assert.equal(b[1][2] - b[0][2], 80);
   const far = Math.max(...[...a, ...b].map((p) => Math.hypot(...p)));
   assert.ok(Math.abs(radius - far) < 1e-6, "one scale: the farthest point of any date");
   assert.equal(frames[0].length, small.length, "colours and NDVI bytes travel with the points");
+});
+
+test("a timelapse's scans are turned the same way: a plant turned on the scanner between dates lands as before (main spread and heavy side)", async () => {
+  const { alignSeries } = await import("../src/raw/pointcloud.js");
+  const view = (pts: number[][]) => { const b = new Uint8Array(pts.length * 16), v = new DataView(b.buffer); pts.forEach((p, i) => p.forEach((x, j) => v.setFloat32(i * 16 + j * 4, x, true))); return b; };
+  const read = (b: Uint8Array) => { const v = new DataView(b.buffer, b.byteOffset); return Array.from({ length: b.length / 16 }, (_, i) => [0, 1, 2].map((j) => v.getFloat32(i * 16 + j * 4, true))); };
+  const plant = [[0, 0, 0], [10, 0, 3], [40, 2, 5], [0, 8, 10], [-5, -3, 2], [3, 1, 30]]; // a long leaf on one side
+  const turn = (deg: number, [dx, dy, dz]: number[]) => plant.map(([x, y, z]) => { const a = (deg * Math.PI) / 180; return [x * Math.cos(a) - y * Math.sin(a) + dx, x * Math.sin(a) + y * Math.cos(a) + dy, z + dz]; });
+  const { frames } = alignSeries([view(plant), view(turn(90, [100, 50, -30])), view(turn(180, [-7, 3, 12])), view(turn(-37, [0, 0, 0]))]);
+  const [a, ...rest] = frames.map(read);
+  for (const b of rest) a.forEach((p, i) => p.forEach((x, j) => assert.ok(Math.abs(x - b[i][j]) < 1e-3, `point ${i} lands where it did: ${b[i]} vs ${p}`)));
+  const mean = [0, 1].map((j) => a.reduce((s, p) => s + p[j], 0) / a.length);
+  assert.ok(Math.hypot(...mean) < 1e-3, "centred on the mean of its points across");
+});
+
+test("a timelapse fits each date onto the one before (ICP): a new leaf that changes the plant's main spread does not turn it", async () => {
+  const { alignSeries } = await import("../src/raw/pointcloud.js");
+  const view = (pts: number[][]) => { const b = new Uint8Array(pts.length * 16), v = new DataView(b.buffer); pts.forEach((p, i) => p.forEach((x, j) => v.setFloat32(i * 16 + j * 4, x, true))); return b; };
+  const read = (b: Uint8Array) => { const v = new DataView(b.buffer, b.byteOffset); return Array.from({ length: b.length / 16 }, (_, i) => [0, 1, 2].map((j) => v.getFloat32(i * 16 + j * 4, true))); };
+  let seed = 7; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const leaf = (cx: number, cy: number, cz: number, r: number, k: number) => Array.from({ length: k }, () => [cx + (rnd() - 0.5) * r, cy + (rnd() - 0.5) * r * 0.6, cz + (rnd() - 0.5) * r * 0.3]);
+  const stem = Array.from({ length: 60 }, (_, i) => [0, 0, i * 2]);
+  const before = [...stem, ...leaf(40, 0, 100, 50, 300), ...leaf(-15, 20, 60, 25, 150)]; // spreads along x
+  const grown = leaf(0, -120, 110, 80, 500); // a long new leaf along y: the main spread turns
+  const t = (deg: number) => { const a = (deg * Math.PI) / 180; return ([x, y, z]: number[]) => [x * Math.cos(a) - y * Math.sin(a) + 30, x * Math.sin(a) + y * Math.cos(a) - 12, z]; };
+  const after = [...before, ...grown].map(t(70)); // turned 70 degrees on the scanner and moved
+  const { frames } = alignSeries([view(before), view(after)]);
+  const [a, b] = frames.map(read);
+  const off = Math.max(...a.map((p, i) => Math.hypot(p[0] - b[i][0], p[1] - b[i][1])));
+  assert.ok(off < 1, `the plant that was there lands where it was (off by ${off.toFixed(2)})`);
 });
