@@ -609,12 +609,17 @@ function loadPicturesInOrder(root) {
   };
   for (let k = 0; k < 6; k++) next();
 }
-// The plant a grid picture stands for, as the selection holds it: under the id the experiment's structure uses when it is
-// open (charts and Show growth match by it), else the grid's own.
+// An object of the grid (a plant or a block) as the selection holds it: under the id the experiment's structure uses when
+// it is open (charts and Show growth match by it), else the grid's own.
+function scanObjectItem(exp, id, name) {
+  const st = NODE_DETAIL[exp]?.structure;
+  const o = st && allObjects(st).find((x) => sameId(x.id, id));
+  return { id: o?.id ?? id, type: "scientific_object", label: o?.label ?? name };
+}
+// A grid picture as the selection holds it: that one scan of the plant (its picture's file), knowing its plant (Show growth).
 function scanPicItem(el) {
-  const st = NODE_DETAIL[el.dataset.exp]?.structure;
-  const o = st && allObjects(st).find((x) => sameId(x.id, el.dataset.plant));
-  return { id: o?.id ?? el.dataset.plant, type: "scientific_object", label: o?.label ?? el.dataset.name };
+  const plant = scanObjectItem(el.dataset.exp, el.dataset.plant, el.dataset.name);
+  return { id: el.dataset.file, type: "data_file", label: el.dataset.label, plant: plant.id, plantName: plant.label };
 }
 // How the grid is ordered, remembered in this browser: days newest or oldest first; objects by name or by a factor's level.
 const SCAN_SORT_KEY = "ge.scanSort";
@@ -635,40 +640,69 @@ async function loadScanGrid(at, experiment, owner = null) {
   const dayName = (d) => new Date(d + "T12:00").toLocaleDateString("en-GB", { day: "numeric", month: "short" }) + (manyYears ? `<small>${d.slice(0, 4)}</small>` : "");
   const factors = [...new Set(scans.flatMap((s) => Object.keys(s.levels ?? {})))].sort();
   const natural = (a, b) => a.localeCompare(b, "en", { numeric: true });
-  const cell = (s) => `<div class="scan-cell"><div class="scan-pics">${s.tops.map((t, ti) => `<button type="button" class="scan-pic${[...selection.keys()].some((k) => sameId(k, t.plant)) ? " on" : ""}" data-i="${scans.indexOf(s)}" data-t="${ti}" data-plant="${escapeHtml(t.plant)}" data-name="${escapeHtml(t.name)}" data-exp="${escapeHtml(experiment)}" title="${escapeHtml(t.name)}: open its 3D view (Ctrl+click to pick the plant)"><img alt="${escapeHtml(t.name)}" data-src="api/scans/content?id=${encodeURIComponent(t.id)}"></button>`).join("")}</div>
+  // each block's plants in name order, one place each on every date (a gap where one wasn't scanned)
+  const slotsOf = new Map();
+  for (const s of scans) { const m = slotsOf.get(s.scanned) ?? slotsOf.set(s.scanned, new Map()).get(s.scanned); for (const t of s.tops) m.set(t.plant, t.name); }
+  for (const [k, m] of slotsOf) slotsOf.set(k, [...m].sort((a, b) => natural(a[1], b[1])));
+  const n = Math.max(1, ...[...slotsOf.values()].map((x) => x.length));
+  const short = (name) => name.split("-").pop() || name; // B1-C3 under Block 1: C3
+  const cell = (s) => `<div class="scan-cell"><div class="scan-pics">${slotsOf.get(s.scanned).map(([plant, name]) => {
+      const ti = s.tops.findIndex((t) => t.plant === plant), t = s.tops[ti];
+      if (!t) return `<span class="scan-gap" title="${escapeHtml(name)} wasn't scanned then"></span>`;
+      const label = `${t.name} · ${new Date(s.date).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}`;
+      return `<button type="button" class="scan-pic" data-i="${scans.indexOf(s)}" data-t="${ti}" data-plant="${escapeHtml(t.plant)}" data-block="${escapeHtml(s.scanned)}" data-file="${escapeHtml(t.id)}" data-name="${escapeHtml(t.name)}" data-label="${escapeHtml(label)}" data-exp="${escapeHtml(experiment)}" title="${escapeHtml(label)}: open its 3D view (Ctrl+click to pick this picture)"><img alt="${escapeHtml(t.name)}" data-src="api/scans/content?id=${encodeURIComponent(t.id)}"></button>`;
+    }).join("")}</div>
     <small>${new Date(s.date).toLocaleTimeString("en-GB", { timeStyle: "short" })} · ${s.tops.length} ${s.tops.length === 1 ? "plant" : "plants"}</small></div>`;
+  const head = (b) => `<th><button type="button" class="scan-blk" data-block="${escapeHtml(b.scanned)}" title="${escapeHtml(b.name)}: open it (Ctrl+click to pick the whole block)">${escapeHtml(b.name)}</button>${level(b) ? `<br><small>${escapeHtml(level(b))}</small>` : ""}
+    <div class="scan-plants">${slotsOf.get(b.scanned).map(([plant, name]) => `<button type="button" class="scan-plant" data-plant="${escapeHtml(plant)}" data-name="${escapeHtml(name)}" title="${escapeHtml(name)}: open it (Ctrl+click to pick it on every date)">${escapeHtml(short(name))}</button>`).join("")}</div></th>`;
+  let level = () => "";
+  const picked = (id) => [...selection.keys()].some((k) => sameId(k, id));
+  const mark = () => {
+    at.querySelectorAll(".scan-pic").forEach((b) => b.classList.toggle("on", picked(b.dataset.file) || picked(b.dataset.plant) || picked(b.dataset.block)));
+    at.querySelectorAll(".scan-plant").forEach((b) => b.classList.toggle("on", picked(b.dataset.plant)));
+    at.querySelectorAll(".scan-blk").forEach((b) => b.classList.toggle("on", picked(b.dataset.block)));
+  };
   const draw = () => {
     const sort = scanSort(), by = factors.includes(sort.objects) ? sort.objects : null;
     const days = sort.days === "oldest" ? allDays : [...allDays].reverse();
-    const level = (s) => (by && s.levels?.[by]) || "";
+    level = (s) => (by && s.levels?.[by]) || "";
     // by a factor: its level, then the name; an object with no level goes last
     const blocks = [...new Map(scans.map((s) => [s.scanned, s])).values()]
       .sort((a, b) => (by ? (!level(a) - !level(b)) || natural(level(a), level(b)) : 0) || natural(a.name, b.name));
     at.innerHTML = `<div class="rel-label">3D scans · ${scans.length} ${scans.length === 1 ? "scan" : "scans"} of ${blocks.length} ${blocks.length === 1 ? "object" : "objects"} on ${days.length} ${days.length === 1 ? "day" : "days"}</div>
       <div class="scan-sort"><label>Days <select data-sort="days"><option value="newest">newest first</option><option value="oldest"${sort.days === "oldest" ? " selected" : ""}>oldest first</option></select></label>
         <label>Objects <select data-sort="objects"><option value="name">by name</option>${factors.map((f) => `<option value="${escapeHtml(f)}"${f === by ? " selected" : ""}>by ${escapeHtml(f)}</option>`).join("")}</select></label></div>
-      <p class="page-note">Click a plant to see that scan of it in 3D, full screen.</p>
-      <div class="scan-grid-wrap"><table class="scan-grid"><thead><tr><th></th>${blocks.map((b) => `<th>${escapeHtml(b.name)}${level(b) ? `<br><small>${escapeHtml(level(b))}</small>` : ""}</th>`).join("")}</tr></thead>
+      <p class="page-note">Click a picture to see that scan in 3D, full screen. Ctrl+click picks a picture (that scan), a plant's label (it on every date) or a block's name (all of it); a box picks pictures.</p>
+      <div class="scan-grid-wrap"><table class="scan-grid"><thead><tr><th></th>${blocks.map(head).join("")}</tr></thead>
       <tbody>${days.map((d) => `<tr><th>${dayName(d)}</th>${blocks.map((b) => {
         const here = scans.filter((s) => s.scanned === b.scanned && dayOf(s) === d);
         return here.length ? `<td>${here.map(cell).join("")}</td>` : `<td class="scan-miss">not scanned</td>`;
       }).join("")}</tr>`).join("")}</tbody></table></div>`;
     at.style.setProperty("--cols", String(blocks.length));
-    at.style.setProperty("--n", String(Math.max(1, ...scans.map((s) => s.tops.length))));
+    at.style.setProperty("--n", String(n));
+    mark();
     loadPicturesInOrder(at);
     at.querySelectorAll("select[data-sort]").forEach((sel) => sel.addEventListener("change", () => { saveScanSort({ [sel.dataset.sort]: sel.value }); draw(); }));
   };
   draw();
   at.onclick = (e) => {
+    const pick = e.ctrlKey || e.metaKey || e.shiftKey; // as a Ctrl+click does everywhere; a plain click opens
+    const toggle = (item) => {
+      const had = [...selection.keys()].find((k) => sameId(k, item.id));
+      if (had) selection.delete(had); else selection.set(item.id, item);
+      mark(); renderSelectionList(); renderActionbar();
+    };
+    const open = (id) => openFromPhis("scientific_object", id).catch(() => showToast("That could not be opened.", 6000));
+    const plantEl = e.target.closest(".scan-plant"), blockEl = e.target.closest(".scan-blk");
+    if (plantEl) return pick ? toggle(scanObjectItem(experiment, plantEl.dataset.plant, plantEl.dataset.name)) : open(plantEl.dataset.plant);
+    if (blockEl) {
+      if (!pick) return open(blockEl.dataset.block);
+      const b = scans.find((s) => s.scanned === blockEl.dataset.block);
+      return toggle({ ...scanObjectItem(experiment, b.scanned, b.name), plants: slotsOf.get(b.scanned).map(([id, name]) => scanObjectItem(experiment, id, name)) });
+    }
     const pic = e.target.closest(".scan-pic");
     if (!pic) return;
-    if (e.ctrlKey || e.metaKey || e.shiftKey) { // picks the plant, as a Ctrl+click does everywhere
-      const item = scanPicItem(pic), had = [...selection.keys()].find((k) => sameId(k, item.id));
-      if (had) selection.delete(had); else selection.set(item.id, item);
-      at.querySelectorAll(".scan-pic").forEach((b) => b.classList.toggle("on", [...selection.keys()].some((k) => sameId(k, b.dataset.plant))));
-      renderSelectionList(); renderActionbar();
-      return;
-    }
+    if (pick) return toggle(scanPicItem(pic));
     const s = scans[pic.dataset.i], t = s.tops[pic.dataset.t];
     const plantPage = () => { scanWanted = s.scan; openFromPhis("scientific_object", t.plant).catch(() => showToast("That plant could not be opened.", 6000)); };
     if (!t.view) return plantPage(); // no 3D copy of it: its page says why

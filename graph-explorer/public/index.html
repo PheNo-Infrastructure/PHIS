@@ -364,7 +364,13 @@ body:not([data-view="browse"]) #graphPane { display: none; }
 .scan-grid:not(.growth) tbody th { white-space: normal; line-height: 1.25; }
 .scan-grid tbody th small { display: block; font-weight: 400; }
 /* --n = the most plants a scan of this grid has: every cell has that many columns, so a picture is the same size everywhere */
-.scan-pics { display: grid; grid-template-columns: repeat(auto-fill, minmax(max(48px, calc((100% - (var(--n, 5) - 1) * 3px) / var(--n, 5))), 1fr)); gap: 3px; }
+.scan-pics, .scan-plants { display: grid; grid-template-columns: repeat(var(--n, 5), minmax(0, 1fr)); gap: 3px; }
+.scan-plants { padding: 0 5px; margin-top: 3px; } /* over the cell's pictures: its padding and border */
+.scan-plant { font: inherit; font-size: 10px; font-weight: 400; padding: 1px 0; border: 0; border-radius: 3px; background: var(--surface-2, #eef2f6); color: var(--ink-muted); cursor: pointer; overflow: hidden; text-overflow: ellipsis; }
+.scan-blk { font: inherit; font-weight: 600; padding: 1px 4px; margin-left: -4px; border: 0; border-radius: 4px; background: none; color: inherit; cursor: pointer; }
+.scan-plant:hover, .scan-blk:hover { background: color-mix(in srgb, var(--accent) 15%, transparent); }
+.scan-plant.on, .scan-blk.on { background: var(--accent); color: #fff; }
+.scan-gap { aspect-ratio: 1; border: 1px dashed var(--border); border-radius: 3px; }
 .scan-cell { display: block; padding: 4px; border: 1px solid var(--border); border-radius: 8px; background: #fff; }
 .scan-cell + .scan-cell { margin-top: 4px; }
 .scan-pic { padding: 0; border: 0; background: #111; border-radius: 3px; cursor: pointer; width: 100%; aspect-ratio: 1; }
@@ -3296,7 +3302,8 @@ document.addEventListener("click", ev => {
 function growthContext() {
   const g = chartableSelection();
   if (g) return g.plan.rows.length ? g : null;
-  const p = currentPane(), plants = [...selection.values()].filter(v => v.type === "scientific_object");
+  // in Browse > Data files: picked plants, a picked block's plants and a picked picture's plant
+  const p = currentPane(), plants = [...new Map([...selection.values()].flatMap(v => v.type === "data_file" && v.plant ? [{ id: v.plant, label: v.plantName }] : v.type === "scientific_object" ? v.plants ?? [v] : []).map(v => [v.id, v])).values()];
   if (!p?.id.startsWith("cat-datafiles/") || p.id === "cat-datafiles/none" || !plants.length) return null;
   return { experiment: p.id.slice("cat-datafiles/".length), st: null, plan: { rows: [{ kind: "plants", charts: [{ plantIds: plants.map(v => v.id) }] }] }, names: new Map(plants.map(v => [v.id, v.label])) };
 }
@@ -6039,7 +6046,7 @@ const chipItemOf = c => findItemById(c.dataset.openid) || { id: c.dataset.openid
         const r = c.getBoundingClientRect();
         return r.right > bx.left && r.left < bx.right && r.bottom > bx.top && r.top < bx.bottom;
       }).map(chipItemOf);
-      // …and so are the plants of the scan grid's pictures.
+      // …and so are the scan grid's pictures (each that one scan).
       const picHits = [...new Map([...document.querySelectorAll(".scan-pic[data-plant]")].filter(el => {
         const r = el.getBoundingClientRect();
         return r.right > bx.left && r.left < bx.right && r.bottom > bx.top && r.top < bx.bottom;

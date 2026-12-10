@@ -167,7 +167,11 @@ Build one at a time, each on its own short branch, in this order:
 4. **Compare in 3D**: 2 to 4 plants, or one plant on several dates, side by side, turning together.
 5. **Remove scans in bulk**: last, with the strictest confirm (lists every scan and plant, the count is typed to go ahead); PHIS cannot restore them.
 
-Also: the scan grid could follow the usual click rules (ctrl-click a picture selects the plant, a heading its object).
+Built on graph-explorer/growth-strip (2026-12-10): the growth strip (1); a 3D timelapse of one plant (date slider, Play, arrow keys; dates lined up by turning about the vertical: PCA, then ICP onto the date before); the grid's click rules (block name and plant labels head each column; Ctrl+click picks a picture = that scan as a data_file, a label = the plant, a name = the block; a box picks pictures; a plain click on nothing pickable empties the selection). That covers most of (2) for scans.
+
+Ideas not yet decided:
+- **Variables in the timelapse** (owner, 2026-12-10): the plant's measured values for the date shown, on screen and toggleable. Which variables, and from where (PHIS data on the plant at that date), is open.
+- **Aligned growth strip**: the strip's top pictures are each scaled to their own plant, so they can't be compared; drawing them on one scale (from the 3D copies, likely on the server and cached) was proposed, not answered.
 
 ## TODO: large lists (owner, 2026-12-10)
 

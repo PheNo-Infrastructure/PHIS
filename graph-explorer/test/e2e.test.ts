@@ -906,16 +906,18 @@ test("e2e: an experiment under Browse > Data files shows its 3D scans as a day-b
     assert.deepEqual(await page.locator("#rowlist .row").allInnerTexts().then((t) => t.map((x) => x.split("\n")[0].trim())), ["notes.xlsx · Block 1"], "the list keeps the other files; the scans are in the grid");
     const grid = page.locator("#detailBody .scan-grid");
     await grid.waitFor();
-    assert.deepEqual(await grid.locator("thead th").allInnerTexts().then((t) => t.map((x) => x.trim())), ["", "Block 1", "Block 2"], "the scanned objects across");
+    assert.deepEqual(await grid.locator("thead .scan-blk").allInnerTexts(), ["Block 1", "Block 2"], "the scanned objects across");
     assert.deepEqual(await grid.locator("tbody th").allInnerTexts(), ["2 Jan", "1 Jan"], "days down, newest first");
     assert.match(await grid.locator("tbody tr").nth(1).locator("td").nth(1).innerText(), /not scanned/, "Block 2 was not scanned on 1 Jan");
     assert.equal(await grid.locator("img").count(), 5, "one picture per plant per scan");
     const boxes = await grid.locator("tbody tr").first().locator("td").first().locator(".scan-pic").evaluateAll((els) => els.map((el) => el.getBoundingClientRect()).map((r) => ({ top: Math.round(r.top), w: Math.round(r.width) })));
     assert.equal(new Set(boxes.map((b) => b.top)).size, 1, "a scan's plants share one row");
     assert.ok(boxes.every((b) => b.w >= 48), "and are no smaller than 48 px");
-    await page.setViewportSize({ width: 560, height: 800 }); // too narrow for one row: the pictures wrap, all the same size
-    const narrow = await grid.locator(".scan-pic").evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().width)));
-    assert.equal(new Set(narrow).size, 1, `every picture the same size when they wrap, got ${narrow}`);
+    await page.setViewportSize({ width: 560, height: 800 }); // narrow: the pictures shrink and stay in one row under their labels, all the same size
+    const narrow = await grid.locator("tbody tr").first().locator("td").first().locator(".scan-pic").evaluateAll((els) => els.map((el) => el.getBoundingClientRect()).map((r) => ({ top: Math.round(r.top), w: Math.round(r.width) })));
+    assert.equal(new Set(narrow.map((b) => b.top)).size, 1, "still one row");
+    const all = await grid.locator(".scan-pic").evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().width)));
+    assert.equal(new Set(all).size, 1, `every picture the same size, got ${all}`);
     await page.setViewportSize({ width: 1280, height: 800 });
     assert.equal(await page.locator("#detailBody input[type=range]").count(), 0, "no size slider");
     assert.equal(await grid.locator("img").first().evaluate((el) => getComputedStyle(el).objectFit), "contain", "the whole plant, not a square crop");
@@ -927,7 +929,7 @@ test("e2e: an experiment under Browse > Data files shows its 3D scans as a day-b
     await fs.getByRole("button", { name: "Close" }).click();
     // Sorting: objects by a factor's level (shown in the heading), days oldest first; remembered in this browser
     await grid.locator("..").locator("..").locator('select[data-sort="objects"]').selectOption("Treatment");
-    assert.deepEqual(await page.locator("#detailBody .scan-grid thead th").allInnerTexts().then((t) => t.map((x) => x.trim())), ["", "Block 2\n15C", "Block 1\n20C"]);
+    assert.deepEqual(await page.locator("#detailBody .scan-grid thead th").evaluateAll((ths) => ths.map((th) => [th.querySelector(".scan-blk")?.textContent, th.querySelector("small")?.textContent].filter(Boolean).join(" "))), ["", "Block 2 15C", "Block 1 20C"]);
     await page.locator('#detailBody select[data-sort="days"]').selectOption("oldest");
     assert.deepEqual(await page.locator("#detailBody .scan-grid tbody th").allInnerTexts(), ["1 Jan", "2 Jan"]);
     await page.reload(); // the page comes back where it was
@@ -3407,14 +3409,14 @@ test("e2e: the scan grid loads its pictures top down, six at a time, so the firs
   });
 });
 
-test("e2e: in the scan grid a Ctrl+click or a box selects plants; Show growth then shows them", async () => {
+test("e2e: in the scan grid a block's name and its plants' labels head its column; Ctrl+click picks a picture (that scan), a label (that plant) or the name (the block); a box picks pictures; Show growth shows their plants", async () => {
   await withServerAndBrowser(async (base, page) => {
     const json = (body: unknown) => ({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
     const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
     await page.route("**/api/datafiles*", (r) => r.fulfill(json(new URL(r.request().url()).searchParams.get("experiment") ? [] : [{ id: "cat-datafiles/exp-1", type: "category", label: "Exp one", hint: "7 files" }])));
     const top = (n: number, d: number) => ({ plant: "so-" + n, name: "B1-C" + n, id: `t${n}-${d}`, view: `v${n}-${d}` });
     await page.route("**/api/scans/grid*", (r) => r.fulfill(json({ scans: [
-      { scan: "1_a", scanned: "so-b1", name: "Block 1", date: "2026-01-01T10:00:00Z", tops: [top(1, 1), top(2, 1), top(3, 1)] },
+      { scan: "1_a", scanned: "so-b1", name: "Block 1", date: "2026-01-01T10:00:00Z", tops: [top(3, 1), top(1, 1)] }, // C2 not scanned that day
       { scan: "2_a", scanned: "so-b1", name: "Block 1", date: "2026-01-02T10:00:00Z", tops: [top(1, 2), top(2, 2), top(3, 2)] },
     ] })));
     await page.route("**/api/scans/content*", (r) => r.fulfill({ status: 200, contentType: "image/png", body: png }));
@@ -3425,32 +3427,58 @@ test("e2e: in the scan grid a Ctrl+click or a box selects plants; Show growth th
     await page.click('.row[data-id="cat-datafiles/exp-1"] .row-open');
     const grid = page.locator("#detailBody .scan-grid");
     await grid.waitFor();
+    assert.equal(await grid.locator("thead .scan-blk").innerText(), "Block 1");
+    assert.deepEqual(await grid.locator("thead .scan-plant").allInnerTexts(), ["C1", "C2", "C3"], "the block's plants, in name order");
+    const rows = grid.locator("tbody tr");
+    assert.deepEqual(await rows.nth(1).locator(".scan-pics > *").evaluateAll((els) => els.map((e) => e.getAttribute("data-name") ?? "gap")), ["B1-C1", "gap", "B1-C3"], "each plant keeps its place; a gap where it wasn't scanned");
     const selected = () => page.evaluate(() => [...selection.values()].map((v: any) => `${v.type} ${v.id} ${v.label}`).sort());
-    await grid.locator('img[alt="B1-C2"]').first().click({ modifiers: ["Control"] });
-    assert.deepEqual(await selected(), ["scientific_object so-2 B1-C2"], "Ctrl+click picks the plant, and opens nothing");
+    const on = () => grid.locator(".scan-pic.on").count();
+    // a picture: that one scan
+    await rows.first().locator('img[alt="B1-C2"]').click({ modifiers: ["Control"] });
+    assert.deepEqual(await selected(), ["data_file t2-2 B1-C2 · 2 Jan 2026"], "Ctrl+click picks that picture, and opens nothing");
     assert.equal(await page.locator(".scan-fs").count(), 0);
-    assert.equal(await grid.locator(".scan-pic.on").count(), 2, "the plant is marked on every scan");
-    assert.deepEqual(await page.locator("#selectionPane .sel-label").evaluateAll((els) => els.map((e) => e.textContent)), ["B1-C2"], "and listed in the Selection pane");
-    await grid.locator('img[alt="B1-C2"]').first().click({ modifiers: ["Control"] });
+    assert.equal(await on(), 1, "only that picture is marked");
+    assert.deepEqual(await page.locator("#selectionPane .sel-label").evaluateAll((els) => els.map((e) => e.textContent)), ["B1-C2 · 2 Jan 2026"], "and listed in the Selection pane");
+    await rows.first().locator('img[alt="B1-C2"]').click({ modifiers: ["Control"] });
     assert.deepEqual(await selected(), [], "a second Ctrl+click drops it");
-    // a box from outside the pictures over the first row's B1-C1 and B1-C2
-    const a = (await grid.locator("tbody tr").first().locator('img[alt="B1-C1"]').boundingBox())!, b = (await grid.locator("tbody tr").first().locator('img[alt="B1-C2"]').boundingBox())!;
+    // a label: that plant on every date
+    await grid.locator("thead .scan-plant", { hasText: "C3" }).click({ modifiers: ["Control"] });
+    assert.deepEqual(await selected(), ["scientific_object so-3 B1-C3"]);
+    assert.equal(await on(), 2, "the plant is marked on every scan");
+    assert.equal(await grid.locator("thead .scan-plant.on").innerText(), "C3");
+    await grid.locator("thead .scan-plant", { hasText: "C3" }).click({ modifiers: ["Control"] });
+    // the name: the whole block
+    await grid.locator("thead .scan-blk").click({ modifiers: ["Control"] });
+    assert.deepEqual(await selected(), ["scientific_object so-b1 Block 1"]);
+    assert.equal(await on(), 5, "every picture of the block is marked");
+    await grid.locator("tbody th").first().click(); // a plain click on something that can't be picked empties the selection
+    assert.deepEqual(await selected(), []);
+    assert.equal(await on(), 0);
+    assert.equal(await page.locator("#selectionPane .sel-label").count(), 0);
+    // a plain click on a label or the name opens it
+    await page.evaluate(() => { (window as any).opened = []; (window as any).openFromPhis = async (type: string, id: string) => { (window as any).opened.push(`${type} ${id}`); }; });
+    await grid.locator("thead .scan-plant", { hasText: "C1" }).click();
+    await grid.locator("thead .scan-blk").click();
+    assert.deepEqual(await page.evaluate(() => (window as any).opened), ["scientific_object so-1", "scientific_object so-b1"]);
+    assert.deepEqual(await selected(), [], "and picks nothing");
+    // a box from outside the pictures over the first row's B1-C1 and B1-C2: those two pictures
+    const a = (await rows.first().locator('img[alt="B1-C1"]').boundingBox())!, b = (await rows.first().locator('img[alt="B1-C2"]').boundingBox())!;
     await page.mouse.move(a.x + 4, a.y - 6);
     await page.mouse.down();
     await page.mouse.move(b.x + b.width - 4, b.y + b.height - 4, { steps: 5 });
     await page.mouse.up();
-    assert.deepEqual(await selected(), ["scientific_object so-1 B1-C1", "scientific_object so-2 B1-C2"]);
+    assert.deepEqual(await selected(), ["data_file t1-2 B1-C1 · 2 Jan 2026", "data_file t2-2 B1-C2 · 2 Jan 2026"]);
     if (!(await page.locator("#showGrowthBtn").isVisible())) await page.click("#selButton");
     await page.locator("#showGrowthBtn").click();
     const strip = page.locator("#growthStrip");
     await strip.locator(".growth-row").first().waitFor();
-    assert.deepEqual(await strip.locator(".growth-row th").allInnerTexts(), ["B1-C1", "B1-C2"]);
+    assert.deepEqual(await strip.locator(".growth-row th").allInnerTexts(), ["B1-C1", "B1-C2"], "the pictures' plants");
     await page.keyboard.press("Escape");
     await strip.waitFor({ state: "hidden" });
-    await grid.locator("tbody th").first().click(); // a plain click on something that can't be picked empties the selection
-    assert.deepEqual(await selected(), []);
-    assert.equal(await grid.locator(".scan-pic.on").count(), 0);
-    assert.equal(await page.locator("#selectionPane .sel-label").count(), 0);
+    await grid.locator("thead .scan-blk").click({ modifiers: ["Control"] });
+    await page.locator("#showGrowthBtn").click();
+    await strip.locator(".growth-row").first().waitFor();
+    assert.deepEqual(await strip.locator(".growth-row th").allInnerTexts(), ["B1-C1", "B1-C2", "B1-C3"], "a block: its plants");
   });
 });
 
