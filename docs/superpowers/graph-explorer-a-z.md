@@ -157,6 +157,8 @@ Source: the owner's meeting notes (management 9 Nov, data portal discussion 13 N
 
 The owner finds the experiment page's Overview has become a bit overwhelming. Give it a second look (what belongs there, what can fold or move to a tab).
 
+Proposal (2026-12-10, mockup only, not built; waiting on the owner): four facts at the top (dates, plants and blocks, variables and values, scans with the last date), each a link to its tab; one "Start here" row of actions (Chart all objects, Choose variables, Show growth, Pick plants by <factor>); a factor's levels as a short list without the factor name repeated on each (now cut off); with more than one factor, one line each and the levels on the Factors tab; About stays folded. Nothing removed.
+
 ## TODO: the selection and raw files (owner, 2026-12-10: "like them all")
 
 Build one at a time, each on its own short branch, in this order:
@@ -169,10 +171,17 @@ Build one at a time, each on its own short branch, in this order:
 
 Built on graph-explorer/growth-strip (2026-12-10): the growth strip (1); a 3D timelapse of one plant (date slider, Play, arrow keys; dates lined up by turning about the vertical: PCA, then ICP onto the date before); the grid's click rules (block name and plant labels head each column; Ctrl+click picks a picture = that scan as a data_file, a label = the plant, a name = the block; a box picks pictures; a plain click on nothing pickable empties the selection). That covers most of (2) for scans.
 
-Ideas not yet decided:
-- **Variables in the timelapse** (owner, 2026-12-10): the plant's measured values for the date shown, on screen and toggleable. Which variables, and from where (PHIS data on the plant at that date), is open.
-- **Aligned growth strip**: the strip's top pictures are each scaled to their own plant, so they can't be compared; drawing them on one scale (from the 3D copies, likely on the server and cached) was proposed, not answered.
+Also built there (2026-12-10, owner's goal "implement everything that is left"), unmerged:
+- (2) files: picked scans and file rows go into the selection; Show growth with only pictures picked shows only those dates.
+- (3) Download: one stored zip streamed by the portal (`src/zip.ts`, `POST /api/scans/zip`): `<block>/<date> <scan>/` with each original and the picked plants' pictures, files under `Files/`; asks first past 20 scans; capped at 3.5 GB (`SCAN_ZIP_CAP`) and the zip format's file limit, the rest listed in NOT-INCLUDED.txt; one download at a time per account.
+- (4) Compare in 3D: 2 to 4 picked pictures, full screen, one scale, turning together; one plant's dates are lined up.
+- (5) Remove N scans…: lists every scan and plant, the count typed; a scan whose plants are all picked goes whole, else only the picked plants' copies.
+- Variables in the timelapse: a Values button (remembered) shows the plant's values for the date on screen: the chosen variables, else the first 8.
+- Growth strip: Same scale checkbox (real extent of each 3D copy, `GET /api/scans/extent`); the strip wraps to fill the window.
+- Block names centred; a plain click that empties the selection no longer reloads the page.
 
 ## TODO: large lists (owner, 2026-12-10)
 
 Every Browse list reads one PHIS page of 500 (`src/routes/list.ts`) and stops there: on phis-test Data files showed 500 of 2,725, and objects, germplasm and persons are capped the same way. Browse must show the full state of the platform: load further as you scroll (as the import's Inspect windows do) with a find box and a true count. Data files get this in the data-files work; the other lists are a separate step, not started.
+
+Built on growth-strip (2026-12-10): every Browse list reads all PHIS pages (`allPages` in `src/routes/list.ts`, stops at 100,000 rows), the count is the true total, and the page draws 500 rows at a time with Show 500 more. Not built: load as you scroll, a find box per list (the top search covers names).
