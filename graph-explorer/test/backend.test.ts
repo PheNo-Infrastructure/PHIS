@@ -4401,6 +4401,30 @@ test("data file page: facts, and links to its object, experiment and provenance;
   });
 });
 
+test("browse data files: one row per experiment with files, then Not in an experiment; an experiment's rows name the object", async () => {
+  await withServer(async (base) => {
+    const f = (uri: string, filename: string, target: string, experiments: string[]) => ({ uri, filename, target, date: "2026-01-01T00:00:00Z", provenance: { uri: "p", experiments } });
+    globalThis.fetch = (async (url: string) => {
+      if (url.includes("/security/authenticate")) return jsonResponse(200, { result: { token: "tok" } });
+      if (url.includes("/ontology/name_space")) return jsonResponse(200, { result: {} });
+      const path = decodeURIComponent(url.slice(url.indexOf("/rest") + 5));
+      if (path.startsWith("/core/experiments?")) return jsonResponse(200, { result: [{ uri: "exp-2", name: "Exp two" }, { uri: "exp-1", name: "Exp one" }] });
+      if (path.startsWith("/core/datafiles/count?")) return jsonResponse(200, { result: path.includes("exp-1") ? 2 : 0 });
+      if (path.startsWith("/core/scientific_objects?experiment=exp-1")) return jsonResponse(200, { result: [{ uri: "so-1", name: "B1" }] });
+      if (path.startsWith("/core/datafiles?experiments=exp-1")) return jsonResponse(200, { result: [f("f-2", "b.xlsx", "exp-1", ["exp-1"]), f("f-1", "a.ply", "so-1", ["exp-1"])] });
+      if (path.startsWith("/core/datafiles?")) return jsonResponse(200, { result: [f("f-1", "a.ply", "so-1", ["exp-1"]), f("f-3", "loose.pdf", "x", [])] });
+      throw new Error(`unexpected fetch: ${path}`);
+    }) as typeof fetch;
+    assert.deepEqual(await (await realFetch(`${base}/api/datafiles`)).json(), [
+      { id: "cat-datafiles/exp-1", type: "category", label: "Exp one", hint: "2 files" },
+      { id: "cat-datafiles/none", type: "category", label: "Not in an experiment", hint: "files with no experiment" },
+    ]);
+    const rows = await (await realFetch(`${base}/api/datafiles?experiment=exp-1`)).json();
+    assert.deepEqual(rows, [{ id: "f-1", type: "data_file", label: "a.ply · B1" }, { id: "f-2", type: "data_file", label: "b.xlsx" }]);
+    assert.deepEqual(await (await realFetch(`${base}/api/datafiles?experiment=none`)).json(), [{ id: "f-3", type: "data_file", label: "loose.pdf" }]);
+  });
+});
+
 test("scans: an upload becomes a PHIS data file on its target, a repeat is skipped, a changed original is refused, delete removes only that scan", async () => {
   await withServer(async (base) => {
     const { createHash } = await import("node:crypto");

@@ -16,6 +16,7 @@ import { handleExperimentDelete } from "./routes/experiment-delete.ts";
 import { handleProvenanceValues } from "./routes/provenance-values.ts";
 import { handleImports } from "./routes/imports.ts";
 import { handleScans } from "./routes/scans.ts";
+import { handleFiles } from "./routes/files.ts";
 import { handleSearch } from "./routes/search.ts";
 import { handleMeasurements } from "./routes/measurements.ts";
 import { handleExperimentOverview } from "./routes/experiment-overview.ts";
@@ -34,6 +35,7 @@ export const WRITE_HEADER = "x-graph-explorer"; // node lowercases header names
 // here and one new file under routes/, not growing this list into an if/else chain.
 const routeHandlers: RouteHandler[] = [
   handleStatic,
+  handleFiles,
   handleList,
   handleOpen,
   handleSearch,

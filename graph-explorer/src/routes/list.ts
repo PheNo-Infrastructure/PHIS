@@ -59,7 +59,6 @@ export const listRoutes: Record<string, ListRoute> = {
   "/api/germplasm": { url: "/core/germplasm?page_size=500", type: "germplasm", label: byName, parent: (i) => i.species, kind: (i) => germplasmKind(i.rdf_type) },
   // Not a browsable category: the species a new variety/accession is created under (create form).
   "/api/germplasm-species": { url: "/core/germplasm?rdf_type=vocabulary%3ASpecies&page_size=500", type: "germplasm", label: byName },
-  "/api/datafiles": { url: "/core/datafiles?page_size=500", type: "data_file", label: (i) => String(i.filename ?? i.uri) },
   "/api/provenances": { url: "/core/provenances?page_size=500", type: "provenance", label: byName },
   "/api/events": { url: "/core/events?page_size=500", type: "event", label: (i) => String(i.description ?? i.rdf_type_name ?? i.uri) },
   "/api/documents": { url: "/core/documents?pageSize=500", type: "document", label: (i) => String(i.title ?? i.uri) },
