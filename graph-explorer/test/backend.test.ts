@@ -4717,3 +4717,23 @@ test("the scans zip keeps to its limits: at most 2,000 scans asked, one download
     assert.match(capped.toString("latin1"), /NOT-INCLUDED\.txt[\s\S]*Block 1\/2026-01-01 1_a\/B1-C2\.png/, "the file past the count is listed");
   });
 });
+
+test("removing a scan for some plants only takes those plants' copies (the view and picture); the scanner's original and the other plants' stay", async () => {
+  await withServer(async (base) => {
+    const f = (uri: string, kind: string, target: string, ext: string) => ({ uri, filename: `1_a.${ext}`, date: "2026-01-01T10:00:00Z", target, provenance: { uri: "prov-raw", experiments: ["exp-1"] }, metadata: { kind, scan: "1_a", scanned: "so-b1" } });
+    const files = [f("o1", "original", "so-b1", "ply"), f("v1", "view", "so-1", "view"), f("t1", "top", "so-1", "png"), f("v2", "view", "so-2", "view"), f("t2", "top", "so-2", "png")];
+    const deletes: string[] = [];
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      if (url.includes("/security/authenticate")) return jsonResponse(200, { result: { token: "tok" } });
+      if (url.includes("/ontology/name_space")) return jsonResponse(200, { result: {} });
+      const path = decodeURIComponent(url.slice(url.indexOf("/rest") + 5));
+      if (init?.method === "DELETE") { deletes.push(path); return jsonResponse(200, { result: "ok" }); }
+      if (path.startsWith("/core/provenances?")) return jsonResponse(200, { result: [{ uri: "prov-raw", name: "PlantEye_RawScans" }] });
+      if (path.startsWith("/core/datafiles?")) return jsonResponse(200, { result: files });
+      throw new Error(`unexpected fetch: ${path}`);
+    }) as typeof fetch;
+    const res = await realFetch(`${base}/api/scans?experiment=exp-1&scanned=so-b1&scan=1_a&plants=so-2`, { method: "DELETE" });
+    assert.deepEqual(await res.json(), { deleted: 2 });
+    assert.deepEqual(deletes, ["/core/datafiles/v2", "/core/datafiles/t2"]);
+  });
+});

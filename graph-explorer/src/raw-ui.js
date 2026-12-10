@@ -716,7 +716,7 @@ async function loadScanGrid(at, experiment, owner = null) {
     at.style.setProperty("--cols", String(blocks.length));
     at.style.setProperty("--n", String(n));
     at.classList.add("scan-host");
-    at.scanData = { experiment, scans }; // what the selection's scan actions work on (scanPicks)
+    at.scanData = { experiment, scans, reload: () => loadScanGrid(at, experiment, owner) }; // what the selection's scan actions work on (scanPicks)
     at.scanMark = mark; // the page marks picks in place (renderDetailAfterPick)
     mark();
     loadPicturesInOrder(at);
@@ -839,6 +839,53 @@ async function compareScans() {
     host.querySelectorAll(".scan-fs-cap").forEach((c, i) => { c.textContent = `${shots[i].t.name} · ${when(shots[i].s)} · ${(frames[i].length / 16).toLocaleString("en")} points`; });
     note.hidden = true;
   } catch (err) { note.textContent = `The scans can't be shown: ${err.message}`; }
+}
+
+// Remove scans: the strictest confirm. It lists every scan and plant that goes; Remove unlocks only once the number of
+// scans is typed. A scan whose plants are all picked goes whole (the scanner's file too); otherwise only the picked plants'
+// copies go and the scan stays. PHIS cannot bring them back.
+async function removeScans() {
+  const p = scanPicks();
+  if (!p) return;
+  const d = document.querySelector("#detailBody .scan-host")?.scanData;
+  const when = (s) => new Date(s.date).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+  const jobs = p.picked.map(({ s, plants }) => {
+    const whole = !plants || s.tops.every((t) => plants.some((x) => sameId(x, t.plant)));
+    const names = s.tops.filter((t) => whole || plants.some((x) => sameId(x, t.plant))).map((t) => t.name);
+    return { s, plants: whole ? null : plants, text: whole ? `${s.name} · ${when(s)}: the whole scan (the scanner's file and the pictures of ${names.join(", ")})` : `${s.name} · ${when(s)}: the pictures of ${names.join(", ")} (the scanner's file and the other plants stay)` };
+  });
+  const n = jobs.length;
+  const dlg = document.createElement("dialog");
+  dlg.className = "create-dialog scan-remove";
+  dlg.innerHTML = `<form method="dialog">
+    <div class="ranking-header">Remove ${n} ${n === 1 ? "scan" : "scans"} from PHIS?</div>
+    <p class="page-note">This deletes the files below from PHIS for good: PHIS cannot bring them back.</p>
+    <ul class="confirm-list">${jobs.map((j) => `<li>${escapeHtml(j.text)}</li>`).join("")}</ul>
+    <label class="scan-remove-count">Type <b>${n}</b>, the number of scans, to go ahead: <input type="text" inputmode="numeric" autocomplete="off"></label>
+    <div class="ranking-footer"><button class="btn ghost" value="cancel" autofocus>Cancel</button><button class="btn danger" value="ok" disabled>Remove</button></div>
+  </form>`;
+  dlg.addEventListener("click", (e) => e.stopPropagation());
+  const input = dlg.querySelector("input"), go = dlg.querySelector('button[value="ok"]');
+  input.addEventListener("input", () => { go.disabled = input.value.trim() !== String(n); });
+  document.body.appendChild(dlg);
+  dlg.showModal();
+  const ok = await new Promise((r) => dlg.addEventListener("close", () => r(dlg.returnValue === "ok" && input.value.trim() === String(n))));
+  dlg.remove();
+  if (!ok) return;
+  let done = 0;
+  const failed = [];
+  for (const j of jobs) {
+    showToast(`Removing… ${done + 1} of ${n}`, 600000);
+    try {
+      const plants = j.plants ? `&plants=${encodeURIComponent(j.plants.join(","))}` : "";
+      await scanJson(`api/scans?experiment=${encodeURIComponent(p.experiment)}&scanned=${encodeURIComponent(j.s.scanned)}&scan=${encodeURIComponent(j.s.scan)}${plants}`, { method: "DELETE" });
+      done++;
+    } catch (err) { failed.push(`${j.s.name} · ${when(j.s)}: ${err.message}`); }
+  }
+  showToast(failed.length ? `Removed ${done} of ${n}. Not removed: ${failed.join("; ")}` : `Removed ${n} ${n === 1 ? "scan" : "scans"}.`, failed.length ? 12000 : 5000);
+  for (const [k, v] of [...selection]) if (v.type === "data_file" ? v.scan : v.type === "scientific_object") selection.delete(k); // what it stood for may be gone
+  renderSelectionList(); renderActionbar();
+  d?.reload();
 }
 
 // Show growth: the plants picked in an experiment (in the chart grid's groups), one row each, with their top-down picture on

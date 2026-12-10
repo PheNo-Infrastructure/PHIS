@@ -275,9 +275,12 @@ export const handleScans: RouteHandler = async (req, res, { pathname, searchPara
       need("experiment", "scanned", "scan");
       const names = new Set(Object.values(KINDS).map((ext) => `${q("scan")}.${ext}`));
       const scanned = await compactUri(q("scanned"));
+      // plants given: only those plants' copies (their view and picture); the scanner's original and the rest stay
+      const plants = q("plants") ? new Set(await Promise.all(q("plants").split(",").map(compactUri))) : null;
       let deleted = 0;
       for (const f of await rawFiles(`experiments=${enc(q("experiment"))}`)) {
         if (!names.has(f.filename) || (await compactUri(f.metadata?.scanned ?? "")) !== scanned) continue;
+        if (plants && (f.metadata?.kind === "original" || !plants.has(await compactUri(f.target)))) continue;
         await authedDelete(`/core/datafiles/${enc(f.uri)}`);
         deleted++;
       }

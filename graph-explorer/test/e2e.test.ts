@@ -3386,6 +3386,52 @@ test("e2e: Compare in 3D: two to four picked pictures side by side, on one scale
   });
 });
 
+test("e2e: Remove scans: the strictest confirm lists every scan and plant that goes and asks for the count typed; a whole scan when all its plants are picked, else only the picked plants' pictures", async () => {
+  await withServerAndBrowser(async (base, page) => {
+    const json = (body: unknown) => ({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+    await page.route("**/api/datafiles*", (r) => r.fulfill(json(new URL(r.request().url()).searchParams.get("experiment") ? [] : [{ id: "cat-datafiles/exp-1", type: "category", label: "Exp one", hint: "9 files" }])));
+    const top = (n: number, d: number) => ({ plant: "so-" + n, name: "B1-C" + n, id: `t${n}-${d}`, view: `v${n}-${d}` });
+    let gridReads = 0;
+    await page.route("**/api/scans/grid*", (r) => { gridReads++; return r.fulfill(json({ scans: [
+      { scan: "1_a", scanned: "so-b1", name: "Block 1", date: "2026-01-01T10:00:00Z", tops: [top(1, 1), top(2, 1)] },
+      { scan: "2_a", scanned: "so-b1", name: "Block 1", date: "2026-01-02T10:00:00Z", tops: [top(1, 2), top(2, 2)] },
+    ] })); });
+    await page.route("**/api/scans/content*", (r) => r.fulfill({ status: 200, contentType: "image/png", body: png }));
+    const removed: string[] = [];
+    await page.route("**/api/scans?*", (r) => { if (r.request().method() !== "DELETE") return r.fallback(); const u = new URL(r.request().url()); removed.push(`${u.searchParams.get("scan")} ${u.searchParams.get("plants") ?? "all"}`); return r.fulfill(json({ deleted: 2 })); });
+    await page.goto(base + "/#browse");
+    await idle(page);
+    await page.click('.row[data-id="cat-data"] .row-open');
+    await page.click('.row[data-id="cat-datafiles"] .row-open');
+    await page.click('.row[data-id="cat-datafiles/exp-1"] .row-open');
+    const grid = page.locator("#detailBody .scan-grid"), rows = grid.locator("tbody tr");
+    await rows.first().locator('img[alt="B1-C2"]').click({ modifiers: ["Control"] }); // 2 Jan: one plant
+    await rows.nth(1).locator('img[alt="B1-C1"]').click({ modifiers: ["Control"] }); // 1 Jan: both plants, so the whole scan
+    await rows.nth(1).locator('img[alt="B1-C2"]').click({ modifiers: ["Control"] });
+    if (!(await page.locator("#scanRemoveBtn").isVisible())) await page.click("#selButton");
+    assert.equal(await page.locator("#scanRemoveBtn").innerText(), "Remove 2 scans…");
+    await page.click("#scanRemoveBtn");
+    const dlg = page.locator("dialog.scan-remove");
+    assert.deepEqual(await dlg.locator("li").allInnerTexts(), [
+      "Block 1 · 1 Jan 2026: the whole scan (the scanner's file and the pictures of B1-C1, B1-C2)",
+      "Block 1 · 2 Jan 2026: the pictures of B1-C2 (the scanner's file and the other plants stay)",
+    ]);
+    const go = dlg.getByRole("button", { name: "Remove" });
+    assert.equal(await go.isDisabled(), true, "not until the count is typed");
+    await dlg.locator("input").fill("3");
+    assert.equal(await go.isDisabled(), true);
+    await dlg.locator("input").fill("2");
+    const before = gridReads;
+    await go.click();
+    await page.waitForFunction(() => !document.querySelector("dialog.scan-remove"));
+    await idle(page);
+    assert.deepEqual(removed.sort(), ["1_a all", "2_a so-2"]);
+    assert.ok(gridReads > before, "the grid is read again");
+    assert.equal(await page.evaluate(() => selection.size), 0, "and the removed picks let go");
+  });
+});
+
 test("e2e: a plant's 3D view in full screen is a timelapse: a date slider over all its scans, Play runs to the last, all aligned", async () => {
   await withServerAndBrowser(async (base, page) => {
     const json = (body: unknown) => ({ status: 200, contentType: "application/json", body: JSON.stringify(body) });

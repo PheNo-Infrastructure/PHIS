@@ -3328,9 +3328,10 @@ function scanButtonsHtml() {
   const n = p.picked.length, shots = scanShots(p).length;
   const compare = shots < 2 ? "" : shots <= 4 ? `<button class="btn" id="scanCompareBtn" title="These ${shots} side by side in 3D, turning together">Compare in 3D</button>`
     : `<button class="btn" id="scanCompareBtn" disabled title="Compare takes 2 to 4 pictures: ${shots} are picked">Compare in 3D</button>`;
-  return compare + `<button class="btn" id="scanZipBtn" title="One zip of these scans: each scan's original from the scanner and the picked plants' pictures, by object and date">Download ${n} ${n === 1 ? "scan" : "scans"}</button>`;
+  const remove = `<button class="btn danger" id="scanRemoveBtn" title="Delete these scans' files from PHIS for good (asked first)">Remove ${n} ${n === 1 ? "scan" : "scans"}…</button>`;
+  return compare + remove + `<button class="btn" id="scanZipBtn" title="One zip of these scans: each scan's original from the scanner and the picked plants' pictures, by object and date">Download ${n} ${n === 1 ? "scan" : "scans"}</button>`;
 }
-document.addEventListener("click", ev => { if (ev.target.closest("#scanZipBtn")) downloadScans(); if (ev.target.closest("#scanCompareBtn")) compareScans(); });
+document.addEventListener("click", ev => { if (ev.target.closest("#scanZipBtn")) downloadScans(); if (ev.target.closest("#scanCompareBtn")) compareScans(); if (ev.target.closest("#scanRemoveBtn")) removeScans(); });
 const growthButtonHtml = () => (growthContext() ? `<button class="btn" id="showGrowthBtn">Show growth</button>` : "");
 document.addEventListener("click", ev => { if (ev.target.closest("#showGrowthBtn")) { const g = growthContext(); if (g) openGrowthStrip(g); } });
 
