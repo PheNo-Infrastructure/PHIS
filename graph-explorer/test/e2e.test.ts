@@ -3432,6 +3432,32 @@ test("e2e: Remove scans: the strictest confirm lists every scan and plant that g
   });
 });
 
+test("e2e: a file row Ctrl+clicks into the selection, and Download takes it, with picked scans or alone", async () => {
+  await withServerAndBrowser(async (base, page) => {
+    const json = (body: unknown) => ({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+    await page.route("**/api/datafiles*", (r) => r.fulfill(json(new URL(r.request().url()).searchParams.get("experiment")
+      ? [{ id: "f-1", type: "data_file", label: "notes.xlsx · Block 1" }] : [{ id: "cat-datafiles/exp-1", type: "category", label: "Exp one", hint: "3 files" }])));
+    await page.route("**/api/scans/grid*", (r) => r.fulfill(json({ scans: [{ scan: "1_a", scanned: "so-b1", name: "Block 1", date: "2026-01-01T10:00:00Z", tops: [{ plant: "so-1", name: "B1-C1", id: "t1", view: "v1" }] }] })));
+    await page.route("**/api/scans/content*", (r) => r.fulfill({ status: 200, contentType: "image/png", body: png }));
+    const asked: unknown[] = [];
+    await page.route("**/api/scans/zip", (r) => { asked.push(r.request().postDataJSON()); return r.fulfill(json({ id: "z1" })); });
+    await page.goto(base + "/#browse");
+    await idle(page);
+    await page.click('.row[data-id="cat-data"] .row-open');
+    await page.click('.row[data-id="cat-datafiles"] .row-open');
+    await page.click('.row[data-id="cat-datafiles/exp-1"] .row-open');
+    await page.locator("#detailBody .scan-grid").waitFor();
+    await page.locator('#rowlist .row[data-id="f-1"]').click({ modifiers: ["Control"] });
+    if (!(await page.locator("#scanZipBtn").isVisible())) await page.click("#selButton");
+    assert.equal(await page.locator("#scanZipBtn").innerText(), "Download 1 file");
+    await page.locator('#detailBody img[alt="B1-C1"]').click({ modifiers: ["Control"] });
+    assert.equal(await page.locator("#scanZipBtn").innerText(), "Download 1 scan, 1 file");
+    await Promise.all([page.waitForEvent("download"), page.click("#scanZipBtn")]);
+    assert.deepEqual(asked[0], { experiment: "exp-1", scans: [{ scan: "1_a", scanned: "so-b1", plants: ["so-1"] }], files: ["f-1"] });
+  });
+});
+
 test("e2e: a plant's 3D view in full screen is a timelapse: a date slider over all its scans, Play runs to the last, all aligned", async () => {
   await withServerAndBrowser(async (base, page) => {
     const json = (body: unknown) => ({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
@@ -3579,7 +3605,7 @@ test("e2e: in the scan grid a block's name and its plants' labels head its colum
     assert.equal(await page.locator("#scanZipBtn").innerText(), "Download 1 scan", "two pictures of one scan");
     const [download] = await Promise.all([page.waitForEvent("download"), page.click("#scanZipBtn")]);
     assert.match(download.url(), /\/api\/scans\/zip\/z1$/, "the browser saves the portal's stream (a download skips page routes; the zip itself is the backend test's)");
-    assert.deepEqual(asked[0], { experiment: "exp-1", scans: [{ scan: "2_a", scanned: "so-b1", plants: ["so-1", "so-2"] }] }, "its original and those two plants' pictures");
+    assert.deepEqual(asked[0], { experiment: "exp-1", scans: [{ scan: "2_a", scanned: "so-b1", plants: ["so-1", "so-2"] }], files: [] }, "its original and those two plants' pictures");
     const centre = await grid.locator("thead th").nth(1).evaluate((th) => { const a = th.getBoundingClientRect(), b = th.querySelector(".scan-blk")!.getBoundingClientRect(); return Math.abs((a.left + a.right) / 2 - (b.left + b.right) / 2); });
     assert.ok(centre < 3, `the block's name is centred over its column (off by ${centre})`);
     if (!(await page.locator("#showGrowthBtn").isVisible())) await page.click("#selButton");

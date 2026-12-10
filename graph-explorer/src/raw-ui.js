@@ -773,19 +773,22 @@ function scanPicks() {
   return { experiment: d.experiment, scans: d.scans, picked };
 }
 
+// Picked files that aren't a scan's picture (rows of a file list): Download takes them as they are.
+const filePicks = () => [...selection.values()].filter((v) => v.type === "data_file" && !v.scan);
+
 // Download: one zip of the picked scans, streamed by the portal to the browser's downloads. Many scans: asked first (PHIS
 // gives no sizes; an original is often tens of MB). The portal stops at its cap and lists the rest in the zip.
 async function downloadScans() {
-  const p = scanPicks();
-  if (!p) return;
-  const n = p.picked.length;
+  const p = scanPicks(), files = filePicks().map((v) => v.id);
+  if (!p && !files.length) return;
+  const n = p?.picked.length ?? 0;
   if (n > 20 && !(await confirmDialog(`Download ${n} scans?`, [`Each scan's original is the scanner's own file, often tens of MB: ${n} scans can come to several GB.`, "The zip stops at 3.5 GB; whatever is left is listed in it, for a second download."], "Download"))) return;
   try {
-    const { id } = await scanJson("api/scans/zip", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ experiment: p.experiment, scans: p.picked.map(({ scan, scanned, plants }) => ({ scan, scanned, plants })) }) });
+    const { id } = await scanJson("api/scans/zip", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ experiment: p?.experiment ?? "", scans: (p?.picked ?? []).map(({ scan, scanned, plants }) => ({ scan, scanned, plants })), files }) });
     const a = document.createElement("a");
     a.href = `api/scans/zip/${encodeURIComponent(id)}`; a.download = "";
     document.body.appendChild(a); a.click(); a.remove();
-    showToast(`Downloading ${n} ${n === 1 ? "scan" : "scans"}: your browser shows its progress.`, 6000);
+    showToast("Downloading: your browser shows its progress.", 6000);
   } catch (err) { showToast(`The download couldn't start: ${err.message}`, 8000); }
 }
 

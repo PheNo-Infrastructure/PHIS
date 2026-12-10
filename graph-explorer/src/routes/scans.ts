@@ -113,7 +113,8 @@ async function extentOf(id: string): Promise<number> {
 // pictures (plants null: all of them). Asked for by POST (JSON, so no other site can make the page ask), fetched once by
 // GET on the id it gives, so the browser saves the stream to disk. An id is the account's own and lives 10 minutes.
 // Past the cap (plain zip stays under 4 GiB) the rest is listed in NOT-INCLUDED.txt instead of sent.
-type ZipAsk = { experiment: string; scans: { scan: string; scanned: string; plants: string[] | null }[] };
+// Picked files (any data file, by id) go under Files/ by their own names.
+type ZipAsk = { experiment: string; scans: { scan: string; scanned: string; plants: string[] | null }[]; files?: string[] };
 // Memory stays one file deep: after each file the stream drains before the next is read, and an abandoned download stops.
 // One download at a time per account; at most 65,533 files (the format's 65,535, less the two notes).
 const zipAsks = new Map<string, { ask: ZipAsk; until: number }>();
@@ -121,8 +122,8 @@ const zipsRunning = new Set<string>();
 async function sendZip(ask: ZipAsk, res: import("node:http").ServerResponse) {
   const cap = Number(process.env.SCAN_ZIP_CAP) || 3.5 * 2 ** 30;
   const maxFiles = Number(process.env.SCAN_ZIP_MAX_FILES) || 65533;
-  const files = await rawFiles(`experiments=${enc(ask.experiment)}`);
-  const objects = (await authedGet(`/core/scientific_objects?experiment=${enc(ask.experiment)}&page_size=100000`)).result;
+  const files = ask.scans.length ? await rawFiles(`experiments=${enc(ask.experiment)}`) : [];
+  const objects = ask.scans.length ? (await authedGet(`/core/scientific_objects?experiment=${enc(ask.experiment)}&page_size=100000`)).result : [];
   const names = new Map(await Promise.all(objects.map(async (o) => [await compactUri(String(o.uri)), String(o.name ?? o.uri)] as const)));
   const name = async (uri: string) => names.get(await compactUri(uri)) ?? uri;
   const safe = (s: string) => s.replace(/[\\/:*?"<>|]/g, "_").replace(/^\.+$/, "_").slice(0, 120); // no folder named . or .. (it would leave the zip)
@@ -145,7 +146,16 @@ async function sendZip(ask: ZipAsk, res: import("node:http").ServerResponse) {
     wanted.push(...tops.sort((x, y) => x.path.localeCompare(y.path, "en", { numeric: true })));
   }
   wanted.sort((x, y) => x.date.localeCompare(y.date)); // oldest first; within a scan as listed
-  const exp = (await authedGetOne(`/core/experiments/${enc(ask.experiment)}`).catch(() => ({ result: {} }))).result as { name?: string };
+  const taken = new Set<string>();
+  for (const id of ask.files ?? []) {
+    const d = (await authedGetOne(`/core/datafiles/${enc(id)}/description`)).result;
+    const name = safe(String(d.filename ?? "file")), dot = name.lastIndexOf(".");
+    let path = `Files/${name}`;
+    for (let k = 2; taken.has(path); k++) path = dot > 0 ? `Files/${name.slice(0, dot)} (${k})${name.slice(dot)}` : `Files/${name} (${k})`;
+    taken.add(path);
+    wanted.push({ path, uri: id, date: "" });
+  }
+  const exp = (ask.experiment ? (await authedGetOne(`/core/experiments/${enc(ask.experiment)}`).catch(() => ({ result: {} }))).result : { name: "PHIS" }) as { name?: string };
   res.writeHead(200, { "Content-Type": "application/zip", "Content-Disposition": `attachment; filename="${safe(String(exp.name ?? "experiment")).replace(/[^\w.-]/g, "_")} scans.zip"`, "X-Content-Type-Options": "nosniff" });
   const zip = zipWriter((b) => res.write(b));
   const left: string[] = [], failed: string[] = [];
@@ -199,8 +209,9 @@ export const handleScans: RouteHandler = async (req, res, { pathname, searchPara
     }
     if (pathname === "/api/scans/zip" && req.method === "POST") {
       const ask = (await readJsonBody(req)) as ZipAsk;
-      if (!ask?.experiment || !Array.isArray(ask.scans) || !ask.scans.length) throw new OpenSilexError(400, "experiment and scans required");
-      if (ask.scans.length > 2000) throw new OpenSilexError(400, "At most 2,000 scans in one download: pick fewer.");
+      ask.files = Array.isArray(ask?.files) ? ask.files.map(String) : [];
+      if (!Array.isArray(ask?.scans) || (!ask.scans.length && !ask.files.length) || (ask.scans.length && !ask.experiment)) throw new OpenSilexError(400, "scans (with their experiment) or files required");
+      if (ask.scans.length > 2000 || ask.files.length > 2000) throw new OpenSilexError(400, "At most 2,000 scans and 2,000 files in one download: pick fewer.");
       for (const [k, v] of zipAsks) if (v.until < Date.now()) zipAsks.delete(k);
       const id = randomUUID();
       zipAsks.set(accountKey(id), { ask, until: Date.now() + 600_000 });

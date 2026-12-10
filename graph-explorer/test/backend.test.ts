@@ -4737,3 +4737,23 @@ test("removing a scan for some plants only takes those plants' copies (the view 
     assert.deepEqual(deletes, ["/core/datafiles/v2", "/core/datafiles/t2"]);
   });
 });
+
+test("the zip takes picked files too (any data file, by its name, under Files/), with or without scans", async () => {
+  await withServer(async (base) => {
+    globalThis.fetch = (async (url: string) => {
+      if (url.includes("/security/authenticate")) return jsonResponse(200, { result: { token: "tok" } });
+      if (url.includes("/ontology/name_space")) return jsonResponse(200, { result: {} });
+      const path = decodeURIComponent(url.slice(url.indexOf("/rest") + 5));
+      if (path === "/core/datafiles/f-1/description") return jsonResponse(200, { result: { uri: "f-1", filename: "notes.xlsx" } });
+      if (path === "/core/datafiles/f-2/description") return jsonResponse(200, { result: { uri: "f-2", filename: "notes.xlsx" } });
+      if (path === "/core/datafiles/f-1" || path === "/core/datafiles/f-2") return new Response(Buffer.from("x"), { status: 200 });
+      if (path.startsWith("/core/experiments/")) return jsonResponse(200, { result: { name: "exp" } });
+      throw new Error(`unexpected fetch: ${path}`);
+    }) as typeof fetch;
+    const { id } = await (await realFetch(`${base}/api/scans/zip`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ experiment: "exp-1", scans: [], files: ["f-1", "f-2"] }) })).json();
+    const zip = Buffer.from(await (await realFetch(`${base}/api/scans/zip/${id}`)).arrayBuffer());
+    const names: string[] = [];
+    for (let p = zip.indexOf("PK\x01\x02"); p >= 0; p = zip.indexOf("PK\x01\x02", p + 4)) names.push(zip.toString("utf8", p + 46, p + 46 + zip.readUInt16LE(p + 28)));
+    assert.deepEqual(names, ["Files/notes.xlsx", "Files/notes (2).xlsx"], "two files of one name both kept");
+  });
+});
