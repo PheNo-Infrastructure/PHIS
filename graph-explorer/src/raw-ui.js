@@ -605,6 +605,7 @@ async function loadScanGrid(at, experiment, owner = null) {
         return here.length ? `<td>${here.map(cell).join("")}</td>` : `<td class="scan-miss">not scanned</td>`;
       }).join("")}</tr>`).join("")}</tbody></table></div>`;
     at.style.setProperty("--cols", String(blocks.length));
+    at.style.setProperty("--n", String(Math.max(1, ...scans.map((s) => s.tops.length))));
     loadPicturesInOrder(at);
     at.querySelectorAll("select[data-sort]").forEach((sel) => sel.addEventListener("change", () => { saveScanSort({ [sel.dataset.sort]: sel.value }); draw(); }));
   };

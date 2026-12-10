@@ -361,7 +361,8 @@ body:not([data-view="browse"]) #graphPane { display: none; }
 .scan-grid:not(.growth) th:first-child { width: 60px; }
 .scan-grid:not(.growth) tbody th { white-space: normal; line-height: 1.25; }
 .scan-grid tbody th small { display: block; font-weight: 400; }
-.scan-pics { display: grid; grid-template-columns: repeat(auto-fit, minmax(48px, 1fr)); gap: 3px; }
+/* --n = the most plants a scan of this grid has: every cell has that many columns, so a picture is the same size everywhere */
+.scan-pics { display: grid; grid-template-columns: repeat(auto-fill, minmax(max(48px, calc((100% - (var(--n, 5) - 1) * 3px) / var(--n, 5))), 1fr)); gap: 3px; }
 .scan-cell { display: block; padding: 4px; border: 1px solid var(--border); border-radius: 8px; background: #fff; }
 .scan-cell + .scan-cell { margin-top: 4px; }
 .scan-pic { padding: 0; border: 0; background: #111; border-radius: 3px; cursor: pointer; width: 100%; aspect-ratio: 1; }
