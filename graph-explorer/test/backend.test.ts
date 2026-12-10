@@ -4369,6 +4369,38 @@ test("a document (an imported dataset) has a read-only page: what it is, its dat
   });
 });
 
+test("data file page: facts, and links to its object, experiment and provenance; a target that is the experiment is not repeated", async () => {
+  await withServer(async (base) => {
+    const description = (id: string) => id === "f-1"
+      ? { uri: "f-1", rdf_type: "vocabulary:Datafile", date: "2026-01-08T11:52:29.000Z", target: "so-block_2", filename: "2_20260108T115229.ply",
+          provenance: { uri: "prov-raw", experiments: ["exp-1"] }, metadata: { kind: "original", scan: "2_20260108T115229", scanned: "so-block_2", sha256: "abc" } }
+      : { uri: "f-2", rdf_type: "vocabulary:Datafile", date: "2026-02-02T09:00:00.000Z", target: "exp-1", filename: "harvest.xlsx",
+          provenance: { uri: "prov-other", experiments: ["exp-1"] }, metadata: null };
+    globalThis.fetch = (async (url: string) => {
+      if (url.includes("/security/authenticate")) return jsonResponse(200, { result: { token: "tok" } });
+      if (url.includes("/ontology/name_space")) return jsonResponse(200, { result: {} });
+      const path = decodeURIComponent(url.slice(url.indexOf("/rest") + 5));
+      const file = /^\/core\/datafiles\/(f-\d)\/description$/.exec(path);
+      if (file) return jsonResponse(200, { result: description(file[1]) });
+      if (path.startsWith("/core/provenances?")) return jsonResponse(200, { result: [{ uri: "prov-raw", name: "PlantEye_RawScans" }] });
+      if (path === "/core/provenances/prov-raw") return jsonResponse(200, { result: { uri: "prov-raw", name: "PlantEye_RawScans" } });
+      if (path === "/core/provenances/prov-other") return jsonResponse(200, { result: { uri: "prov-other", name: "Harvest" } });
+      if (path === "/core/experiments/exp-1") return jsonResponse(200, { result: { uri: "exp-1", name: "Exp one" } });
+      if (path === "/core/scientific_objects/so-block_2") return jsonResponse(200, { result: { uri: "so-block_2", name: "Block 2" } });
+      if (path === "/core/scientific_objects/exp-1") return jsonResponse(404, { result: { title: "not found" } });
+      throw new Error(`unexpected fetch: ${path}`);
+    }) as typeof fetch;
+    const ids = (d: { relations: { label: string; items: { id: string; label: string }[] }[] }) => Object.fromEntries(d.relations.map((g) => [g.label, g.items.map((it) => `${it.id} ${it.label}`)]));
+    const a = await (await realFetch(`${base}/api/node-detail?type=data_file&id=f-1`)).json();
+    assert.deepEqual(a.actions, [], "read-only");
+    assert.deepEqual(a.facts, [{ label: "Date", value: "2026-01-08 11:52" }, { label: "Kind", value: "raw file (.ply)" }, { label: "Stored by", value: "the portal" }, { label: "sha256", value: "abc" }]);
+    assert.deepEqual(ids(a), { About: ["so-block_2 Block 2"], Experiment: ["exp-1 Exp one"], Provenance: ["prov-raw PlantEye_RawScans"] });
+    const b = await (await realFetch(`${base}/api/node-detail?type=data_file&id=f-2`)).json();
+    assert.deepEqual(b.facts, [{ label: "Date", value: "2026-02-02 09:00" }, { label: "Kind", value: "file (.xlsx)" }, { label: "Stored by", value: "uploaded in PHIS" }]);
+    assert.deepEqual(ids(b), { Experiment: ["exp-1 Exp one"], Provenance: ["prov-other Harvest"] }, "the experiment target is not an About");
+  });
+});
+
 test("scans: an upload becomes a PHIS data file on its target, a repeat is skipped, a changed original is refused, delete removes only that scan", async () => {
   await withServer(async (base) => {
     const { createHash } = await import("node:crypto");

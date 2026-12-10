@@ -2,6 +2,8 @@ import { OpenSilexError, authedGet, authedGetOne, authedPost, authedPut, putScie
 import { accountKey } from "./session.ts";
 import { experimentStructure } from "./experiment-structure.ts";
 import { experimentsOfFactor, factorsOf, madeIn } from "./experiment-factors.ts";
+import { instrumentPlugins } from "./import/plugins.ts";
+import { rawProvenance } from "./raw-files.ts";
 
 // View/edit/delete config, one entry per type — same reasoning as CREATABLE in creation.js:
 // adding a type is "add one entry here," not a new code path. Unlike CREATABLE this doesn't
@@ -60,7 +62,7 @@ export type NodeConfig = {
   remove?: (id: string) => Promise<void>;
   create?: (payload: Record<string, unknown>) => Promise<{ id: string; label: string; [k: string]: unknown }>;
   // A few plain values shown under the title (an account's email/admin/enabled) — not resources.
-  facts?: (dto: Record<string, unknown>) => { label: string; value: string }[];
+  facts?: (dto: Record<string, unknown>) => { label: string; value: string }[] | Promise<{ label: string; value: string }[]>;
   // Has an is_public flag the app can set (experiments, germplasm): shown in the detail pane and
   // changed from the selection pane. Other types have no visibility flag in OpenSILEX.
   visibility?: true;
@@ -341,6 +343,19 @@ const refuseTakenGermplasmName = (name: string, rdfType: string, self?: string) 
 
 // A device's place is the `to` of its latest move (probed 2026-10-01: OpenSILEX's own
 // /devices?facility= answers the same way). Newest first.
+// ponytail: each link group reads the file's description again (3 small reads); share one per request if pages get slow.
+const fileDescription = async (id: string) => (await authedGetOne(`/core/datafiles/${encodeURIComponent(id)}/description`)).result as Record<string, unknown>;
+// A file the portal stored: under an instrument's raw provenance, with the portal's label of what it is.
+async function byPortal(f: Record<string, unknown>) {
+  const kind = ((f.metadata ?? {}) as Record<string, unknown>).kind;
+  if (!["original", "view", "top", "photo"].includes(String(kind))) return false;
+  const prov = await compactUri(String((f.provenance as { uri?: string } | null)?.uri ?? ""));
+  for (const plugin of await instrumentPlugins()) {
+    const uri = plugin.rawProvenance && (await rawProvenance(plugin, false));
+    if (uri && (await compactUri(uri)) === prov) return true;
+  }
+  return false;
+}
 const dateOf = (iso: unknown) => String(iso ?? "").slice(0, 10);
 export async function movesOf(deviceId: string) {
   const evs = (await authedGet(`/core/events?target=${encodeURIComponent(deviceId)}&page_size=500`)).result
@@ -1497,6 +1512,37 @@ export const NODE_TYPES: Record<string, NodeConfig> = {
   unit: {
     ...variablePart("unit", "units", (u) => [["Symbol", u.symbol]], [{ label: "Factors", type: "factor", url: () => "", load: factorsWithUnit }], "unit"),
     actions: ["rename", "delete", "link"],
+  },
+  // A data file (an image or raw file on an object or an experiment). Read here, not edited; PHIS keeps its description in MongoDB.
+  data_file: {
+    getUrl: (id) => `/core/datafiles/${encodeURIComponent(id)}/description`, // the bare uri is the file itself
+    putUrl: "",
+    deleteUrl: () => "",
+    relationGroups: [],
+    updateLinkFields: [],
+    actions: [],
+    facts: async (f) => {
+      const ext = String(f.filename ?? "").split(".").pop()?.toLowerCase() ?? "";
+      const kind = ["png", "jpg", "jpeg"].includes(ext) ? `image (.${ext})` : ext === "ply" ? "raw file (.ply)" : `file (.${ext})`;
+      const meta = (f.metadata ?? {}) as Record<string, unknown>;
+      return factsOf([
+        ["Date", String(f.date ?? "").slice(0, 16).replace("T", " ")], ["Kind", kind], ["Stored by", (await byPortal(f)) ? "the portal" : "uploaded in PHIS"],
+        ...(Object.entries(meta).filter(([k]) => !["kind", "scan", "scanned", "original"].includes(k)) as [string, unknown][]),
+      ]);
+    },
+    queryRelations: [
+      { label: "About", type: "scientific_object", url: () => "", load: async (id) => {
+        const target = String((await fileDescription(id)).target ?? "");
+        const so = target ? await authedGetOne(`/core/scientific_objects/${encodeURIComponent(target)}`).catch(() => null) : null; // not an object: the experiment itself
+        return so ? [{ id: target, label: String(so.result.name ?? target) }] : [];
+      } },
+      { label: "Experiment", type: "experiment", url: () => "", load: async (id) =>
+        Promise.all((((await fileDescription(id)).provenance as { experiments?: string[] } | null)?.experiments ?? []).map(async (e) => ({ id: e, label: String((await authedGetOne(`/core/experiments/${encodeURIComponent(e)}`).catch(() => null))?.result.name ?? e) }))) },
+      { label: "Provenance", type: "provenance", url: () => "", load: async (id) => {
+        const p = String(((await fileDescription(id)).provenance as { uri?: string } | null)?.uri ?? "");
+        return p ? [{ id: p, label: String((await authedGetOne(`/core/provenances/${encodeURIComponent(p)}`).catch(() => null))?.result.name ?? p) }] : [];
+      } },
+    ],
   },
   // A document (what an import leaves: an imported dataset) is read here, not edited: what it is about is in PHIS's own data.
   document: {
