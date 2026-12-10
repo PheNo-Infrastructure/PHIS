@@ -19,7 +19,7 @@ export const handleOpen: RouteHandler = async (req, res, { pathname, searchParam
   await respondOpenSilexErrors(res, async () => {
     const dto = (await authedGetOne(NODE_TYPES[type].getUrl(uri))).result;
     const id = await compactUri(String(dto.uri ?? uri));
-    reply(200, { id, type, label: String(dto.name ?? dto.title ?? id) });
+    reply(200, { id, type, label: String(dto.name ?? dto.title ?? dto.filename ?? id) });
   });
   return true;
 };

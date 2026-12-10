@@ -2,7 +2,8 @@
 // experiment's files when it is opened, so the page start stays light however many files there are.
 import { authedGet, compactUri, respondOpenSilexErrors, type RawItem } from "../opensilex.ts";
 import type { RouteHandler } from "../http.ts";
-import { dataFiles, type DataFile } from "../raw-files.ts";
+import { dataFiles, rawProvenance, type DataFile } from "../raw-files.ts";
+import { instrumentPlugins } from "../import/plugins.ts";
 
 const enc = encodeURIComponent;
 const NONE = "none";
@@ -34,7 +35,53 @@ async function filesIn(experiment: string) {
   return rows.sort((a, b) => a.label.localeCompare(b.label, "en", { numeric: true }));
 }
 
+const PORTAL_KINDS = new Set(["original", "view", "top", "photo"]);
+const IMAGE = /\.(jpe?g|png)$/i;
+
+// The files PHIS holds in an experiment (or on one object there) that the page's 3D scans and photos do not show already:
+// not the portal's own files, and not a native original the portal has made a scan of (its copies name it as their original).
+// The whole experiment is read even for one object: a block's prepared .ply is marked by copies that sit on its plants.
+async function otherFiles(experiment: string, target: string | null) {
+  const raw = new Set<string>();
+  for (const plugin of await instrumentPlugins()) {
+    const uri = plugin.rawProvenance && (await rawProvenance(plugin, false));
+    if (uri) raw.add(await compactUri(uri));
+  }
+  const files = await dataFiles(`experiments=${enc(experiment)}`);
+  const portal = new Set<string>(), prepared = new Set<string>();
+  for (const f of files) {
+    if (!raw.has(await compactUri(f.provenance?.uri ?? "")) || !PORTAL_KINDS.has(f.metadata?.kind ?? "")) continue;
+    portal.add(f.uri);
+    if (f.metadata?.original) prepared.add(await compactUri(f.metadata.original));
+  }
+  const only = target ? await compactUri(target) : null;
+  const shown: { f: DataFile; at: string }[] = [];
+  for (const f of files) {
+    const at = await compactUri(f.target ?? "");
+    if (!portal.has(f.uri) && !prepared.has(await compactUri(f.uri)) && (!only || at === only)) shown.push({ f, at });
+  }
+  if (!shown.length) return []; // the objects are read only when there is something to name
+  const objects = (await authedGet(`/core/scientific_objects?experiment=${enc(experiment)}&page_size=100000`)).result as RawItem[];
+  const names = new Map(await Promise.all(objects.map(async (o) => [await compactUri(String(o.uri)), String(o.name ?? o.uri)] as const)));
+  return shown.map(({ f, at }) => ({ id: f.uri, name: f.filename, date: f.date, target: f.target, targetName: names.get(at) ?? "", image: IMAGE.test(f.filename) }))
+    .sort((a, b) => b.date.localeCompare(a.date));
+}
+
 export const handleFiles: RouteHandler = async (req, res, { pathname, searchParams }) => {
+  if (pathname === "/api/files" && req.method === "GET") {
+    const experiment = searchParams.get("experiment");
+    if (!experiment) {
+      res.writeHead(400, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "experiment required" }));
+      return true;
+    }
+    await respondOpenSilexErrors(res, async () => {
+      const body = JSON.stringify({ files: await otherFiles(experiment, searchParams.get("target")) });
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(body);
+    });
+    return true;
+  }
   if (pathname !== "/api/datafiles" || req.method !== "GET") return false;
   await respondOpenSilexErrors(res, async () => {
     const experiment = searchParams.get("experiment");

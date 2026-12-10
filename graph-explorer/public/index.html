@@ -339,6 +339,7 @@ body:not([data-view="browse"]) #graphPane { display: none; }
 .photo-fs img { max-width: 100%; max-height: 100%; object-fit: contain; }
 .photo-fs .photo-cap { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); color: #fff; background: rgba(0, 0, 0, .6); padding: 4px 14px; border-radius: 99px; font-size: 13px; white-space: nowrap; }
 .photo-fs .photo-close { position: absolute; top: 12px; right: 12px; }
+.file-thumb { width: 28px; height: 20px; object-fit: cover; border-radius: 3px; vertical-align: middle; margin-right: 8px; }
 .photo-fs .photo-nav { position: absolute; top: 50%; transform: translateY(-50%); font-size: 34px; line-height: 1; padding: 8px 14px; color: #fff; background: rgba(0, 0, 0, .45); border: 0; border-radius: 8px; cursor: pointer; }
 .photo-fs .photo-nav.prev { left: 12px; } .photo-fs .photo-nav.next { right: 12px; }
 .scan-canvas { width: 100%; height: clamp(240px, 50vh, 520px); border: 1px solid var(--border); border-radius: 6px; cursor: grab; touch-action: none; }
@@ -2926,7 +2927,7 @@ function relGroupHtml(rel, { unlinkable = () => false, unlinking = false, withMe
       });
       b += `</div>`;
       // The object's 3D scans in this experiment, filled in by loadScans; removed again when it has none here.
-      if (it.type === "experiment" && withMeasurements) b += `<div data-scan-exp="${e(it.id)}"></div><div data-photo-exp="${e(it.id)}"></div>`;
+      if (it.type === "experiment" && withMeasurements) b += `<div data-scan-exp="${e(it.id)}"></div><div data-photo-exp="${e(it.id)}"></div><div data-files-exp="${e(it.id)}"></div>`;
       // Filled in after render by loadMeasurements; removed again when the object has no values here.
       if (it.type === "experiment" && withMeasurements) b += `<div data-meas-exp="${e(it.id)}"></div>`;
       return b + `</div>`;
@@ -3136,6 +3137,7 @@ function overviewHtml(id, node) {
     </div>`;
   }
   h += `<div class="rel-group" data-exp-scans="${e(id)}"></div>`; // filled in by loadExperimentScans, gone when the experiment has no scans
+  h += `<div class="rel-group" data-exp-files="${e(id)}"></div>`; // filled in by loadOtherFiles, gone when PHIS holds no other files here
   let about = identityHtml(node);
   node.relations.forEach(rel => {
     if (["Scientific objects", "Factors", "Species"].includes(rel.label)) return; // their own tabs
@@ -4132,8 +4134,8 @@ function renderNodeDetail(focusNode, { local } = { local: false }) {
   const wireChips = root => root.querySelectorAll(".chip[data-openid]").forEach(chip => chip.addEventListener("click", (e) => onChipClick(chip, e)));
   wireChips(els.detailBody);
   if (type === "scientific_object" && !unlinking) loadMeasurements(focusNode.id, focusNode.label, onChipClick);
-  if (type === "scientific_object" && !unlinking) { loadScans(focusNode); loadPhotos(focusNode); }
-  if (type === "experiment" && node && !unlinking) loadExperimentScans(focusNode);
+  if (type === "scientific_object" && !unlinking) { loadScans(focusNode); loadPhotos(focusNode); loadOtherFiles(focusNode); }
+  if (type === "experiment" && node && !unlinking) { loadExperimentScans(focusNode); loadOtherFiles(focusNode); }
   if (type === "profile" && node && !unlinking) loadRightsEditor(focusNode.id);
   if (type === "provenance" && node && !unlinking) loadProvValues(focusNode);
 }

@@ -503,3 +503,49 @@ async function loadPhotos(item) {
     return `<figure><a href="${src}" target="_blank" rel="noopener"><img src="${src}" alt="${escapeHtml(name)}" loading="lazy"></a><figcaption>${escapeHtml(name)}</figcaption></figure>`;
   }).join("")}</div>`;
 }
+
+// One image over the whole screen; Escape or Close goes back.
+function viewImageFullscreen(src, caption) {
+  const host = document.createElement("div");
+  host.className = "photo-fs";
+  host.innerHTML = `<img alt=""><span class="photo-cap"></span><button type="button" class="btn photo-close">Close</button>`;
+  host.querySelector("img").src = src;
+  host.querySelector(".photo-cap").textContent = caption;
+  document.body.appendChild(host);
+  const close = () => { document.removeEventListener("keydown", onKey, true); document.removeEventListener("fullscreenchange", onFull); host.remove(); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); };
+  const onKey = (ev) => { if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); close(); } };
+  const onFull = () => { if (!document.fullscreenElement) close(); };
+  document.addEventListener("keydown", onKey, true);
+  host.querySelector(".photo-close").addEventListener("click", close);
+  host.requestFullscreen().then(() => document.addEventListener("fullscreenchange", onFull)).catch(() => {});
+}
+
+// The files PHIS holds on an object (in the experiment its box is for) or in an experiment that the 3D scans and photos do
+// not show: uploaded in PHIS itself or by another tool. Images are shown; the rest download as they are. Nothing where there are none.
+async function loadOtherFiles(item) {
+  const onObject = item.type === "scientific_object";
+  const at = els.detailBody.querySelector(onObject ? "[data-files-exp]" : "[data-exp-files]");
+  if (!at) return;
+  const experiment = onObject ? at.dataset.filesExp : item.id;
+  let files;
+  try { files = (await scanJson(`api/files?${new URLSearchParams({ experiment, ...(onObject ? { target: item.id } : {}) })}`)).files; }
+  catch { return; } // the page is whole without them
+  if (!at.isConnected || currentDetailId() !== item.id) return;
+  if (!files.length) { at.remove(); return; }
+  const when = (d) => new Date(d).toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }).replace(",", "");
+  const src = (f) => `api/scans/content?id=${encodeURIComponent(f.id)}`;
+  const row = (f, i) => `<div class="scan-row" data-find="${escapeHtml(`${f.name} ${f.targetName}`.toLowerCase())}">
+    <button type="button" class="scan-open" data-i="${i}" title="Open this file's page">${f.image ? `<img class="file-thumb" src="${src(f)}" alt="" loading="lazy">` : ""}${escapeHtml(f.name)} <small>${!onObject && f.targetName ? `on ${escapeHtml(f.targetName)} · ` : ""}${escapeHtml(when(f.date))}</small></button>
+    ${f.image ? `<button type="button" class="btn ghost small" data-view="${i}">View</button>` : `<a class="btn ghost small" href="${src(f)}" download>Download</a>`}</div>`;
+  at.innerHTML = `<div class="rel-label">Other files in PHIS · ${files.length} <span class="tip" tabindex="0" title="Files PHIS holds here that the portal did not make: uploaded in PHIS itself or by another tool. Images are shown; everything else downloads as it is." aria-label="Files PHIS holds here that the portal did not make.">?</span></div>`
+    + (files.length > 6 ? `<div class="box-tools"><input type="search" class="files-find" placeholder="Find among ${files.length} files…" aria-label="Find a file"><span class="box-count">${files.length} of ${files.length}</span></div>` : "")
+    + files.map(row).join("");
+  at.querySelectorAll(".scan-open").forEach((b) => b.addEventListener("click", () => openFromPhis("data_file", files[b.dataset.i].id).catch(() => showToast("That file could not be opened.", 6000))));
+  at.querySelectorAll("[data-view]").forEach((b) => b.addEventListener("click", () => { const f = files[b.dataset.view]; viewImageFullscreen(src(f), f.name); }));
+  at.querySelector(".files-find")?.addEventListener("input", (ev) => {
+    const q = ev.target.value.trim().toLowerCase();
+    let shown = 0;
+    at.querySelectorAll(".scan-row").forEach((r) => { r.hidden = !!q && !r.dataset.find.includes(q); if (!r.hidden) shown++; });
+    at.querySelector(".box-count").textContent = `${shown} of ${files.length}`;
+  });
+}

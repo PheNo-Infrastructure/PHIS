@@ -5441,6 +5441,43 @@ test("e2e: an experiment lists its 3D scans by date; a click opens a plant with 
   });
 });
 
+test("e2e: an object's page and its experiment's page list the other files PHIS holds there", async () => {
+  const noFactor = { truncated: false, variables: [], factors: [], other: [{ id: "so-1", label: "Plant 1" }] };
+  const files = [
+    { id: "n-jpg", name: "side.jpg", date: "2026-01-04T10:00:00Z", target: "so-1", targetName: "B1-C1", image: true },
+    { id: "n-xlsx", name: "harvest.xlsx", date: "2026-01-05T10:00:00Z", target: "exp-1", targetName: "", image: false },
+  ];
+  await withServerAndBrowser(async (base, page) => {
+    const json = (body: unknown) => ({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
+    const asked: string[] = [];
+    await page.route("**/api/files?*", (r) => { const q = new URL(r.request().url()).searchParams; asked.push(`${q.get("experiment")} ${q.get("target")}`); return r.fulfill(json({ files: q.get("target") === "so-1" ? files.slice(0, 1) : q.get("target") ? [] : files })); });
+    await page.route("**/api/scans/summary*", (r) => r.fulfill(json({ scans: [] })));
+    await openStructuredExperiment(page, base, null, noFactor);
+    const exp = page.locator("[data-exp-files]");
+    await exp.locator(".scan-row").first().waitFor();
+    assert.match((await exp.locator(".rel-label").textContent())!, /^Other files in PHIS · 2 /);
+    assert.match(await exp.locator(".scan-row").first().innerText(), /side\.jpg\s+on B1-C1 · 4 Jan 2026/);
+    assert.deepEqual(await exp.locator(".scan-row .btn").allInnerTexts(), ["View", "Download"]);
+    assert.match((await exp.locator(".scan-row a.btn").getAttribute("href"))!, /api\/scans\/content\?id=n-xlsx$/);
+
+    const box = (id: string, label: string) => ({ id, type: "experiment", label, name: "B1-C1", groups: [] });
+    await page.route("**/api/node-detail*", (r) => r.fulfill(json({ uri: "so-1", actions: [], relations: [{ label: "In experiments", field: "experiment", items: [box("exp-1", "Trial one")] }] })));
+    await page.route("**/api/photos?**", (r) => r.fulfill(json({ photos: [] })));
+    await page.route("**/api/scans?object=*", (r) => r.fulfill(json({ scans: [] })));
+    await page.evaluate(() => openNode({ id: "so-1", type: "scientific_object", label: "B1-C1" }));
+    const mine = page.locator("[data-files-exp]");
+    await mine.locator(".scan-row").first().waitFor();
+    assert.match((await mine.locator(".rel-label").textContent())!, /^Other files in PHIS · 1 /);
+    assert.doesNotMatch(await mine.innerText(), / on /, "an object's own list does not repeat the object");
+    assert.ok(asked.includes("exp-1 so-1"));
+
+    await page.route("**/api/node-detail*", (r) => r.fulfill(json({ uri: "so-2", actions: [], relations: [{ label: "In experiments", field: "experiment", items: [box("exp-1", "Trial one")] }] })));
+    await page.evaluate(() => openNode({ id: "so-2", type: "scientific_object", label: "B1-C2" }));
+    await idle(page);
+    assert.equal(await page.locator("[data-files-exp]").count(), 0, "no block when there are no files");
+  });
+});
+
 test("e2e: an experiment with no factor charts in one click: 'Chart all objects' opens one chart of all of them, measured-once values as a line over value ranges", async () => {
   const objects = Array.from({ length: 14 }, (_, i) => ({ id: `so-s${i + 1}`, label: `seed-${i + 1}` }));
   const noFactor = { truncated: false, variables: [{ id: "var-1", label: "Length", count: 14 }], factors: [], other: objects };

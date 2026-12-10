@@ -4425,6 +4425,40 @@ test("browse data files: one row per experiment with files, then Not in an exper
   });
 });
 
+test("other files: portal scans, photos and prepared originals are left out; a native file stays", async () => {
+  await withServer(async (base) => {
+    const f = (uri: string, filename: string, target: string, date: string, prov: string, metadata: Record<string, string> | null = null) =>
+      ({ uri, filename, target, date, provenance: { uri: prov, experiments: ["exp-1"] }, metadata });
+    const files = [
+      f("p-orig", "1_a.ply", "so-b", "2026-01-01T10:00:00Z", "prov-raw", { kind: "original", scan: "1_a", scanned: "so-b" }),
+      f("p-view", "1_a.view", "so-1", "2026-01-01T10:00:00Z", "prov-raw", { kind: "view", scan: "1_a", scanned: "so-b" }),
+      f("p-photo", "x.jpg", "so-1", "2026-01-02T10:00:00Z", "prov-raw", { kind: "photo" }),
+      f("n-ply", "2_b.ply", "so-b", "2026-01-03T10:00:00Z", "prov-other"),
+      f("n-view", "2_b.view", "so-1", "2026-01-03T10:00:00Z", "prov-raw", { kind: "view", scan: "2_b", scanned: "so-b", original: "n-ply" }),
+      f("n-jpg", "side.JPG", "so-1", "2026-01-04T10:00:00Z", "prov-other"),
+      f("n-xlsx", "harvest.xlsx", "exp-1", "2026-01-05T10:00:00Z", "prov-other"),
+    ];
+    globalThis.fetch = (async (url: string) => {
+      if (url.includes("/security/authenticate")) return jsonResponse(200, { result: { token: "tok" } });
+      if (url.includes("/ontology/name_space")) return jsonResponse(200, { result: {} });
+      const path = decodeURIComponent(url.slice(url.indexOf("/rest") + 5));
+      if (path.startsWith("/core/provenances?")) return jsonResponse(200, { result: [{ uri: "prov-raw", name: "PlantEye_RawScans" }] });
+      if (path.startsWith("/core/scientific_objects?experiment=exp-1")) return jsonResponse(200, { result: [{ uri: "so-1", name: "B1-C1" }, { uri: "so-b", name: "Block 1" }] });
+      if (path.startsWith("/core/datafiles?experiments=exp-1")) return jsonResponse(200, { result: files });
+      throw new Error(`unexpected fetch: ${path}`);
+    }) as typeof fetch;
+    const all = await (await realFetch(`${base}/api/files?experiment=exp-1`)).json();
+    assert.deepEqual(all.files, [
+      { id: "n-xlsx", name: "harvest.xlsx", date: "2026-01-05T10:00:00Z", target: "exp-1", targetName: "", image: false },
+      { id: "n-jpg", name: "side.JPG", date: "2026-01-04T10:00:00Z", target: "so-1", targetName: "B1-C1", image: true },
+    ], "newest first; the prepared .ply is shown by 3D scans, so it is not here");
+    const one = await (await realFetch(`${base}/api/files?experiment=exp-1&target=so-1`)).json();
+    assert.deepEqual(one.files.map((x: { id: string }) => x.id), ["n-jpg"]);
+    const block = await (await realFetch(`${base}/api/files?experiment=exp-1&target=so-b`)).json();
+    assert.deepEqual(block.files, [], "the block's prepared .ply is marked by copies on its plants, so it is left out here too");
+  });
+});
+
 test("scans: an upload becomes a PHIS data file on its target, a repeat is skipped, a changed original is refused, delete removes only that scan", async () => {
   await withServer(async (base) => {
     const { createHash } = await import("node:crypto");
