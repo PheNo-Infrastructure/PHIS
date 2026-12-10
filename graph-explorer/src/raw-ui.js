@@ -371,7 +371,8 @@ function scansForExperiment(file, experiments) {
 
 // ---------------- viewer ----------------
 const SCAN_BACKGROUNDS = [["page", "Page"], ["black", "Black"], ["white", "White"]];
-function scanViewer(canvas) {
+// onView: told after the person turned, moved or zoomed it (Compare in 3D turns the others with it).
+function scanViewer(canvas, { onView = null } = {}) {
   const gl = canvas.getContext("webgl");
   if (!gl) return null;
   const shader = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; };
@@ -434,7 +435,7 @@ function scanViewer(canvas) {
     if (!e.buttons) return;
     const [dx, dy] = [e.clientX - from[0], e.clientY - from[1]];
     from = [e.clientX, e.clientY];
-    if (e.buttons & 2) { panx += (dx * 2) / canvas.clientWidth; pany -= (dy * 2) / canvas.clientHeight; draw(); return; }
+    if (e.buttons & 2) { panx += (dx * 2) / canvas.clientWidth; pany -= (dy * 2) / canvas.clientHeight; draw(); onView?.(); return; }
     const before = held && onScreen(held, camera());
     yaw += e.movementX * 0.008; pitch = Math.max(0, Math.min(Math.PI / 2, pitch + e.movementY * 0.008));
     if (held) { // turn around the held point: move the picture back by as much as the turn moved it
@@ -442,6 +443,7 @@ function scanViewer(canvas) {
       panx += before[0] - after[0]; pany += before[1] - after[1];
     }
     draw();
+    onView?.();
   });
   const how = canvas.parentElement.querySelector(".scan-how");
   let told;
@@ -457,9 +459,13 @@ function scanViewer(canvas) {
     panx = zoomAbout(panx, x, zoom / was);
     pany = zoomAbout(pany, y, zoom / was);
     draw();
+    onView?.();
   }, { passive: false });
-  canvas.addEventListener("dblclick", () => { yaw = 0; pitch = 0.6; zoom = 1; panx = pany = 0; draw(); }); // back to the whole plant
+  canvas.addEventListener("dblclick", () => { yaw = 0; pitch = 0.6; zoom = 1; panx = pany = 0; draw(); onView?.(); }); // back to the whole plant
+  canvas.scanView = camera; // what it looks from (tests read it)
   return {
+    view: () => ({ yaw, pitch, zoom, panx, pany }),
+    lookFrom(v) { ({ yaw, pitch, zoom, panx, pany } = v); draw(); },
     show(bytes, fixedRadius = null) { // a timelapse passes one scale for all its dates
       data = bytes;
       gl.bufferData(gl.ARRAY_BUFFER, bytes, gl.STATIC_DRAW);
@@ -781,6 +787,58 @@ async function downloadScans() {
     document.body.appendChild(a); a.click(); a.remove();
     showToast(`Downloading ${n} ${n === 1 ? "scan" : "scans"}: your browser shows its progress.`, 6000);
   } catch (err) { showToast(`The download couldn't start: ${err.message}`, 8000); }
+}
+
+// Compare in 3D: 2 to 4 picked pictures' 3D copies side by side, full screen, on one scale (so sizes compare; one
+// plant on several dates is lined up as in its timelapse), turning, moving and zooming together.
+function scanShots(p) {
+  return p.picked.flatMap(({ s, plants }) => s.tops.filter((t) => t.view && (!plants || plants.some((x) => sameId(x, t.plant)))).map((t) => ({ s, t })));
+}
+async function compareScans() {
+  const p = scanPicks(), shots = p ? scanShots(p) : [];
+  if (shots.length < 2 || shots.length > 4) return;
+  const host = document.createElement("div");
+  host.className = "scan-fs scan-compare";
+  host.dataset.background = localStorage.getItem("scanBackground") ?? "page";
+  host.style.setProperty("--n", String(shots.length));
+  const when = (s) => new Date(s.date).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+  host.innerHTML = `<div class="scan-compare-grid">${shots.map(() => `<div class="scan-stage"><canvas class="scan-canvas" aria-label="3D view: drag to rotate (all turn together), right-drag to move, scroll to zoom, double-click to reset"></canvas><span class="scan-held" hidden></span><span class="scan-how" hidden>Ctrl + scroll to zoom</span><span class="scan-fs-cap"></span></div>`).join("")}</div>
+    <p class="scan-fs-note">Reading the scans…</p>
+    <div class="scan-tools"><label class="scan-fs-ndvi"><input type="checkbox"> Colour by NDVI</label>${SCAN_BACKGROUNDS.map(([id, name]) => `<button type="button" class="scan-bg" data-bg="${id}" title="${name} background" aria-label="${name} background"></button>`).join("")}<button type="button" class="btn small scan-fs-close">Close</button></div>`;
+  document.body.appendChild(host);
+  const note = host.querySelector(".scan-fs-note");
+  const close = () => { document.removeEventListener("keydown", onKey); document.removeEventListener("fullscreenchange", onFull); host.remove(); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); };
+  const onKey = (e) => { if (e.key === "Escape") close(); };
+  const onFull = () => { if (!document.fullscreenElement) close(); };
+  document.addEventListener("keydown", onKey);
+  host.querySelector(".scan-fs-close").addEventListener("click", close);
+  host.querySelectorAll(".scan-bg").forEach((b) => {
+    b.setAttribute("aria-pressed", String(b.dataset.bg === host.dataset.background));
+    b.addEventListener("click", () => { localStorage.setItem("scanBackground", b.dataset.bg); host.dataset.background = b.dataset.bg; host.querySelectorAll(".scan-bg").forEach((x) => x.setAttribute("aria-pressed", String(x === b))); });
+  });
+  try { await host.requestFullscreen(); document.addEventListener("fullscreenchange", onFull); } catch {}
+  const viewers = [];
+  const follow = (from) => () => { const v = from.view(); viewers.forEach((o) => o !== from && o.lookFrom(v)); };
+  for (const canvas of host.querySelectorAll(".scan-canvas")) {
+    const v = scanViewer(canvas, { onView: () => follow(v)() });
+    if (!v) { note.textContent = "This browser can't draw 3D."; return; }
+    viewers.push(v);
+  }
+  host.querySelector(".scan-fs-ndvi input").addEventListener("change", (e) => viewers.forEach((v) => v.colourByNdvi(e.target.checked)));
+  try {
+    let read = 0;
+    const views = await Promise.all(shots.map(async ({ t }) => { const b = await fetchView(t.view); note.textContent = `Reading the scans… ${++read} of ${shots.length}`; return b; }));
+    if (!host.isConnected) return;
+    const onePlant = shots.every(({ t }) => t.plant === shots[0].t.plant);
+    const far = (b) => { const f = new DataView(b.buffer, b.byteOffset, b.byteLength); let r = 1; for (let i = 0; i < b.length / 16; i++) r = Math.max(r, Math.hypot(f.getFloat32(i * 16, true), f.getFloat32(i * 16 + 4, true), f.getFloat32(i * 16 + 8, true))); return r; };
+    const order = shots.map((x, i) => i).sort((a, b) => shots[a].s.date.localeCompare(shots[b].s.date));
+    let frames = views, radius;
+    if (onePlant) { const al = alignSeries(order.map((i) => views[i])); frames = []; order.forEach((i, k) => { frames[i] = al.frames[k]; }); radius = al.radius; }
+    else radius = Math.max(...views.map(far));
+    viewers.forEach((v, i) => v.show(frames[i], radius));
+    host.querySelectorAll(".scan-fs-cap").forEach((c, i) => { c.textContent = `${shots[i].t.name} · ${when(shots[i].s)} · ${(frames[i].length / 16).toLocaleString("en")} points`; });
+    note.hidden = true;
+  } catch (err) { note.textContent = `The scans can't be shown: ${err.message}`; }
 }
 
 // Show growth: the plants picked in an experiment (in the chart grid's groups), one row each, with their top-down picture on

@@ -334,6 +334,9 @@ body:not([data-view="browse"]) #graphPane { display: none; }
 .scan-fs .scan-stage { position: absolute; inset: 0; border-radius: 0; }
 .scan-fs .scan-canvas { width: 100%; height: 100%; border: 0; border-radius: 0; }
 .scan-fs-note { position: absolute; top: 50%; left: 0; right: 0; margin: 0; text-align: center; color: var(--ink-muted); pointer-events: none; }
+.scan-compare-grid { position: absolute; inset: 0; display: grid; grid-template-columns: repeat(min(var(--n, 2), 2), 1fr); gap: 4px; }
+.scan-compare-grid .scan-stage { position: relative; inset: auto; min-height: 0; }
+.scan-compare .scan-canvas { width: 100%; height: 100%; }
 .scan-fs-cap { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); color: #fff; background: rgba(0, 0, 0, .6); padding: 4px 14px; border-radius: 99px; font-size: 13px; white-space: nowrap; pointer-events: none; }
 .scan-fs-series { position: absolute; bottom: 48px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; background: rgba(0, 0, 0, .55); padding: 6px 12px; border-radius: 8px; }
 .scan-fs-series input { width: min(60vw, 640px); }
@@ -3322,10 +3325,12 @@ function growthContext() {
 function scanButtonsHtml() {
   const p = scanPicks();
   if (!p) return "";
-  const n = p.picked.length;
-  return `<button class="btn" id="scanZipBtn" title="One zip of these scans: each scan's original from the scanner and the picked plants' pictures, by object and date">Download ${n} ${n === 1 ? "scan" : "scans"}</button>`;
+  const n = p.picked.length, shots = scanShots(p).length;
+  const compare = shots < 2 ? "" : shots <= 4 ? `<button class="btn" id="scanCompareBtn" title="These ${shots} side by side in 3D, turning together">Compare in 3D</button>`
+    : `<button class="btn" id="scanCompareBtn" disabled title="Compare takes 2 to 4 pictures: ${shots} are picked">Compare in 3D</button>`;
+  return compare + `<button class="btn" id="scanZipBtn" title="One zip of these scans: each scan's original from the scanner and the picked plants' pictures, by object and date">Download ${n} ${n === 1 ? "scan" : "scans"}</button>`;
 }
-document.addEventListener("click", ev => { if (ev.target.closest("#scanZipBtn")) downloadScans(); });
+document.addEventListener("click", ev => { if (ev.target.closest("#scanZipBtn")) downloadScans(); if (ev.target.closest("#scanCompareBtn")) compareScans(); });
 const growthButtonHtml = () => (growthContext() ? `<button class="btn" id="showGrowthBtn">Show growth</button>` : "");
 document.addEventListener("click", ev => { if (ev.target.closest("#showGrowthBtn")) { const g = growthContext(); if (g) openGrowthStrip(g); } });
 

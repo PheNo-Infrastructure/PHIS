@@ -3344,6 +3344,48 @@ async function openStructuredExperiment(page: import("playwright").Page, base: s
   if (tab) { await page.locator(`button.dtab[data-dtab="${tab}"]`).click(); await idle(page); }
 }
 
+test("e2e: Compare in 3D: two to four picked pictures side by side, on one scale, turning together", async () => {
+  await withServerAndBrowser(async (base, page) => {
+    const json = (body: unknown) => ({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+    const view = (n: number) => { const b = Buffer.alloc(n * 16); for (let i = 0; i < n; i++) { b.writeFloatLE(i * 10 - n * 5, i * 16); b.writeFloatLE(i * 10, i * 16 + 8); } return b; };
+    await page.route("**/api/datafiles*", (r) => r.fulfill(json(new URL(r.request().url()).searchParams.get("experiment") ? [] : [{ id: "cat-datafiles/exp-1", type: "category", label: "Exp one", hint: "9 files" }])));
+    const top = (n: number) => ({ plant: "so-" + n, name: "B1-C" + n, id: "t" + n, view: "v" + n });
+    await page.route("**/api/scans/grid*", (r) => r.fulfill(json({ scans: [{ scan: "1_a", scanned: "so-b1", name: "Block 1", date: "2026-01-01T10:00:00Z", tops: [top(1), top(2), top(3), top(4), top(5)] }] })));
+    await page.route("**/api/scans/content*", (r) => { const id = new URL(r.request().url()).searchParams.get("id")!; return id.startsWith("v") ? r.fulfill({ status: 200, contentType: "application/octet-stream", body: view(2 + Number(id.slice(1))) }) : r.fulfill({ status: 200, contentType: "image/png", body: png }); });
+    await page.goto(base + "/#browse");
+    await idle(page);
+    await page.click('.row[data-id="cat-data"] .row-open');
+    await page.click('.row[data-id="cat-datafiles"] .row-open');
+    await page.click('.row[data-id="cat-datafiles/exp-1"] .row-open');
+    const grid = page.locator("#detailBody .scan-grid");
+    await grid.locator('img[alt="B1-C1"]').click({ modifiers: ["Control"] });
+    if (!(await page.locator("#scanZipBtn").isVisible())) await page.click("#selButton");
+    assert.equal(await page.locator("#scanCompareBtn").count(), 0, "one picture: nothing to compare");
+    await grid.locator('img[alt="B1-C3"]').click({ modifiers: ["Control"] });
+    await page.locator("#scanCompareBtn").click();
+    const cmp = page.locator(".scan-compare");
+    await cmp.locator(".scan-fs-cap", { hasText: "points" }).first().waitFor();
+    assert.deepEqual(await cmp.locator(".scan-fs-cap").allInnerTexts().then((t) => t.map((x) => x.replace(/ · \d+ points$/, ""))), ["B1-C1 · 1 Jan 2026", "B1-C3 · 1 Jan 2026"]);
+    const cams = () => cmp.locator(".scan-canvas").evaluateAll((els) => els.map((el: any) => el.scanView()));
+    const [a0, b0] = await cams();
+    assert.equal(a0.radius, b0.radius, "one scale, so their sizes compare");
+    const box = (await cmp.locator(".scan-canvas").first().boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2 + 40, box.y + 20); // away from the points: a plain turn
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 + 140, box.y + 20, { steps: 5 });
+    await page.mouse.up();
+    const [a1, b1] = await cams();
+    assert.notEqual(a1.yaw, a0.yaw, "the first turned");
+    assert.deepEqual([b1.yaw, b1.pitch, b1.zoom], [a1.yaw, a1.pitch, a1.zoom], "and the second with it");
+    await page.keyboard.press("Escape");
+    await cmp.waitFor({ state: "detached" });
+    for (const n of [2, 4, 5]) await grid.locator(`img[alt="B1-C${n}"]`).click({ modifiers: ["Control"] });
+    assert.equal(await page.locator("#scanCompareBtn").isDisabled(), true, "five: too many to compare");
+    assert.match(await page.locator("#scanCompareBtn").getAttribute("title") ?? "", /2 to 4/);
+  });
+});
+
 test("e2e: a plant's 3D view in full screen is a timelapse: a date slider over all its scans, Play runs to the last, all aligned", async () => {
   await withServerAndBrowser(async (base, page) => {
     const json = (body: unknown) => ({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
