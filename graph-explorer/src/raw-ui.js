@@ -132,6 +132,7 @@ async function fullscreenScan(load, { parent = document.body, caption = "", butt
   host.dataset.background = localStorage.getItem("scanBackground") ?? "page";
   host.innerHTML = `<div class="scan-stage"><canvas class="scan-canvas" aria-label="3D view of the scan: drag to rotate, right-drag to move, scroll to zoom, double-click to reset"></canvas><span class="scan-held" hidden></span><span class="scan-how" hidden>Ctrl + scroll to zoom</span><p class="scan-fs-note">Reading the scan…</p>
     <div class="scan-tools"><label class="scan-fs-ndvi"><input type="checkbox"> Colour by NDVI</label>${SCAN_BACKGROUNDS.map(([id, name]) => `<button type="button" class="scan-bg" data-bg="${id}" title="${name} background" aria-label="${name} background"></button>`).join("")}${button ? `<button type="button" class="btn small scan-fs-go">${escapeHtml(button[0])}</button>` : ""}<button type="button" class="btn small scan-fs-close">Close</button></div>
+    ${series?.values ? `<ul class="scan-fs-values" hidden></ul>` : ""}
     ${series && series.views.length > 1 ? `<div class="scan-fs-series"><button type="button" class="btn small scan-fs-play">Play</button><input type="range" min="0" max="${series.views.length - 1}" value="${series.at}" aria-label="Scan date"></div>` : ""}
     ${caption || series ? `<span class="scan-fs-cap"></span>` : ""}</div>`;
   parent.appendChild(host);
@@ -167,7 +168,7 @@ async function fullscreenScan(load, { parent = document.body, caption = "", butt
       const { frames, radius } = alignSeries(views);
       const slider = host.querySelector(".scan-fs-series input"), play = host.querySelector(".scan-fs-play");
       let at = series.at, timer = null;
-      const show = (i) => {
+      let show = (i) => {
         at = i;
         viewer.show(frames[i], radius);
         cap.textContent = `${series.captions[i]} · ${(frames[i].length / 16).toLocaleString("en")} points`;
@@ -182,6 +183,32 @@ async function fullscreenScan(load, { parent = document.body, caption = "", butt
         play.textContent = "Pause";
         timer = setInterval(() => (!host.isConnected || at >= frames.length - 1 ? stop() : show(at + 1)), 700);
       });
+      // The plant's measured values for the date shown (the variables chosen for the experiment, else the first few),
+      // in a corner; Values hides them, remembered in this browser.
+      let values = null;
+      const list = host.querySelector(".scan-fs-values");
+      const drawValues = () => {
+        if (!list || !values) return;
+        const on = localStorage.getItem("ge.tlValues") !== "0";
+        list.hidden = !on;
+        host.querySelector(".scan-fs-vals")?.setAttribute("aria-pressed", String(on));
+        const col = values.columns.findIndex((c) => c.key.startsWith(series.days[at]));
+        list.innerHTML = values.shown.map((v) => { const x = col < 0 ? null : v.values[col]; return `<li><b>${escapeHtml(v.name)}</b> ${x ? `${+Number(x.v).toPrecision(4)}${v.unit ? " " + escapeHtml(v.unit) : ""}` : "–"}</li>`; }).join("");
+      };
+      const showDate = show;
+      show = (i) => { showDate(i); drawValues(); };
+      if (list) fetch(`api/measurements?object=${encodeURIComponent(series.values.plant)}&experiment=${encodeURIComponent(series.values.experiment)}`)
+        .then((r) => (r.ok ? r.json() : null)).then((data) => {
+          if (!data?.variables?.length || !host.isConnected) return;
+          const picks = picksOf(series.values.experiment), chosen = data.variables.filter((v) => isPicked(picks, v.id));
+          values = { columns: data.columns, shown: chosen.length ? chosen : data.variables.filter((v) => !/\[.*:.*\]/.test(v.name)).slice(0, 8) };
+          const tools = host.querySelector(".scan-tools"), b = document.createElement("button");
+          b.type = "button"; b.className = "btn small scan-fs-vals"; b.textContent = "Values";
+          b.title = "The plant's measured values for the date shown";
+          b.addEventListener("click", () => { localStorage.setItem("ge.tlValues", localStorage.getItem("ge.tlValues") === "0" ? "1" : "0"); drawValues(); });
+          tools.insertBefore(b, tools.querySelector(".scan-fs-go, .scan-fs-close"));
+          drawValues();
+        }).catch(() => { /* the view is whole without them */ });
       show(at);
       note.hidden = true;
       return;
@@ -588,12 +615,14 @@ const fetchView = async (id) => {
   return new Uint8Array(await res.arrayBuffer());
 };
 // One plant's scans that have a 3D copy, oldest first, for a timelapse opened on the one clicked.
-function plantSeries(scans, plant, scan) {
+function plantSeries(scans, plant, scan, experiment) {
   const shots = scans.flatMap((s) => s.tops.filter((t) => t.plant === plant && t.view).map((t) => ({ s, t }))).sort((a, b) => a.s.date.localeCompare(b.s.date));
   return {
     views: shots.map((x) => x.t.view),
     captions: shots.map((x) => `${x.t.name} · ${new Date(x.s.date).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}`),
     at: Math.max(0, shots.findIndex((x) => x.s.scan === scan)),
+    days: shots.map((x) => new Date(x.s.date).toLocaleDateString("sv-SE")), // for the plant's measured values that day
+    values: experiment ? { experiment, plant } : null,
   };
 }
 // Pictures load in reading order, six at a time, so the top rows are there first (lazy loading picks its own order).
@@ -708,7 +737,7 @@ async function loadScanGrid(at, experiment, owner = null) {
     const s = scans[pic.dataset.i], t = s.tops[pic.dataset.t];
     const plantPage = () => { scanWanted = s.scan; openFromPhis("scientific_object", t.plant).catch(() => showToast("That plant could not be opened.", 6000)); };
     if (!t.view) return plantPage(); // no 3D copy of it: its page says why
-    fullscreenScan(null, { series: plantSeries(scans, t.plant, s.scan), button: ["Plant page", plantPage] });
+    fullscreenScan(null, { series: plantSeries(scans, t.plant, s.scan, experiment), button: ["Plant page", plantPage] });
   };
 }
 
@@ -801,7 +830,7 @@ async function openGrowthStrip(grid) {
     const { s, t, name } = picked[b.dataset.k];
     const plantPage = () => { dlg.close(); scanWanted = s.scan; openFromPhis("scientific_object", t.plant).catch(() => showToast("That plant could not be opened.", 6000)); };
     if (!t.view) return plantPage();
-    fullscreenScan(null, { parent: dlg, series: plantSeries(scans, t.plant, s.scan), button: ["Plant page", plantPage] });
+    fullscreenScan(null, { parent: dlg, series: plantSeries(scans, t.plant, s.scan, grid.experiment), button: ["Plant page", plantPage] });
   });
 }
 

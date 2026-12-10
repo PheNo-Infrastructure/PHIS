@@ -3352,6 +3352,8 @@ test("e2e: a plant's 3D view in full screen is a timelapse: a date slider over a
     await page.route("**/api/datafiles*", (r) => r.fulfill(json(new URL(r.request().url()).searchParams.get("experiment") ? [] : [{ id: "cat-datafiles/exp-1", type: "category", label: "Exp one", hint: "9 files" }])));
     const scan = (d: number) => ({ scan: d + "_a", scanned: "so-b1", name: "Block 1", date: `2026-01-0${d}T10:00:00Z`, tops: [{ plant: "so-1", name: "B1-C1", id: "t" + d, view: "v" + d }] });
     await page.route("**/api/scans/grid*", (r) => r.fulfill(json({ scans: [scan(1), scan(2), scan(3)] })));
+    await page.route("**/api/measurements*", (r) => r.fulfill(json({ columns: [{ key: "2026-01-01" }, { key: "2026-01-02" }, { key: "2026-01-03" }],
+      variables: [{ id: "var-h", name: "Height", unit: "mm", values: [{ v: 10 }, { v: 20 }, null] }, { id: "var-l", name: "Leaf area", unit: "cm²", values: [{ v: 1.5 }, { v: 2.25 }, { v: 3 }] }] })));
     const views: string[] = [];
     await page.route("**/api/scans/content*", (r) => { const id = new URL(r.request().url()).searchParams.get("id")!; if (id.startsWith("v")) views.push(id); return id.startsWith("v")
       ? r.fulfill({ status: 200, contentType: "application/octet-stream", body: view(2 * Number(id.slice(1))) }) : r.fulfill({ status: 200, contentType: "image/png", body: png }); });
@@ -3382,6 +3384,18 @@ test("e2e: a plant's 3D view in full screen is a timelapse: a date slider over a
     await cap.filter({ hasText: "1 Jan 2026" }).waitFor();
     assert.equal(await slider.inputValue(), "0");
     assert.match(await cap.innerText(), /2 points/);
+    // the plant's measured values for the date shown, on screen; Values hides them (remembered)
+    const values = fs.locator(".scan-fs-values");
+    await values.filter({ hasText: "Height" }).waitFor();
+    assert.deepEqual(await values.locator("li").allInnerTexts(), ["Height 10 mm", "Leaf area 1.5 cm²"]);
+    await page.keyboard.press("ArrowRight");
+    await values.filter({ hasText: "20 mm" }).waitFor();
+    await page.keyboard.press("ArrowRight");
+    await values.filter({ hasText: "Leaf area 3 cm²" }).waitFor();
+    assert.deepEqual(await values.locator("li").allInnerTexts(), ["Height –", "Leaf area 3 cm²"], "a date with no value says so");
+    await fs.getByRole("button", { name: "Values" }).click();
+    assert.equal(await values.isVisible(), false);
+    assert.equal(await page.evaluate(() => localStorage.getItem("ge.tlValues")), "0");
   });
 });
 
