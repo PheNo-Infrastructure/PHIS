@@ -1,0 +1,43 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+body { font: 13px system-ui, sans-serif; background: #f6f8ec; color: #1f3318; margin: 0; padding: 20px; }
+.cols { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+.pane { background: #eff3dd; border: 1px solid #d6ddb8; border-radius: 8px; padding: 18px; }
+h1 { font-size: 15px; margin: 0 0 10px; color: #55663f; text-transform: uppercase; letter-spacing: .06em; }
+.title { font-size: 19px; font-weight: 700; margin: 4px 0 6px; }
+.type { font: 11px monospace; color: #8a6a1a; }
+.acts { color: #55663f; font-size: 12px; margin-bottom: 14px; } .acts span { margin-right: 18px; }
+.tabs { border-bottom: 1px solid #d6ddb8; margin-bottom: 14px; } .tabs span { display: inline-block; padding: 6px 10px; } .tabs .on { border-bottom: 2px solid #2f6b1c; font-weight: 600; }
+.tabs small { color: #8a9a70; }
+.lbl { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: #55663f; margin: 14px 0 6px; }
+.box { border: 1px solid #d6ddb8; border-radius: 6px; padding: 8px; }
+.chip { display: inline-block; border: 1px solid #c9d1a6; border-radius: 99px; padding: 3px 10px; margin: 2px; background: #f7f9ee; white-space: nowrap; }
+.chip i { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #7a4f9a; margin-right: 6px; vertical-align: middle; }
+.cut { max-width: 120px; overflow: hidden; text-overflow: clip; vertical-align: middle; }
+.bar { border: 1px solid #d6ddb8; border-radius: 99px; text-align: center; padding: 2px; margin: 8px 0; font-size: 12px; }
+.btn { display: inline-block; border-radius: 6px; padding: 5px 10px; background: #2f6b1c; color: #fff; font-weight: 600; font-size: 12px; margin-right: 6px; }
+.btn.ghost { background: none; color: #2f6b1c; border: 1px solid #9fb67f; }
+.facts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.fact { background: #f7f9ee; border: 1px solid #d6ddb8; border-radius: 6px; padding: 8px 10px; }
+.fact b { display: block; font-size: 18px; } .fact span { color: #55663f; font-size: 11px; }
+.lv { display: grid; grid-template-columns: 1fr auto; gap: 2px 16px; max-width: 420px; }
+.lv div:nth-child(even) { color: #55663f; text-align: right; }
+.fold { color: #55663f; margin-top: 14px; } .note { color: #6b7a52; font-size: 12px; margin-top: 18px; border-top: 1px dashed #c9d1a6; padding-top: 10px; }
+.new { outline: 2px dashed #c98a1a; outline-offset: 3px; }
+
+.cols{grid-template-columns:minmax(0,760px)} .chartbox{background:#f7f9ee;border:1px solid #d6ddb8;border-radius:6px;padding:10px 12px}
+.ch{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:4px}.ch b{font-size:14px}.ch span{color:#55663f;font-size:11px}
+.sel{border:1px solid #9fb67f;border-radius:6px;padding:1px 8px;background:#fff;font-size:12px}
+</style></head><body><div class="cols"><div class="pane"><h1>Proposed — with the chart (real data)</h1>
+<div class="type">● experiment</div><div class="title">test_UiT_LJ_GreenerGreenhouses_03_Lettuce_04 – TraitFinder – 2025-11-04</div>
+<div class="acts"><span>Show in graph</span><span>Rename</span><span>Unlink…</span><span>Delete…</span></div>
+<div class="tabs"><span class="on">Overview</span><span>Variables</span><span>Plants <small>32</small></span><span>Factors <small>1</small></span><span>Species</span><span>Data files</span></div>
+<div class="facts"><div class="fact"><b>4 Nov – 4 Dec</b><span>10 measuring days</span></div><div class="fact"><b>32</b><span>plants</span></div><div class="fact"><b>63</b><span>variables measured</span></div><div class="fact"><b>—</b><span>3D scans</span></div></div>
+<div class="lbl">Start here</div><div><span class="btn">Chart all objects</span><span class="btn ghost">Choose variables (63)</span><span class="btn ghost">Show growth</span><span class="btn ghost">Pick plants by Treatment</span></div>
+<div class="lbl">At a glance</div>
+<div class="chartbox new"><div class="ch"><b>Digital Biomass (mm3) · mean per Treatment</b><span><span class="sel">Digital Biomass ▾</span> grouped by <span class="sel">Treatment ▾</span></span></div><svg viewBox="0 0 640 230" width="100%"><line x1="58" x2="510" y1="200" y2="200" stroke="#d6ddb8"/><text x="52" y="204" text-anchor="end" font-size="10" fill="#55663f">0</text><line x1="58" x2="510" y1="162.8" y2="162.8" stroke="#d6ddb8"/><text x="52" y="166.8" text-anchor="end" font-size="10" fill="#55663f">500k</text><line x1="58" x2="510" y1="125.6" y2="125.6" stroke="#d6ddb8"/><text x="52" y="129.6" text-anchor="end" font-size="10" fill="#55663f">1M</text><line x1="58" x2="510" y1="88.4" y2="88.4" stroke="#d6ddb8"/><text x="52" y="92.4" text-anchor="end" font-size="10" fill="#55663f">1.5M</text><line x1="58" x2="510" y1="51.19999999999999" y2="51.19999999999999" stroke="#d6ddb8"/><text x="52" y="55.19999999999999" text-anchor="end" font-size="10" fill="#55663f">2M</text><line x1="58" x2="510" y1="14" y2="14" stroke="#d6ddb8"/><text x="52" y="18" text-anchor="end" font-size="10" fill="#55663f">2.5M</text><text x="58" y="220" text-anchor="middle" font-size="10" fill="#55663f">4 Nov</text><text x="158.44444444444446" y="220" text-anchor="middle" font-size="10" fill="#55663f">10 Nov</text><text x="258.8888888888889" y="220" text-anchor="middle" font-size="10" fill="#55663f">17 Nov</text><text x="359.3333333333333" y="220" text-anchor="middle" font-size="10" fill="#55663f">24 Nov</text><text x="459.77777777777777" y="220" text-anchor="middle" font-size="10" fill="#55663f">1 Dec</text><text x="510" y="220" text-anchor="middle" font-size="10" fill="#55663f">4 Dec</text><polyline points="58,199.7093547446 108.22222222222223,199.5177437291 158.44444444444446,198.71343483799998 208.66666666666666,198.298576904 258.8888888888889,188.51540303 309.1111111111111,187.08327929 359.3333333333333,182.23548782 409.55555555555554,176.54473969999998 459.77777777777777,170.3217377 510,167.1264065" fill="none" stroke="#2f6b1c" stroke-width="2.2"/><circle cx="510" cy="167.1264065" r="3.5" fill="#2f6b1c"/><polyline points="58,199.00855593602 108.22222222222223,198.0928770674 158.44444444444446,195.288737459 208.66666666666666,193.66636334 258.8888888888889,188.14239863 309.1111111111111,181.2929663 359.3333333333333,179.8761392 409.55555555555554,178.1716166 459.77777777777777,179.3697821 510,178.32781010000002" fill="none" stroke="#7a4f9a" stroke-width="2.2"/><circle cx="510" cy="178.32781010000002" r="3.5" fill="#7a4f9a"/><polyline points="58,199.53220572200001 108.22222222222223,198.788545451 158.44444444444446,197.68429534999999 208.66666666666666,196.11400616 258.8888888888889,191.27642423 309.1111111111111,179.1615458 359.3333333333333,162.9840749 409.55555555555554,129.78377239999998 459.77777777777777,70.651601 510,34.491341000000006" fill="none" stroke="#c98a1a" stroke-width="2.2"/><circle cx="510" cy="34.491341000000006" r="3.5" fill="#c98a1a"/><polyline points="58,199.037061539 108.22222222222223,198.619514975 158.44444444444446,197.799129332 208.66666666666666,197.42660360300002 258.8888888888889,195.7524575 309.1111111111111,193.361769089 359.3333333333333,194.926013 409.55555555555554,194.274769712 459.77777777777777,195.193342523 510,195.945961577" fill="none" stroke="#2a7aa8" stroke-width="2.2"/><circle cx="510" cy="195.945961577" r="3.5" fill="#2a7aa8"/><text x="518" y="171.1264065" font-size="11" fill="#2f6b1c" font-weight="600">cyano fert.</text><text x="518" y="185.1264065" font-size="11" fill="#7a4f9a" font-weight="600">standard fert.</text><text x="518" y="38.491341000000006" font-size="11" fill="#c98a1a" font-weight="600">standard fert. (regular)</text><text x="518" y="199.945961577" font-size="11" fill="#2a7aa8" font-weight="600">water</text></svg>
+<div class="ch"><span>cyano fertilizer 8 plants · standard fertilizer 8 plants · standard fertilizer given at regular intervals 8 plants · water 8 plants</span><span>click a line → those plants in the Selection</span></div></div>
+<div class="lbl">Treatment <small style="text-transform:none;letter-spacing:0">· 4 levels</small></div>
+<div class="lv"><div>cyano fertilizer</div><div>8 plants ›</div><div>standard fertilizer</div><div>8 plants ›</div><div>standard fertilizer given at regular intervals</div><div>8 plants ›</div><div>water</div><div>8 plants ›</div></div>
+<div class="fold">▸ About (dates, objective, projects, organizations, persons)</div>
+<div class="note">Mockup, real data: Digital Biomass, 32 plants from the test server, mean per Treatment level. The chart picks your chosen variable, else the first numeric one, and groups by the first factor. Experiments with no values or no factor show no chart (test 6 has no values at all). Dashed = new.</div>
+</div></div></body></html>

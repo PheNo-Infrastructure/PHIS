@@ -63,6 +63,10 @@ async function withServerAndBrowser(fn: (base: string, page: import("playwright"
   // The embedded graph would otherwise read the real /api/graph (live PHIS, cached in the server process): once an earlier test had filled that cache, its legend showed up in the Selection pane and moved every button below it.
   // An empty graph by default; a test that needs a graph registers its own route afterwards (the last route wins).
   await page.route("**/api/graph", (r) => r.fulfill({ status: 200, contentType: "application/json", body: '{"nodes":[],"edges":[]}' }));
+  // The Overview's chart reads one variable's values and the scores that pick its start; the fake PHIS has neither, so by default
+  // there is nothing to draw (a test that needs values registers its own route afterwards).
+  await page.route("**/api/experiment-effect*", (r) => r.fulfill({ status: 200, contentType: "application/json", body: '{"scores":{}}' }));
+  await page.route("**/api/experiment-overview*", (r) => r.fulfill({ status: 200, contentType: "application/json", body: '{"variable":{"id":"v","name":"v","unit":""},"columns":[],"plants":[]}' }));
   const consoleErrors: string[] = [];
   const pageErrors: string[] = [];
   // The browser logs every 4xx answer by itself; a test that stubs a refusal expects that line, a script error is still a failure.
@@ -3677,7 +3681,7 @@ test("e2e: Show growth: picked plants, levels or a factor show one row per plant
     await page.locator("#showGrowthBtn").click(); // no variable needed: the pictures are the point
     const strip = page.locator("#growthStrip");
     await strip.locator(".growth-row").first().waitFor();
-    assert.deepEqual(asked, ["exp-1"]);
+    assert.deepEqual(asked, ["exp-1", "exp-1"], "read once to offer the button (only for plants that have scans), once by the strip itself");
     assert.deepEqual(await strip.locator(".growth-group-title").allInnerTexts(), ["GroupID: 1", "GroupID: 2"], "the charts' groups");
     assert.deepEqual(await strip.locator(".growth-row .growth-name").allInnerTexts(), ["PB001", "PB002", "PB003"]);
     assert.deepEqual(await strip.locator(".growth-row").first().locator(".growth-date").allInnerTexts(), ["1 Jan", "2 Jan"], "oldest first: growth reads left to right");
@@ -3861,7 +3865,7 @@ test("e2e: the Overview lists factors with their levels; 'Pick plants' jumps to 
     assert.equal(await body.locator(".ov-fac").count(), 2);
     assert.equal(await body.locator('.ov-fac[data-fac="fac-g"] .ov-levels .chip').count(), 2, "a chip per level");
 
-    await body.locator('.ov-fac[data-fac="fac-g"] .chip', { hasText: "GroupID: 2" }).click({ modifiers: ["Control"] });
+    await body.locator('.ov-fac[data-fac="fac-g"] .ov-lv[title="GroupID: 2"] .chip').click({ modifiers: ["Control"] });
     assert.deepEqual(await page.evaluate(() => [...selection.keys()]), ["lv-g2"], "a level chip picks the level, like any chip");
 
     await body.locator('.ov-fac[data-fac="fac-g"] .ov-fac-head .chip').click({ modifiers: ["Control"] });
@@ -3905,7 +3909,7 @@ test("e2e: on the Overview, shift-click on a factor's level chips picks the rang
     await openStructuredExperiment(page, base, null);
     const body = page.locator("#detailBody");
     const sel = () => page.evaluate(() => [...selection.values()].map((v: any) => [v.id, v.label]));
-    const g = (n: number) => body.locator('.ov-fac[data-fac="fac-g"] .chip', { hasText: `GroupID: ${n}` });
+    const g = (n: number) => body.locator(`.ov-fac[data-fac="fac-g"] .ov-lv[title="GroupID: ${n}"] .chip`);
 
     await g(1).click({ modifiers: ["Control"] });
     await g(2).click({ modifiers: ["Shift"] });
@@ -3915,7 +3919,7 @@ test("e2e: on the Overview, shift-click on a factor's level chips picks the rang
     await g(2).click({ modifiers: ["Shift"] });
     assert.deepEqual((await sel()).map((s) => s[0]), ["lv-g2"], "shift with no anchor just picks that level");
 
-    await body.locator('.ov-fac[data-fac="fac-r"] .chip', { hasText: "Replicate: 1" }).click({ modifiers: ["Shift"] });
+    await body.locator('.ov-fac[data-fac="fac-r"] .ov-lv[title="Replicate: 1"] .chip').click({ modifiers: ["Shift"] });
     assert.deepEqual((await sel()).map((s) => s[0]).sort(), ["lv-g2", "lv-r1"], "across factors it adds just that level instead of a nonsense range");
   });
 });
@@ -3932,7 +3936,7 @@ test("e2e: the graph-only bar names the 'None (A-Z)' view properly, and tiles ca
     assert.match(text, /PB001 is picked in GroupID: 1 and All plants/);
     assert.doesNotMatch(text, /#all/);
     await page.locator('button.dtab[data-dtab="overview"]').click();
-    assert.equal(await body.locator('.ov-lv', { hasText: "GroupID: 1" }).getAttribute("title"), "GroupID: 1", "an Overview level cell has its full label as a title");
+    assert.equal(await body.locator('.ov-lv[title="GroupID: 1"]').getAttribute("title"), "GroupID: 1", "an Overview level cell has its full label as a title (its text drops the factor name the card already shows)");
   });
 });
 
@@ -4082,10 +4086,10 @@ test("e2e: Show chart grid appears once a variable and something chartable are p
 
       await grid.locator("#gridNext").click();
       await grid.locator(".g-title", { hasText: "NDVI" }).waitFor();
-      assert.deepEqual(seen, ["var-1", "var-2"], "each variable fetched once, when paged to");
+      assert.deepEqual(seen, ["var-2", "var-1"], "the Overview chart reads its start variable (NDVI, first by name) when the page opens; the grid reads the other when paged to; each is fetched once");
       await grid.locator("#gridPrev").click();
       await grid.locator(".g-title", { hasText: "Plant Height" }).waitFor();
-      assert.deepEqual(seen, ["var-1", "var-2"], "paging back reuses the cache");
+      assert.deepEqual(seen, ["var-2", "var-1"], "paging back reuses the cache");
       await grid.locator(".g-title").click();
       await page.keyboard.press("ArrowRight");
       await grid.locator(".g-title", { hasText: "NDVI" }).waitFor();
@@ -4409,10 +4413,10 @@ test("e2e: the Overview asks for variables until some are chosen with the picker
       assert.match((await body.locator(".rel-label .tip").getAttribute("title"))!, /Show chart grid/);
       assert.equal(await body.locator(".var-grid .chip").count(), 0, "nothing is chosen for you");
       assert.match(await body.locator(".meas-empty").innerText(), /10 variables measured here/);
-      assert.match((await body.locator("button.go-vars").innerText()).trim(), /Show all 10/);
+      assert.equal(await body.locator("button.go-vars").count(), 0, "no Show all button: the Variables tab is right above");
       await body.locator(".var-pick").click();
       const dlg = page.locator("dialog.var-picker");
-      for (const n of [0, 1, 2]) await dlg.locator(".vp-item", { hasText: `Extra ${n}` }).click();
+      for (const n of [0, 1, 2]) await dlg.locator(".vp-item", { hasText: `Extra ${n}` }).click({ modifiers: n ? ["Control"] : [] }); // a click chooses one, Ctrl+click adds
       assert.equal(await dlg.locator(".vp-head", { hasText: "Chosen (3)" }).count(), 1);
       await page.keyboard.press("Escape");
       await dlg.waitFor({ state: "detached" });
@@ -4424,7 +4428,7 @@ test("e2e: the Overview asks for variables until some are chosen with the picker
       await body.locator(".var-grid .chip").nth(2).click({ modifiers: ["Shift"] });
       assert.equal((await sel()).length, 3, "ctrl then shift picks the range of listed variables, as on the Variables tab");
 
-      await body.locator("button.go-vars").click();
+      await page.locator('button.dtab[data-dtab="variables"]').click();
       assert.match((await page.locator("button.dtab.on").innerText()).trim(), /^Variables/);
       assert.equal(await body.locator("#variablesBody .chip").count(), 10);
     });
@@ -6700,5 +6704,147 @@ test("e2e: a Browse list past 500 shows the first 500, the true count, and 'Show
     await idle(page);
     assert.equal(await page.locator("#rowlist .row[data-id^='dev-']").count(), 1020);
     assert.equal(await page.locator("#rowlist .more-rows").count(), 0);
+  });
+});
+
+test("e2e: the Overview chart draws one mean line per level of the first factor, starts on the first variable by name, and its legend switches levels with a click or Ctrl+click", async () => {
+  await withTwoVariables(async () => {
+    await withServerAndBrowser(async (base, page) => {
+      const seen: string[] = [];
+      await routeOverview(page, seen);
+      await openStructuredExperiment(page, base, null);
+      const means = page.locator(".ov-chart .g-plot polyline.g-mean");
+      await means.first().waitFor();
+      assert.deepEqual(await page.locator(".ov-chart .ov-var option").allInnerTexts(), ["NDVI", "Plant Height"], "alphabetical");
+      assert.equal(await means.count(), 2, "a mean line per GroupID level");
+      assert.deepEqual(seen, ["var-2"], "only the start variable is read");
+      const leg = (i: number) => page.locator(".ov-chart .g-leg").nth(i);
+      await leg(0).click();
+      assert.equal(await means.count(), 1, "a click switches a level off");
+      await leg(0).click();
+      assert.equal(await means.count(), 2, "and on again");
+      await leg(1).click({ modifiers: ["Control"] });
+      assert.equal(await means.count(), 1, "Ctrl+click shows only that level");
+      await leg(1).click({ modifiers: ["Control"] });
+      assert.equal(await means.count(), 2, "Ctrl+click on the only one shows all");
+      await page.locator(".ov-chart .ov-var").selectOption({ label: "Plant Height" });
+      await means.first().waitFor();
+      assert.ok(seen.includes("var-1"), "another variable is read when picked");
+      assert.equal(await page.locator("#chartGrid").count(), 0);
+      await page.locator(".ov-chart .g-plot").click({ position: { x: 40, y: 40 } });
+      await page.locator("#chartGrid .g-chart").first().waitFor();
+    });
+  });
+});
+
+test("e2e: the chosen variables on the Overview each have a x, and Clear takes them all off", async () => {
+  await withTwoVariables(async () => {
+    await withServerAndBrowser(async (base, page) => {
+      await routeOverview(page);
+      await openStructuredExperiment(page, base, null);
+      await page.locator("#detailBody .var-pick").first().click();
+      const dlg = page.locator("dialog.var-picker");
+      await dlg.locator(".vp-item", { hasText: "NDVI" }).click();
+      await dlg.locator(".vp-item", { hasText: "Plant Height" }).click({ modifiers: ["Control"] });
+      await page.keyboard.press("Escape");
+      await dlg.waitFor({ state: "detached" });
+      assert.equal(await page.locator(".var-grid .chip-drop").count(), 2, "a x on each chosen variable");
+      await page.locator(".var-grid .chip", { hasText: "NDVI" }).locator(".chip-drop").click();
+      assert.equal(await page.locator(".var-grid .chip").count(), 1);
+      assert.match(await page.locator(".var-grid .chip").innerText(), /Plant Height/);
+      await page.locator(".var-clear").click();
+      assert.equal(await page.locator(".var-grid .chip").count(), 0, "Clear takes every one off");
+      assert.match(await page.locator("#detailBody .meas-empty").innerText(), /Choose variables/);
+    });
+  });
+});
+
+test("e2e: the variable picker is a selection list: click chooses one, Ctrl+click adds or removes, Shift+click a range, a drag a box, Clear none", async () => {
+  const extra = [0, 1, 2, 3].map((n) => ({ id: `xv-${n}`, label: `Extra ${n}`, count: 5 }));
+  STRUCT.variables.push(...extra);
+  try {
+    await withServerAndBrowser(async (base, page) => {
+      await routeOverview(page);
+      await openStructuredExperiment(page, base, null);
+      await page.locator("#detailBody .var-pick").first().click();
+      const dlg = page.locator("dialog.var-picker"), row = (n: number) => dlg.locator(".vp-item").nth(n);
+      const chosen = async () => dlg.locator(".vp-item.on").evaluateAll((els) => els.map((e) => (e.firstChild as Text).textContent));
+      assert.deepEqual(await dlg.locator(".vp-item").evaluateAll((els) => els.map((e) => (e.firstChild as Text).textContent)), ["Extra 0", "Extra 1", "Extra 2", "Extra 3", "Plant Height"], "one list, alphabetical");
+      await row(1).click();
+      assert.deepEqual(await chosen(), ["Extra 1"]);
+      await row(3).click({ modifiers: ["Control"] });
+      assert.deepEqual(await chosen(), ["Extra 1", "Extra 3"], "Ctrl+click adds");
+      await row(3).click({ modifiers: ["Control"] });
+      assert.deepEqual(await chosen(), ["Extra 1"], "and removes");
+      await row(1).click(); // the last click is the range's start
+      await row(3).click({ modifiers: ["Shift"] });
+      assert.deepEqual(await chosen(), ["Extra 1", "Extra 2", "Extra 3"], "Shift+click chooses the range from the last click");
+      await row(0).click();
+      assert.deepEqual(await chosen(), ["Extra 0"], "a plain click replaces the choice");
+      const a = (await row(1).boundingBox())!, z = (await row(3).boundingBox())!;
+      await page.mouse.move(a.x + a.width - 30, a.y + 3);
+      await page.mouse.down();
+      await page.mouse.move(a.x + a.width - 20, a.y + 20, { steps: 3 });
+      await page.mouse.move(z.x + 60, z.y + z.height - 3, { steps: 5 });
+      await page.mouse.up();
+      assert.deepEqual(await chosen(), ["Extra 1", "Extra 2", "Extra 3"], "a drag chooses the rows the box touches");
+      await dlg.locator("[data-clear]").click();
+      assert.deepEqual(await chosen(), []);
+      assert.match(await dlg.locator(".vp-head").innerText(), /chosen \(0\)/i);
+    });
+  } finally {
+    STRUCT.variables.length -= extra.length;
+  }
+});
+
+test("e2e: Show growth is offered only when a picked plant has a scan picture", async () => {
+  const mine = [{ plant: "so-p1", name: "PB001", id: "t1", view: "v1" }], other = [{ plant: "so-zz", name: "Other", id: "t2", view: "v2" }];
+  for (const [tops, shown, why] of [[[], 0, "plants are picked but the experiment has no scans"], [other, 0, "scans exist, but not for any picked plant"], [mine, 1, "a picked plant has a scan"]] as const) {
+    await withServerAndBrowser(async (base, page) => {
+      const scans = tops.length ? [{ scan: "s1", scanned: "so-b", name: "Block 1", date: "2026-01-01T10:00:00Z", tops }] : [];
+      await page.route("**/api/scans/grid*", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ scans }) }));
+      await openStructuredExperiment(page, base, "plants");
+      await page.locator('.hx-head[data-id="fac-g"]').click({ modifiers: ["Control"] });
+      await idle(page);
+      assert.equal(await page.locator("#showGrowthBtn").count(), shown, why);
+    });
+  }
+});
+
+test("e2e: a drag window picks the variable chips it touches on the Variables tab", async () => {
+  await withTwoVariables(async () => {
+    await withServerAndBrowser(async (base, page) => {
+      await openStructuredExperiment(page, base, "variables");
+      const chips = page.locator("#variablesBody .var-grid .chip");
+      assert.equal(await chips.count(), 2);
+      const a = (await chips.first().boundingBox())!, z = (await chips.nth(1).boundingBox())!;
+      const below = Math.max(a.y + a.height, z.y + z.height) + 30; // empty space under the chips
+      await page.mouse.move(a.x + 20, below);
+      await page.mouse.down();
+      await page.mouse.move(a.x + 40, below - 30, { steps: 3 });
+      await page.mouse.move(z.x + z.width - 10, Math.min(a.y, z.y) + 2, { steps: 6 });
+      await page.mouse.up();
+      await idle(page);
+      assert.deepEqual((await page.evaluate(() => [...selection.keys()])).sort(), ["var-1", "var-2"], "a window over the chips picks them");
+    });
+  });
+});
+
+test("e2e: a drag window started outside the factor boxes picks the plants of every box it touches", async () => {
+  await withServerAndBrowser(async (base, page) => {
+    await openStructuredExperiment(page, base, "plants");
+    const plants = page.locator(".hx[data-hx=plant]");
+    const first = (await plants.first().boundingBox())!, lastBox = await page.locator("#detailBody .hx-fac").last().boundingBox();
+    let low = 0;
+    for (const n of await plants.count() ? [...Array(await plants.count()).keys()] : []) { const r = (await plants.nth(n).boundingBox())!; low = Math.max(low, r.y + r.height); }
+    low = Math.max(low, lastBox ? lastBox.y + lastBox.height : 0) + 30; // empty space under every box
+    await page.mouse.move(first.x + 10, low);
+    await page.mouse.down();
+    await page.mouse.move(first.x + 30, low - 40, { steps: 3 });
+    await page.mouse.move(first.x + 900, first.y - 2, { steps: 8 });
+    await page.mouse.up();
+    await idle(page);
+    const ids = await page.evaluate(() => [...selection.keys()]);
+    for (const p of ["so-p1", "so-p2", "so-p3"]) assert.ok(ids.includes(p), `${p} is in the window`);
   });
 });

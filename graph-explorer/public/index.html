@@ -743,7 +743,7 @@ body.own-login .phis-link { display: inline; }
 .chip:hover { border-color: var(--type-color, var(--accent)); background: var(--type-soft, var(--surface-2)); }
 .chip.selected { background: var(--accent-soft); border-color: var(--accent); }
 .chip .swatch { width: 6px; height: 6px; border-radius: 50%; background: var(--dot, var(--ink-faint)); }
-.chip-unlink {
+.chip-unlink, .chip-drop {
   border: none;
   background: none;
   color: var(--ink-faint);
@@ -752,7 +752,8 @@ body.own-login .phis-link { display: inline; }
   padding: 0 0 0 2px;
   cursor: pointer;
 }
-.chip-unlink:hover { color: var(--type-color, var(--accent)); }
+.chip-unlink:hover, .chip-drop:hover { color: var(--type-color, var(--accent)); }
+.var-grid .chip .chip-drop { margin-left: 4px; flex: none; }
 /* One box per item whose rows only hold within it — a scientific object's germplasm/parent
    per experiment (relationsFor's itemGroups). */
 .item-box { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
@@ -858,6 +859,13 @@ label[data-tip]:hover::after { content: attr(data-tip); position: absolute; left
 .g-pager button, .g-head button { border: 1px solid var(--border); background: none; color: var(--ink); border-radius: 12px; font: inherit; font-size: 12px; padding: 2px 10px; cursor: pointer; }
 .g-pager button:disabled { opacity: .4; cursor: default; }
 .g-pager button.on { background: color-mix(in srgb, var(--accent) 22%, transparent); border-color: var(--accent); font-weight: 600; }
+.ov-chart-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 12.5px; color: var(--ink-faint); }
+.ov-sel { font: inherit; font-size: 12.5px; max-width: 260px; }
+.ov-chart .g-row { grid-template-columns: 1fr; margin-bottom: 0; }
+.ov-chart .g-row-label { display: none; }
+.ov-chart .g-plot { height: 190px; }
+.ov-chart-body { cursor: pointer; }
+.ov-chart-body:hover .g-chart { border-color: var(--accent, #2f6b1c); }
 .g-row { display: grid; grid-template-columns: 96px 1fr; gap: 8px; margin-bottom: 10px; }
 .g-row-label { font-weight: 600; font-size: 13px; padding-top: 4px; }
 .grid-dialog .g-row { grid-template-columns: minmax(0, 1fr); gap: 2px; margin-bottom: 8px; }
@@ -902,7 +910,6 @@ label[data-tip]:hover::after { content: attr(data-tip); position: absolute; left
 .g-chart.overlay .g-band { opacity: .08; }
 .g-chart.overlay .g-plot { height: calc(var(--gh, 170px) * 1.6); }
 .g-chart.overlay .g-tip { bottom: auto; top: 6px; margin: 0; }
-.go-vars { display: inline-block; margin-top: 6px; }
 .go-all { display: inline-block; margin: 6px 6px 0 0; }
 .g-pt { position: absolute; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; }
 .g-empty { color: var(--ink-faint); font-size: 12px; line-height: var(--gh, 96px); text-align: center; }
@@ -913,9 +920,12 @@ label[data-tip]:hover::after { content: attr(data-tip); position: absolute; left
 .g-tip { position: absolute; bottom: 100%; margin-bottom: 4px; padding: 2px 7px; white-space: pre; font-size: 11.5px; background: var(--ink); color: var(--surface); border-radius: 4px; pointer-events: none; z-index: 5; display: none; }
 .about { margin-top: 14px; }
 .about > summary { cursor: pointer; font-size: 12px; font-weight: 600; color: var(--ink-muted); margin-bottom: 8px; }
-.ov-levels { display: grid; grid-template-columns: repeat(auto-fill, 172px); gap: 4px 8px; }
+.ov-levels { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 4px 8px; }
 .ov-lv { display: flex; align-items: center; gap: 2px; }
-.ov-lv .chip { flex: 1; min-width: 0; margin: 0; white-space: nowrap; overflow: hidden; }
+.ov-lv .chip { flex: 1; min-width: 0; margin: 0; display: flex; align-items: center; white-space: nowrap; overflow: hidden; }
+.ov-lv .chip-label { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.ov-lv .chip > span:last-child:not(.chip-label) { margin-left: auto; padding-left: 8px; flex: none; }
+.var-grid .chip:has(.chip-drop) > span:last-of-type:not(.chip-label):not(.swatch) { margin-left: auto; padding-left: 8px; flex: none; }
 .hx-plant { text-align: center; padding: 0 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .flash { animation: hxflash 1.6s ease-out; }
 @keyframes hxflash { 0% { box-shadow: 0 0 0 3px var(--accent); } 100% { box-shadow: 0 0 0 3px transparent; } }
@@ -940,7 +950,11 @@ label[data-tip]:hover::after { content: attr(data-tip); position: absolute; left
 .var-picker::backdrop { background: rgba(0, 0, 0, .45); }
 .vp-head-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; font-weight: 600; }
 .var-picker .tab-filter { width: 100%; margin-bottom: 6px; }
-.vp-list { max-height: 55vh; overflow: auto; }
+.vp-list { max-height: 55vh; overflow: auto; user-select: none; }
+.vp-bar { display: flex; align-items: center; justify-content: space-between; margin: 4px 0 2px; min-height: 26px; }
+.vp-bar .vp-head { margin: 0; }
+.vp-hint { margin-top: 6px; font-size: 11.5px; color: var(--ink-faint); }
+.vp-item.on { font-weight: 600; }
 .vp-head { margin: 8px 0 2px; font-size: 11px; letter-spacing: .05em; text-transform: uppercase; color: var(--ink-faint); font-weight: 700; }
 .vp-item { display: flex; align-items: baseline; gap: 6px; width: 100%; text-align: left; font: inherit; color: var(--ink); background: none; border: 0; border-radius: 4px; padding: 3px 6px; cursor: pointer; }
 .vp-item:hover { background: var(--accent-soft); }
@@ -2961,10 +2975,11 @@ function renderDetail() {
 // innerHTML spot (rows, node title, confirms); see the spec's Known gaps.
 const escapeHtml = v => String(v ?? "").replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
 
-function chipHtml(it, unlinkField, expId) {
+function chipHtml(it, unlinkField, expId, drop = false) {
   const e = escapeHtml;
   return `<span class="chip${selection.has(it.id) ? " selected" : ""}" style="${typeStyle(it.type)}" data-openid="${e(it.id)}" data-type="${e(it.type)}"${it.factor ? ` data-factor="${e(it.factor)}"` : ""} title="${e(it.title || it.label)}"><span class="swatch"></span><span class="chip-label">${e(it.label)}</span>${it.count ? ` <span style="opacity:.6">&middot; ${e(it.count)}</span>` : ""}`
     + (unlinkField ? `<button class="chip-unlink" data-field="${e(unlinkField)}" data-uri="${e(it.id)}"${expId ? ` data-exp="${e(expId)}"` : ""} title="Unlink">&times;</button>` : "")
+    + (drop ? `<button type="button" class="chip-drop" data-drop="${e(it.id)}" title="Take it off the chosen variables">&times;</button>` : "")
     + `</span>`;
 }
 // One relation group. Items carrying `groups` (what the node is within that item) render as
@@ -3147,25 +3162,69 @@ function openVariablePicker(exp, items, onDone) {
   const e = escapeHtml, dlg = document.createElement("dialog");
   dlg.className = "var-picker";
   dlg.innerHTML = `<div class="vp-head-row"><span>Variables</span><button class="btn ghost small" data-close>Close</button></div>
-    <input class="tab-filter" placeholder="Search ${items.length} variables…"><div class="vp-list"></div>`;
-  const list = dlg.querySelector(".vp-list"), q = dlg.querySelector("input");
+    <input class="tab-filter" placeholder="Search ${items.length} variables…"><div class="vp-bar"><span class="vp-head"></span><button type="button" class="btn ghost small" data-clear hidden>Clear</button></div>
+    <div class="vp-list"></div><div class="vp-hint">Click chooses one · Ctrl+click adds or removes · Shift+click a range · drag a box</div>`;
+  const list = dlg.querySelector(".vp-list"), q = dlg.querySelector("input"), count = dlg.querySelector(".vp-head"), clear = dlg.querySelector("[data-clear]");
+  // The chosen variables are the picker's selection, with the selection rules used everywhere: the list keeps one fixed
+  // (alphabetical) order, chosen rows are lit where they stand, and a click, Ctrl+click, Shift+click or drag changes the choice at once.
+  const sorted = [...items].sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true, sensitivity: "base" }));
+  let shown = [], anchor = null, drag = null, dragged = false;
   const draw = () => {
-    const picks = picksOf(exp), text = q.value.trim().toLowerCase();
-    const on = items.filter(i => isPicked(picks, i.id)), off = items.filter(i => !on.includes(i) && (!text || i.label.toLowerCase().includes(text)));
-    const row = (i, chosen) => `<button type="button" class="vp-item${chosen ? " on" : ""}" data-id="${e(i.id)}">${e(i.label)}${i.sub ? `<small>${e(i.sub)}</small>` : ""}<span>${chosen ? "Remove" : "Add"}</span></button>`;
-    list.innerHTML = (on.length ? `<div class="vp-head">Chosen (${on.length})</div>${on.map(i => row(i, true)).join("")}` : "")
-      + (off.length ? `<div class="vp-head">${on.length ? "Others" : "Variables"} (${off.length})</div>${off.map(i => row(i, false)).join("")}` : text ? `<div class="rel-empty">No variable matches "${e(q.value)}".</div>` : "");
+    const picks = picksOf(exp), text = q.value.trim().toLowerCase(), keep = list.scrollTop;
+    shown = sorted.filter(i => !text || i.label.toLowerCase().includes(text));
+    const n = sorted.filter(i => isPicked(picks, i.id)).length;
+    count.textContent = `Chosen (${n})`;
+    clear.hidden = !n;
+    list.innerHTML = shown.length
+      ? shown.map((i, k) => `<button type="button" class="vp-item${isPicked(picks, i.id) ? " on" : ""}" data-k="${k}">${e(i.label)}${i.sub ? `<small>${e(i.sub)}</small>` : ""}<span>${isPicked(picks, i.id) ? "✓" : ""}</span></button>`).join("")
+      : `<div class="rel-empty">No variable matches "${e(q.value)}".</div>`;
+    list.scrollTop = keep;
   };
-  q.addEventListener("input", draw);
+  q.addEventListener("input", () => { anchor = null; draw(); });
+  clear.addEventListener("click", () => { setPicks(exp, []); anchor = null; draw(); });
   list.addEventListener("click", ev => {
+    if (dragged) return; // the click that ends a drag is not a pick
     const b = ev.target.closest(".vp-item");
     if (!b) return;
-    const picks = picksOf(exp);
-    setPicks(exp, isPicked(picks, b.dataset.id) ? picks.filter(p => !sameId(p, b.dataset.id)) : [...picks, b.dataset.id]);
+    const k = Number(b.dataset.k), id = shown[k].id, picks = picksOf(exp), add = ev.ctrlKey || ev.metaKey;
+    if (ev.shiftKey && anchor != null && shown[anchor]) {
+      const range = shown.slice(Math.min(anchor, k), Math.max(anchor, k) + 1).map(i => i.id);
+      setPicks(exp, add ? [...picks.filter(p => !range.some(r => sameId(r, p))), ...range] : range);
+    } else if (add) {
+      setPicks(exp, isPicked(picks, id) ? picks.filter(p => !sameId(p, id)) : [...picks, id]);
+      anchor = k;
+    } else {
+      setPicks(exp, [id]);
+      anchor = k;
+    }
     draw();
   });
+  // A drag over the list draws a box and chooses the rows it touches (Ctrl keeps what was chosen before).
+  list.addEventListener("mousedown", ev => {
+    if (ev.button === 0) drag = { x: ev.clientX, y: ev.clientY, on: false, box: null, base: ev.ctrlKey || ev.metaKey ? picksOf(exp) : [] };
+  });
+  const dragMove = ev => {
+    if (!drag) return;
+    if (!drag.on) {
+      if (Math.hypot(ev.clientX - drag.x, ev.clientY - drag.y) <= 4) return;
+      drag.on = true;
+      drag.box = dlg.appendChild(Object.assign(document.createElement("div"), { className: "legend-marquee" }));
+    }
+    const x0 = Math.min(drag.x, ev.clientX), x1 = Math.max(drag.x, ev.clientX), y0 = Math.min(drag.y, ev.clientY), y1 = Math.max(drag.y, ev.clientY);
+    Object.assign(drag.box.style, { left: x0 + "px", top: y0 + "px", width: x1 - x0 + "px", height: y1 - y0 + "px" });
+    const hit = [...list.querySelectorAll(".vp-item")].filter(r => { const b = r.getBoundingClientRect(); return b.bottom >= y0 && b.top <= y1 && b.right >= x0 && b.left <= x1; }).map(r => shown[Number(r.dataset.k)].id);
+    setPicks(exp, [...drag.base.filter(p => !hit.some(h => sameId(h, p))), ...hit]);
+    anchor = null;
+    draw();
+  };
+  const dragEnd = () => {
+    if (drag?.on) { drag.box.remove(); dragged = true; setTimeout(() => { dragged = false; }, 0); }
+    drag = null;
+  };
+  window.addEventListener("mousemove", dragMove);
+  window.addEventListener("mouseup", dragEnd);
   dlg.addEventListener("click", ev => { if (ev.target === dlg || ev.target.closest("[data-close]")) dlg.close(); });
-  dlg.addEventListener("close", () => { dlg.remove(); onDone?.(); });
+  dlg.addEventListener("close", () => { window.removeEventListener("mousemove", dragMove); window.removeEventListener("mouseup", dragEnd); dlg.remove(); onDone?.(); });
   document.body.appendChild(dlg);
   draw();
   dlg.showModal();
@@ -3178,15 +3237,120 @@ const experimentPickerItems = st => {
     ...(st.distributions ?? []).map(d => ({ id: d.id, label: d.label, sub: `${d.bins.length} bins` }))];
 };
 
+// ---- the Overview's chart: one variable's mean per level of the first factor ----
+// A variable box (alphabetical, one entry per variable or per distribution) and, for a distribution, a band box
+// (its Average first, then its ranges in order). Drawn with the grid's own overlay chart.
+const ovChoice = {}; // experiment -> { key, member, auto (nobody chose yet), pre (the scored start) }
+const ovHidden = {}; // experiment -> the factor levels switched off in the chart's legend
+const OVEFFECT = {}; // experiment -> promise of /api/experiment-effect's scores
+function ovEntries(st) {
+  const stem = d => d.label.replace(/\s*distribution$/i, "");
+  const byLabel = new Map(st.variables.map(v => [v.label, v]));
+  const binned = new Set((st.distributions ?? []).flatMap(d => d.bins.map(b => b.id)));
+  const averages = new Set();
+  const groups = (st.distributions ?? []).map(d => {
+    const avg = byLabel.get(stem(d) + " Average");
+    if (avg) averages.add(avg.id);
+    return { key: d.id, label: stem(d), members: [...(avg ? [{ id: avg.id, label: "Average" }] : []), ...d.bins.map(b => ({ id: b.id, label: b.label }))] };
+  });
+  // A family PHIS has no group for ("Saturation [0:25]", ..., "Saturation Average") is folded by its names, only to tidy the list.
+  const left = st.variables.filter(v => !binned.has(v.id) && !averages.has(v.id));
+  const stems = new Map();
+  left.forEach(v => { const m = /^(.*?)\s*(\[\s*(-?[\d.]+)\s*:\s*(-?[\d.]+)\s*\]|Average)$/.exec(v.label); if (m) stems.set(m[1], [...(stems.get(m[1]) ?? []), { v, avg: m[2] === "Average", lo: Number(m[3]), hi: Number(m[4]), tag: m[2] }]); });
+  const folded = new Set();
+  [...stems].filter(([, ms]) => ms.length > 1).forEach(([stemName, ms]) => {
+    ms.forEach(x => folded.add(x.v.id));
+    groups.push({ key: "family:" + stemName, label: stemName, members: [...ms.filter(x => x.avg), ...ms.filter(x => !x.avg).sort((a, b) => a.lo - b.lo || a.hi - b.hi)].map(x => ({ id: x.v.id, label: x.avg ? "Average" : x.tag })) });
+  });
+  const singles = left.filter(v => !folded.has(v.id)).map(v => ({ key: v.id, label: v.label, members: [{ id: v.id, label: v.label }] }));
+  return [...singles, ...groups].sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true, sensitivity: "base" }));
+}
+const ovFactor = st => st.factors.find(f => f.levels.some(l => l.plants.length));
+function ovPick(id, st) {
+  const entries = ovEntries(st);
+  if (!entries.length) return null;
+  let c = ovChoice[id];
+  if (!c || !entries.some(x => x.key === c.key)) {
+    const picks = picksOf(id), hit = st.variables.find(v => isPicked(picks, v.id)); // a variable the owner chose starts it
+    const first = (hit && entries.find(x => x.members.some(m => m.id === hit.id))) ?? entries[0];
+    c = ovChoice[id] = { key: first.key, member: (hit && first.members.find(m => m.id === hit.id))?.id ?? first.members[0].id, auto: !hit };
+  }
+  const entry = entries.find(x => x.key === c.key);
+  return { entries, entry, member: entry.members.find(m => m.id === c.member) ?? entry.members[0] };
+}
+function ovChartHtml(id, st) {
+  const f = ovFactor(st), p = f && ovPick(id, st);
+  if (!p) return "";
+  const e = escapeHtml;
+  const why = ovChoice[id].pre ? `Chosen for you: of every variable, the one whose values differ most between the ${f.label} levels on the last scan. Pick any other.` : "Mean per " + f.label + " level, with its spread";
+  const sel = (cls, opts, cur) => `<select class="ov-sel ${cls}" title="${e(why)}">${opts.map(o => `<option value="${e(o.id)}"${o.id === cur ? " selected" : ""}>${e(o.label)}</option>`).join("")}</select>`;
+  return `<div class="rel-group ov-chart"><div class="rel-label">At a glance</div>
+    <div class="ov-chart-head">${sel("ov-var", p.entries.map(x => ({ id: x.key, label: x.label })), p.entry.key)}${p.entry.members.length > 1 ? ` band ${sel("ov-band", p.entry.members, p.member.id)}` : ""}</div>
+    <div class="ov-chart-body">Loading…</div></div>`;
+}
+// A click on the chart opens the chart grid for that variable across every object (a chart per level, plants and statistics).
+function openOverviewGrid(id, st, member) {
+  const label = st.variables.find(v => v.id === member.id)?.label ?? member.label;
+  selection = new Map([{ id: member.id, type: "variable", label }, ...allObjects(st).map(x => ({ id: x.id, type: "scientific_object", label: x.label, vias: ["#all"] }))].map(i => [i.id, i]));
+  anchorId = null;
+  refreshLeftPane(); renderDetailAfterPick(); renderActionbar();
+  openChartGrid();
+}
+function wireOverviewChart(root, id, st) {
+  const host = root.querySelector(".ov-chart"), f = st && ovFactor(st), p = f && ovPick(id, st);
+  if (!host || !p) return;
+  host.querySelector(".ov-var").addEventListener("change", ev => { ovChoice[id] = { key: ev.target.value, member: p.entries.find(x => x.key === ev.target.value).members[0].id }; renderDetail(); });
+  host.querySelector(".ov-band")?.addEventListener("change", ev => { ovChoice[id] = { key: ovChoice[id].key, member: ev.target.value }; renderDetail(); });
+  // Not chosen by the owner or by hand yet: once every variable is scored, start on the one that differs most between the levels.
+  if (ovChoice[id].auto) {
+    (OVEFFECT[id] ??= fetch(`api/experiment-effect?experiment=${encodeURIComponent(id)}`).then(r => r.ok ? r.json() : Promise.reject(new Error(String(r.status)))).then(d => d.scores).catch(() => { delete OVEFFECT[id]; return null; }))
+      .then(scores => {
+        const c = ovChoice[id];
+        if (!scores || !c?.auto || !host.isConnected) return;
+        let best = null;
+        p.entries.forEach(x => x.members.forEach(m => { const s = scores[m.id]; if (s != null && (!best || s > best.s)) best = { s, key: x.key, member: m.id }; }));
+        ovChoice[id] = { key: best?.key ?? c.key, member: best?.member ?? c.member, pre: !!best };
+        if (best && best.member !== c.member) renderDetail();
+      });
+  }
+  const body = host.querySelector(".ov-chart-body");
+  loadOverview(id, p.member.id).then(data => {
+    if (!host.isConnected) return;
+    if (!data.columns.length) { host.remove(); return; } // nothing was measured: no chart rather than an empty one
+    const found = arrangeCharts([{ id: f.id, type: "factor" }], st).rows.find(r => r.label === f.label);
+    const row = { ...found, charts: found.charts.filter(c => c.plantIds.length) };
+    const off = (ovHidden[id] ??= new Set()); // the levels switched off, kept while the variable changes
+    const paint = () => { // the axis follows the levels shown, so a level alone fills the chart
+      const hidden = new Set([...off].map(k => `${row.label}|${k}`));
+      body.innerHTML = overlayRowHtml(row, data, null, { stats: true, sharedY: false, plainAxis: true, hiddenSeries: hidden });
+      body.querySelectorAll(".g-chart.overlay .g-plot").forEach(plot => wireOverlayRow(plot, row, data, hidden, [], true));
+    };
+    paint();
+    body.title = "Open this variable in the chart grid";
+    // A legend entry: a click switches that level off or on; Ctrl+click shows only it (again: shows all).
+    body.onclick = ev => {
+      const leg = ev.target.closest(".g-leg");
+      if (!leg) { openOverviewGrid(id, st, p.member); return; }
+      const key = leg.dataset.sk.slice(row.label.length + 1), all = row.charts.map(c => c.key);
+      if (ev.ctrlKey || ev.metaKey) {
+        const onlyThis = all.every(k => (k === key) === !off.has(k));
+        off.clear();
+        if (!onlyThis) all.filter(k => k !== key).forEach(k => off.add(k));
+      } else if (off.has(key)) off.delete(key); else off.add(key);
+      paint();
+    };
+  }).catch(err => { if (host.isConnected) body.textContent = `Could not draw this chart: ${err.message}`; });
+}
+
 function overviewHtml(id, node) {
   const st = node.structure;
   const e = escapeHtml;
-  let h = "";
+  let h = ovChartHtml(id, st);
   if (st.factors.length) {
     h += `<div class="rel-group"><div class="rel-label">Factors</div>` + st.factors.map(f => `<div class="ov-fac" data-fac="${e(f.id)}">
       <div class="ov-fac-head">${chipHtml({ id: f.id, type: "factor", label: f.label, title: f.label })}<small>${f.levels.length} level${f.levels.length === 1 ? "" : "s"}</small>
         <button class="go-plants" data-by="${e(f.id)}" title="Pick plants grouped by ${e(f.label)}">Pick plants ›</button></div>
-      <div class="chip-row ov-levels">${f.levels.map(l => `<span class="ov-lv" title="${e(l.label)}">` + chipHtml({ id: l.id, type: "factor_level", label: l.label, factor: f.id, count: l.plants.length })
+      <div class="chip-row ov-levels">${f.levels.map(l => `<span class="ov-lv" title="${e(l.label)}">` + chipHtml({ id: l.id, type: "factor_level", label: l.label.startsWith(f.label + ": ") ? l.label.slice(f.label.length + 2) : l.label, title: l.label, factor: f.id, count: l.plants.length })
         + `<button class="go-plants go-level" data-by="${e(f.id)}" data-level="${e(l.id)}" title="Pick plants in ${e(l.label)}">›</button></span>`).join("")}</div></div>`).join("") + `</div>`;
   }
   if (st.variables.length) {
@@ -3194,12 +3358,11 @@ function overviewHtml(id, node) {
     const mine = st.variables.filter(v => isPicked(picks, v.id)), mineDist = (st.distributions ?? []).filter(d => isPicked(picks, d.id));
     const chosen = mine.length + mineDist.length;
     const how = "Choose variables with the Variables button, then pick plants, levels or whole factors, and press Show chart grid in the selection window (bottom right).&#10;The variables you choose here also show on every object of this experiment.";
-    h += `<div class="rel-group"><div class="rel-label">Variables <span class="tip" tabindex="0" title="${how}" aria-label="${how}">?</span>${chosen ? ` <button type="button" class="btn small var-pick">Variables (${chosen})</button>` : ""}</div>
+    h += `<div class="rel-group"><div class="rel-label">Variables <span class="tip" tabindex="0" title="${how}" aria-label="${how}">?</span>${chosen ? ` <button type="button" class="btn small var-pick">Variables (${chosen})</button> <button type="button" class="btn ghost small var-clear" title="Take every variable off the chosen list">Clear</button>` : ""}</div>
       ${chosen
-        ? `<div class="chip-row var-grid">${mine.map(v => chipHtml({ id: v.id, type: "variable", label: v.label, count: v.count.toLocaleString("en"), title: v.label })).join("")}${mineDist.map(d => chipHtml({ id: d.id, type: "variable_group", label: d.label, count: `${d.bins.length} bins`, title: `${d.label}: ${d.bins.map(b => b.label).join(", ")}` })).join("")}</div>`
+        ? `<div class="chip-row var-grid">${mine.map(v => chipHtml({ id: v.id, type: "variable", label: v.label, count: v.count.toLocaleString("en"), title: v.label }, null, null, true)).join("")}${mineDist.map(d => chipHtml({ id: d.id, type: "variable_group", label: d.label, count: `${d.bins.length} bins`, title: `${d.label}: ${d.bins.map(b => b.label).join(", ")}` }, null, null, true)).join("")}</div>`
         : `<div class="meas-empty">${st.variables.length} variables measured here <button type="button" class="btn primary small var-pick">Choose variables</button></div>`}
       ${objectCount(st) ? `<button class="go-plants go-all" title="${chosen ? "Chart your variables" : "Chart every variable"} across all ${objectCount(st)} objects, no picking needed">Chart all objects ›</button>` : ""}
-      <button class="go-plants go-vars" title="All variables, with a filter">Show all ${st.variables.length} ›</button>
     </div>`;
   }
   let about = identityHtml(node);
@@ -3320,11 +3483,27 @@ document.addEventListener("click", ev => {
   });
 }
 
+// Which plants of an experiment have a scan picture: read once and kept for a minute (the action bar is drawn again when it arrives),
+// so Show growth is only offered for plants it can show. (Not "scanPlants": raw-ui.js already has that name.)
+const PLANTS_WITH_SCANS = {}; // experiment -> { at, set, loading }
+function plantsWithScans(exp) {
+  const c = PLANTS_WITH_SCANS[exp];
+  if ((!c || (Date.now() - c.at > 60000 && !c.loading))) {
+    const mine = PLANTS_WITH_SCANS[exp] = { at: c?.at ?? 0, set: c?.set ?? null, loading: true };
+    fetch(`api/scans/grid?experiment=${encodeURIComponent(exp)}`).then(r => r.ok ? r.json() : { scans: [] })
+      .then(d => { mine.set = new Set((d.scans ?? []).flatMap(s => s.tops.map(t => idPath(t.plant)))); mine.at = Date.now(); mine.loading = false; renderActionbar(); })
+      .catch(() => { mine.loading = false; mine.at = Date.now(); });
+  }
+  return PLANTS_WITH_SCANS[exp].set;
+}
 // Show growth: the picked plants' pictures on every scan date (openGrowthStrip). Needs no variable, only plants, levels or a factor.
 // Outside an experiment's page (Browse > Data files) the picked plants of the experiment open there form one group.
 function growthContext() {
   const g = chartableSelection();
-  if (g) return g.plan.rows.length ? g : null;
+  if (g) {
+    const have = g.plan.rows.length ? plantsWithScans(g.experiment) : null;
+    return have && g.plan.rows.some(r => r.charts.some(c => c.plantIds.some(pid => have.has(idPath(pid))))) ? g : null;
+  }
   // in Browse > Data files: picked plants, a picked block's plants and a picked picture's plant
   const p = currentPane(), plants = [...new Map([...selection.values()].flatMap(v => v.type === "data_file" && v.plant ? [{ id: v.plant, label: v.plantName }] : v.type === "scientific_object" ? v.plants ?? [v] : []).map(v => [v.id, v])).values()];
   if (!p?.id.startsWith("cat-datafiles/") || p.id === "cat-datafiles/none" || !plants.length) return null;
@@ -3450,14 +3629,15 @@ function overlayRowHtml(row, data, yr, opts) {
   if (!nCols || !live.length) return wrap(`<div class="g-empty">nothing to show${series.some(x => x.stats) ? " — every line is hidden" : ""}</div>`);
   const xs = scanXs(data), band = opts.stats;
   const lines = x => x.ch.kind !== "plant" && !band;
-  const range = opts.sharedY ? yr : yRange([live.flatMap(x => x.stats.map(st => st ? st.mean : null)), band ? live.flatMap(x => x.stats.flatMap(st => st ? [st.mean - (st.sd ?? 0), st.mean + (st.sd ?? 0)] : [])) : [], ...live.filter(lines).flatMap(x => x.plants.map(p => p.values.map(v => v?.v ?? null)))]);
+  let range = opts.sharedY ? yr : yRange([live.flatMap(x => x.stats.map(st => st ? st.mean : null)), band ? live.flatMap(x => x.stats.flatMap(st => st ? [st.mean - (st.sd ?? 0), st.mean + (st.sd ?? 0)] : [])) : [], ...live.filter(lines).flatMap(x => x.plants.map(p => p.values.map(v => v?.v ?? null)))]);
+  if (opts.plainAxis && range.lo < 0 && live.every(x => x.stats.every(st => !st || st.mean >= 0))) range = { ...range, lo: 0 }; // a measure that cannot go below zero, drawn from zero
   const Y = v => 12 + 76 * (1 - (v - range.lo) / (range.hi - range.lo));
   const pts = (vals) => vals.map((v, i) => v == null ? null : `${xs[i].toFixed(1)},${Y(v).toFixed(1)}`).filter(Boolean);
   let svg = "";
   live.forEach(x => {
     if (band) {
       const up = [], down = [];
-      x.stats.forEach((st, i) => { if (st && st.sd != null) { up.push(`${xs[i].toFixed(1)},${Y(st.mean + st.sd).toFixed(1)}`); down.unshift(`${xs[i].toFixed(1)},${Y(st.mean - st.sd).toFixed(1)}`); } });
+      x.stats.forEach((st, i) => { if (st && st.sd != null) { up.push(`${xs[i].toFixed(1)},${Y(st.mean + st.sd).toFixed(1)}`); down.unshift(`${xs[i].toFixed(1)},${Y(opts.plainAxis ? Math.max(range.lo, st.mean - st.sd) : st.mean - st.sd).toFixed(1)}`); } });
       if (up.length > 1) svg += `<polygon class="g-band" fill="${x.color}" points="${[...up, ...down].join(" ")}"/>`;
     }
     if (lines(x)) x.plants.forEach(p => { const d = pts(p.values.map(v => v?.v ?? null)); if (d.length > 1) svg += `<polyline class="g-line" ${lineLook(x.plants.length)} stroke="${x.color}" points="${d.join(" ")}"/>`; });
@@ -3468,7 +3648,7 @@ function overlayRowHtml(row, data, yr, opts) {
   // Several series share one axis: each names its own highest and lowest value, at that height and in its colour, instead of the axis
   // naming only the extremes of all (labels that would meet are nudged apart). A single series keeps the plain axis labels.
   let labels = "", axis = `<span class="g-yh">${sig4(range.hi)}${unit}</span><span class="g-yl">${sig4(range.lo)}${unit}</span>`;
-  if (live.length > 1) {
+  if (live.length > 1 && !opts.plainAxis) {
     const found = [];
     live.forEach(x => {
       const vals = band ? x.stats.filter(Boolean).flatMap(st => [st.mean - (st.sd ?? 0), st.mean + (st.sd ?? 0)]) : x.plants.flatMap(p => p.values.map(v => v?.v)).filter(v => v != null);
@@ -3482,13 +3662,17 @@ function overlayRowHtml(row, data, yr, opts) {
   }
   return wrap(`<div class="g-plot" data-row="${e(row.label)}"><svg viewBox="0 0 100 100" preserveAspectRatio="none">${svg}</svg>${labels}${axis}<span class="g-cursor"></span><span class="g-tip"></span></div><div class="g-xa"><span>${e(whenText(data.columns[0].key))}</span><span>${e(whenText(data.columns[nCols - 1].key))}</span></div>`);
 }
-function wireOverlayRow(plot, row, data, hiddenSeries, group) {
+function wireOverlayRow(plot, row, data, hiddenSeries, group, brief = false) {
   const live = row.charts.map((ch, i) => {
     const plants = ch.plantIds.map(id => data.plants.find(p => sameId(p.id, id))).filter(Boolean);
     return { ch, stats: groupColumns(plants, data.columns.length), off: hiddenSeries.has(`${row.label}|${ch.key}`) };
   }).filter(x => !x.off);
   const u = data.variable.unit ? " " + data.variable.unit : "";
   hoverEntry(plot, scanXs(data), i => {
+    if (brief) { // the Overview's chart: the date (with the unit once), then each level's mean, highest first, the factor's name left off
+      const here = live.filter(x => x.stats[i]).sort((a, b) => b.stats[i].mean - a.stats[i].mean);
+      return here.length ? [`${whenText(data.columns[i].key)}${u ? " ·" + u : ""}`, ...here.map(x => `${x.ch.title.replace(row.label + ": ", "")}  ${sig4(x.stats[i].mean)}`)].join("\n") : null;
+    }
     const lines = live.filter(x => x.stats[i]).map(x => `${x.ch.title} · ${statText(x.stats[i], x.ch.kind, u)}`);
     return lines.length ? [whenText(data.columns[i].key), ...lines].join("\n") : null;
   }, group);
@@ -4014,8 +4198,10 @@ function renderNodeDetail(focusNode, { local } = { local: false }) {
 
   els.detailBody.innerHTML = html;
   wireTypeInfo(els.detailBody);
+  wireOverviewChart(els.detailBody, focusNode.id, NODE_DETAIL[focusNode.id]?.structure);
+  els.detailBody.querySelectorAll(".chip-drop").forEach(b => b.addEventListener("click", ev => { ev.stopPropagation(); setPicks(focusNode.id, picksOf(focusNode.id).filter(p => !sameId(p, b.dataset.drop))); renderDetail(); }));
+  els.detailBody.querySelector(".var-clear")?.addEventListener("click", () => { setPicks(focusNode.id, []); renderDetail(); });
   els.detailBody.querySelectorAll("[data-dtab]").forEach(b => b.addEventListener("click", () => { if (detailTab[focusNode.id] === b.dataset.dtab) return; detailTab[focusNode.id] = b.dataset.dtab; renderDetail(); pushUiState(); }));
-  els.detailBody.querySelector("button.go-vars")?.addEventListener("click", () => { detailTab[focusNode.id] = "variables"; renderDetail(); pushUiState(); });
   els.detailBody.querySelectorAll("button.go-plants[data-by]").forEach(b => b.addEventListener("click", () => {
     plantsView[focusNode.id] = { by: b.dataset.by, q: "" };
     detailTab[focusNode.id] = "plants";
@@ -6084,7 +6270,7 @@ const chipItemOf = c => findItemById(c.dataset.openid) || { id: c.dataset.openid
       });
       // The relation chips of a resource's page are picked by the box too (the same rules: a box replaces, Ctrl or Shift adds, Alt removes).
       const chipHits = [...document.querySelectorAll(".chip[data-openid]")].filter(c => {
-        if (c.closest(".ov-levels, .var-grid, .hx, dialog") || c.querySelector(".chip-unlink")) return false;
+        if (c.closest(".hx, dialog") || c.querySelector(".chip-unlink")) return false;
         const r = c.getBoundingClientRect();
         return r.right > bx.left && r.left < bx.right && r.bottom > bx.top && r.top < bx.bottom;
       }).map(chipItemOf);
@@ -6094,10 +6280,16 @@ const chipItemOf = c => findItemById(c.dataset.openid) || { id: c.dataset.openid
         return r.right > bx.left && r.left < bx.right && r.bottom > bx.top && r.top < bx.bottom;
       }).map(scanPicItem).map(i => [i.id, i])).values()];
       chipHits.push(...picHits);
+      // …and the Plants tab's plants and levels, in every box the window touches (a drag that starts inside one box stays in it, above).
+      const hxHits = [...document.querySelectorAll(".hx")].filter(x => {
+        const r = x.getBoundingClientRect();
+        return r.width && r.height && r.right > bx.left && r.left < bx.right && r.bottom > bx.top && r.top < bx.bottom;
+      });
+      if (hxHits.length) hxSweep(hxHits, alt ? "alt" : mod);
       if (hit.length || chipHits.length) {
         const items = [...hit.flatMap(id => { const found = addressableItems.get(id); return found ? expandForSelection(found) : []; }), ...chipHits];
         if (alt) items.forEach(m => selection.delete(m.id));
-        else { if (mod !== "ctrl" && mod !== "shift") selection = new Map(); items.forEach(m => selection.set(m.id, m)); }
+        else { if (mod !== "ctrl" && mod !== "shift" && !hxHits.length) selection = new Map(); items.forEach(m => selection.set(m.id, m)); }
         if (hit.length) anchorId = hit[hit.length - 1];
         refreshLeftPane(); renderDetailAfterPick(); renderActionbar();
       }

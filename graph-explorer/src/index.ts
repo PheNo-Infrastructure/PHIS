@@ -21,6 +21,7 @@ import { handleSearch } from "./routes/search.ts";
 import { handleMeasurements } from "./routes/measurements.ts";
 import { handleExperimentOverview } from "./routes/experiment-overview.ts";
 import { handleExperimentDistribution } from "./routes/experiment-distribution.ts";
+import { handleExperimentEffect } from "./effect.ts";
 import { handleProfileRights } from "./routes/profile-rights.ts";
 import { handleGraph, dropGraphCache } from "./routes/graph.ts";
 
@@ -42,6 +43,7 @@ const routeHandlers: RouteHandler[] = [
   handleMeasurements,
   handleExperimentOverview,
   handleExperimentDistribution,
+  handleExperimentEffect,
   handleProfileRights,
   handleGraph,
   handleCreate,
