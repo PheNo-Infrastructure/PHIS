@@ -6980,6 +6980,7 @@ test("e2e: an \"already in PHIS\" badge in the import's lists is a button: a men
     assert.equal(await win.locator("span.pill").count(), 1, "the new one is a plain label");
     await win.locator(".pill-link").click();
     assert.deepEqual(await page.locator(".pill-menu button").allInnerTexts(), ["Show in the portal", "Show in PHIS"]);
+    await page.context().route("**/app/variable/**", (r) => r.fulfill({ status: 200, contentType: "text/html", body: "<title>PHIS</title>" })); // no PHIS to reach in CI: the address is what is checked
     const [popup] = await Promise.all([page.waitForEvent("popup"), page.locator(".pill-menu [data-act=phis]").click()]);
     assert.match(popup.url(), /\/app\/variable\/details\/http%3A%2F%2Fx%2Fid%2Fvariable%2Fheight/, "PHIS's own page for that variable");
     await popup.close().catch(() => {});
@@ -7080,7 +7081,7 @@ test("e2e: an empty experiment's Overview points to Set up", async () => {
     assert.match(await page.locator(".ov-empty").innerText(), /Nothing here yet/);
     await page.locator(".ov-empty .ov-start").click();
     await page.waitForFunction(() => location.hash === "#setup");
-    assert.match(await page.locator("#page, body").first().innerText(), /Trial/);
+    await page.locator("h3.overview-h", { hasText: "Trial" }).waitFor();
   });
 });
 
