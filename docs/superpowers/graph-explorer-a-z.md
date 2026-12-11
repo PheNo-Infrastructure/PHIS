@@ -157,6 +157,8 @@ Source: the owner's meeting notes (management 9 Nov, data portal discussion 13 N
 
 The owner finds the experiment page's Overview has become a bit overwhelming. Give it a second look (what belongs there, what can fold or move to a tab).
 
+Status 2026-12-11 (branch overview-chart): the Overview opens on a chart ("At a glance") and, with no values, on the newest scan per level, an objects-only note or a Start in Set up button. Built; fact tiles and the "Start here" row are not.
+
 Proposal (2026-12-10, mockup only, not built; waiting on the owner; mockup: `graph-explorer/docs/superpowers/mockups/2026-12-10-overview.html` and `.png`, the numbers in it are made up): four facts at the top (dates, plants and blocks, variables and values, scans with the last date), each a link to its tab; one "Start here" row of actions (Chart all objects, Choose variables, Show growth, Pick plants by <factor>); a factor's levels as a short list without the factor name repeated on each (now cut off); with more than one factor, one line each and the levels on the Factors tab; About stays folded. Nothing removed.
 
 ## TODO: the selection and raw files (owner, 2026-12-10: "like them all")
