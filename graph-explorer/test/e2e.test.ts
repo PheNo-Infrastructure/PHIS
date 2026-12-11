@@ -7040,3 +7040,46 @@ test("e2e: the import's scans window makes a picture for every scan, not only th
     await page.waitForFunction(() => !document.querySelector("#scPics")?.textContent);
   });
 });
+
+test("e2e: an experiment with scans but no values shows the newest scan of each level in place of a chart; a picture opens in 3D", async () => {
+  await withServerAndBrowser(async (base, page) => {
+    const top = (n: number) => ({ plant: `so-p${n}`, name: `PB00${n}`, id: `t${n}`, view: `v${n}` });
+    await page.route("**/api/scans/grid*", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ scans: [
+      { scan: "s1", scanned: "so-a", name: "A", date: "2026-01-01T10:00:00Z", levels: { GroupID: "1" }, tops: [top(1)] },
+      { scan: "s2", scanned: "so-a", name: "A", date: "2026-01-05T10:00:00Z", levels: { GroupID: "1" }, tops: [top(2)] },
+      { scan: "s3", scanned: "so-b", name: "B", date: "2026-01-03T10:00:00Z", levels: { GroupID: "2" }, tops: [top(3)] }] }) }));
+    await page.route("**/api/scans/content*", (r) => r.fulfill({ status: 200, contentType: "image/png", body: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64") }));
+    await openStructuredExperiment(page, base, null, { ...STRUCT, variables: [] });
+    const shots = page.locator(".ov-empty .ov-shot");
+    await shots.first().waitFor();
+    assert.deepEqual(await shots.locator("span").allInnerTexts(), ["1", "2"], "one picture per level");
+    assert.match((await shots.first().getAttribute("title"))!, /PB002 · 5 Jan 2026/, "the newest scan of that level");
+    assert.match(await page.locator(".ov-facts").innerText(), /3 scans · newest 5 Jan 2026/);
+  });
+});
+
+test("e2e: an experiment with objects but no scans or values says so and offers the way to import", async () => {
+  await withServerAndBrowser(async (base, page) => {
+    await page.route("**/api/scans/grid*", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ scans: [] }) }));
+    await openStructuredExperiment(page, base, null, { ...STRUCT, variables: [] });
+    await page.locator(".ov-empty .ov-start").waitFor();
+    assert.match(await page.locator(".ov-empty").innerText(), /4 objects[\s\S]*No scans or measurements yet/);
+    await page.locator(".ov-empty .ov-start").click();
+    await page.waitForFunction(() => location.hash === "#setup");
+  });
+});
+
+test("e2e: an empty experiment's Overview points to Set up", async () => {
+  await withServerAndBrowser(async (base, page) => {
+    await openStructuredExperiment(page, base, null, { truncated: false, variables: [], factors: [], other: [] });
+    // the real server sends no relations at all for a brand-new experiment: the page must still be the tabbed one
+    await page.route("**/api/node-detail*", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ uri: "exp-1", actions: ["rename", "delete", "link"], relations: [], structure: { truncated: false, variables: [], factors: [], other: [] } }) }));
+    await page.evaluate(() => { delete NODE_DETAIL["exp-1"]; return openNode({ id: "exp-1", type: "experiment", label: "Trial" }); });
+    await idle(page);
+    assert.doesNotMatch(await page.locator("#detailBody").innerText(), /No connections found/);
+    assert.match(await page.locator(".ov-empty").innerText(), /Nothing here yet/);
+    await page.locator(".ov-empty .ov-start").click();
+    await page.waitForFunction(() => location.hash === "#setup");
+    assert.match(await page.locator("#page, body").first().innerText(), /Trial/);
+  });
+});

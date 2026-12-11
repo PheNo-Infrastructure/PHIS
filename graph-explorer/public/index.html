@@ -898,6 +898,14 @@ label[data-tip]:hover::after { content: attr(data-tip); position: absolute; left
 .ov-chart .g-row-label { display: none; }
 .ov-chart .g-plot { height: 190px; }
 .ov-chart-body { cursor: pointer; }
+.ov-empty-body { font-size: 12.5px; color: var(--ink-faint); }
+.ov-facts { margin-bottom: 6px; }
+.ov-act { margin-top: 10px; }
+.ov-shots { display: flex; flex-wrap: wrap; gap: 8px; }
+.ov-shot { width: 120px; padding: 4px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); cursor: pointer; font-size: 11.5px; color: var(--ink); }
+.ov-shot:hover { border-color: var(--accent, #2f6b1c); }
+.ov-shot img { display: block; width: 100%; height: 90px; object-fit: contain; }
+.ov-shot span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ov-chart-body:hover .g-chart { border-color: var(--accent, #2f6b1c); }
 .g-row { display: grid; grid-template-columns: 96px 1fr; gap: 8px; margin-bottom: 10px; }
 .g-row-label { font-weight: 600; font-size: 13px; padding-top: 4px; }
@@ -3440,6 +3448,43 @@ function ovChartHtml(id, st) {
     <div class="ov-chart-head">${ovHeadHtml(id, st)}</div>
     <div class="ov-chart-body">Loading…</div></div>`;
 }
+// With no measured values there is no chart; what there is stands in its place: the newest scan of each level, the objects, or the way to start.
+function ovEmptyHtml(id, node) {
+  const st = node.structure;
+  if (st.variables.length) return "";
+  const n = objectCount(st);
+  return `<div class="rel-group ov-empty" data-ov-empty="${escapeHtml(id)}"><div class="rel-label">At a glance</div>
+    <div class="ov-empty-body">${n ? "Looking for scans…" : `<span class="rel-empty">Nothing here yet: no objects, no scans, no measurements.</span><div class="ov-act"><button type="button" class="btn primary small ov-start">Start in Set up ›</button></div>`}</div></div>`;
+}
+function wireOverviewEmpty(root, id, node) {
+  const host = root.querySelector(".ov-empty");
+  if (!host) return;
+  const body = host.querySelector(".ov-empty-body"), e = escapeHtml, st = node.structure, n = objectCount(st);
+  const toSetup = () => { setupTrial = { id, type: "experiment", label: node.label }; showView("setup"); };
+  host.querySelector(".ov-start")?.addEventListener("click", toSetup);
+  if (!n) return;
+  fetch(`api/scans/grid?experiment=${encodeURIComponent(id)}`).then(r => r.ok ? r.json() : { scans: [] }).catch(() => ({ scans: [] })).then(d => {
+    if (!host.isConnected) return;
+    const scans = (d.scans ?? []).filter(s => s.tops?.some(t => t.view));
+    if (!scans.length) {
+      body.innerHTML = `<span class="ov-facts">${n} ${n === 1 ? "object" : "objects"}</span> <span class="rel-empty">No scans or measurements yet.</span><div class="ov-act"><button type="button" class="btn small ov-start">Import data ›</button></div>`;
+      body.querySelector(".ov-start").addEventListener("click", toSetup);
+      return;
+    }
+    const newest = [...scans].sort((a, b) => b.date.localeCompare(a.date));
+    const first = Object.keys(newest.find(s => s.levels && Object.keys(s.levels).length)?.levels ?? {}).sort()[0]; // the factor to show a picture per level of
+    const shots = [];
+    if (first) { const seen = new Set(); newest.forEach(s => { const lv = s.levels?.[first], t = s.tops.find(x => x.view); if (lv && t && !seen.has(lv)) { seen.add(lv); shots.push({ s, t, cap: lv }); } }); }
+    if (!shots.length) newest[0].tops.filter(t => t.view).slice(0, 6).forEach(t => shots.push({ s: newest[0], t, cap: t.name }));
+    const day = s => new Date(s.date).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+    body.innerHTML = `<div class="ov-facts">${scans.length} ${scans.length === 1 ? "scan" : "scans"} · newest ${e(day(newest[0]))}, no measured values yet</div>
+      <div class="ov-shots">${shots.map((x, i) => `<button type="button" class="ov-shot" data-i="${i}" title="${e(`${x.t.name} · ${day(x.s)}`)}: open it in 3D"><img alt="${e(x.t.name)}" src="api/scans/content?id=${encodeURIComponent(x.t.id)}"><span>${e(x.cap)}</span></button>`).join("")}</div>`;
+    body.querySelectorAll(".ov-shot").forEach(b => b.addEventListener("click", () => {
+      const x = shots[Number(b.dataset.i)];
+      fullscreenScan(() => fetchView(x.t.view), { caption: `${x.t.name} · ${day(x.s)}` });
+    }));
+  });
+}
 // A click on the chart opens the chart grid for that variable across every object (a chart per level, plants and statistics).
 function openOverviewGrid(id, st, member) {
   const label = st.variables.find(v => v.id === member.id)?.label ?? member.label;
@@ -3574,7 +3619,7 @@ function wireOverviewChart(root, id, st) {
 function overviewHtml(id, node) {
   const st = node.structure;
   const e = escapeHtml;
-  let h = ovChartHtml(id, st);
+  let h = ovChartHtml(id, st) || ovEmptyHtml(id, node);
   if (st.factors.length) {
     h += `<div class="rel-group"><div class="rel-label">Factors</div>` + st.factors.map(f => `<div class="ov-fac" data-fac="${e(f.id)}">
       <div class="ov-fac-head">${chipHtml({ id: f.id, type: "factor", label: f.label, title: f.label })}<small>${f.levels.length} level${f.levels.length === 1 ? "" : "s"}</small>
@@ -4375,7 +4420,7 @@ function renderNodeDetail(focusNode, { local } = { local: false }) {
     // chips), so ctrl+click here can pull one member back out of an
     // "all members" selection, same as anywhere else.
     html += `<div class="rel-group"><div class="rel-label">Members</div><div class="rowlist" id="detailMembers"></div></div>`;
-  } else if (node && node.relations && node.relations.length) {
+  } else if (node && node.relations && (node.relations.length || (node.structure && !unlinking))) { // an empty experiment still has its page (Overview points to Set up)
     if (unlinking) {
       // Delete was blocked by real relations: instead of a dead-end "Failed to delete"
       // toast, offer to remove them here — per item, or all at once — so Delete becomes
@@ -4428,6 +4473,7 @@ function renderNodeDetail(focusNode, { local } = { local: false }) {
   els.detailBody.innerHTML = html;
   wireTypeInfo(els.detailBody);
   wireOverviewChart(els.detailBody, focusNode.id, NODE_DETAIL[focusNode.id]?.structure);
+  if (NODE_DETAIL[focusNode.id]) wireOverviewEmpty(els.detailBody, focusNode.id, NODE_DETAIL[focusNode.id]);
   els.detailBody.querySelectorAll(".chip-drop").forEach(b => b.addEventListener("click", ev => { ev.stopPropagation(); setPicks(focusNode.id, picksOf(focusNode.id).filter(p => !sameId(p, b.dataset.drop))); renderDetail(); }));
   els.detailBody.querySelector(".var-clear")?.addEventListener("click", () => { setPicks(focusNode.id, []); renderDetail(); });
   els.detailBody.querySelectorAll("[data-dtab]").forEach(b => b.addEventListener("click", () => { if (detailTab[focusNode.id] === b.dataset.dtab) return; detailTab[focusNode.id] = b.dataset.dtab; renderDetail(); pushUiState(); }));
