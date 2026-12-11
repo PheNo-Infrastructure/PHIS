@@ -744,7 +744,8 @@ async function loadScanGrid(at, experiment, owner = null) {
     const s = scans[pic.dataset.i], t = s.tops[pic.dataset.t];
     const plantPage = () => { scanWanted = s.scan; openFromPhis("scientific_object", t.plant).catch(() => showToast("That plant could not be opened.", 6000)); };
     if (!t.view) return plantPage(); // no 3D copy of it: its page says why
-    fullscreenScan(null, { series: plantSeries(scans, t.plant, s.scan, experiment), button: ["Plant page", plantPage] });
+    // A plain click shows just this scan; the plant's timelapse (a slider over all its dates) is Show growth's.
+    fullscreenScan(() => fetchView(t.view), { caption: `${t.name} · ${new Date(s.date).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}`, button: ["Plant page", plantPage] });
   };
 }
 

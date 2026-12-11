@@ -868,7 +868,8 @@ label[data-tip]:hover::after { content: attr(data-tip); position: absolute; left
 .g-pager button.on { background: color-mix(in srgb, var(--accent) 22%, transparent); border-color: var(--accent); font-weight: 600; }
 .ov-chart-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 12.5px; color: var(--ink-faint); }
 .ov-dd { position: relative; display: inline-block; }
-.ov-dd-btn { font: inherit; font-size: 12.5px; max-width: 280px; text-align: left; color: var(--ink); background: var(--surface); border: 1px solid var(--border); border-radius: 4px; padding: 2px 8px; cursor: pointer; }
+.ov-dd-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ov-dd-btn { display: inline-flex; align-items: center; gap: 6px; font: inherit; font-size: 12.5px; max-width: min(440px, 80vw); text-align: left; color: var(--ink); background: var(--surface); border: 1px solid var(--border); border-radius: 4px; padding: 2px 8px; cursor: pointer; }
 .ov-dd-btn:focus-visible, .ov-dd-btn[aria-expanded="true"] { border-color: var(--accent); outline: none; box-shadow: 0 0 0 2px var(--accent-soft); }
 .ov-caret { color: var(--ink-faint); font-size: 10px; }
 .ov-menu { position: absolute; left: 0; top: 100%; z-index: 30; min-width: 100%; max-height: 50vh; overflow: auto; margin-top: 2px; padding: 3px 0; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 4px 14px rgba(0, 0, 0, .18); }
@@ -3295,7 +3296,8 @@ function ovEntries(st) {
   const singles = left.filter(v => !folded.has(v.id)).map(v => ({ key: v.id, label: v.label, members: [{ id: v.id, label: v.label }] }));
   return [...singles, ...groups].sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true, sensitivity: "base" }));
 }
-const ovFactor = st => st.factors.find(f => f.levels.some(l => l.plants.length));
+// The factor the chart groups by; with none that has plants, every object is one group (a single line).
+const ovFactor = st => st.factors.find(f => f.levels.some(l => l.plants.length)) ?? (objectCount(st) ? { id: "#all", label: "All objects", pseudo: true } : undefined);
 function ovPick(id, st) {
   const entries = ovEntries(st);
   if (!entries.length) return null;
@@ -3308,14 +3310,34 @@ function ovPick(id, st) {
   const entry = entries.find(x => x.key === c.key);
   return { entries, entry, member: entry.members.find(m => m.id === c.member) ?? entry.members[0] };
 }
+// A variable measured on one day only has no line to draw: each level's values are drawn as a curve of how many plants fall in each range,
+// all on one value axis so the levels can be compared. The legend switches levels like the line chart's.
+function ovHistogramHtml(row, data, hidden) {
+  const e = escapeHtml, unit = data.variable.unit ? " " + e(unitText(data.variable.unit)) : "";
+  const series = row.charts.map(ch => ({
+    ch, color: colorVar(ch.colorIndex), sk: `${row.label}|${ch.key}`,
+    vals: ch.plantIds.map(pid => data.plants.find(p => sameId(p.id, pid))).filter(Boolean).map(p => p.values[0]?.v).filter(v => typeof v === "number" && Number.isFinite(v)),
+  })).map(s => ({ ...s, off: hidden.has(s.sk) }));
+  const all = series.flatMap(s => s.vals);
+  if (!all.length) return `<div class="g-empty">no values for ${e(data.variable.name)}</div>`;
+  const lo = Math.min(...all), hi = Math.max(...all), bins = 12, width = hi === lo ? 1 : (hi - lo) / bins;
+  const counts = s => { const c = new Array(bins).fill(0); s.vals.forEach(v => { c[Math.min(bins - 1, Math.floor((v - lo) / width))]++; }); return c; };
+  const live = series.filter(s => s.vals.length && !s.off), top = Math.max(1, ...live.flatMap(counts)), slots = bins + 2, step = 96 / slots;
+  const xy = c => [0, ...c, 0].map((n, k) => `${(2 + (k + 0.5) * step).toFixed(2)},${(88 - 76 * n / top).toFixed(2)}`).join(" ");
+  const legend = `<div class="g-leg-row">${series.map(s => `<button class="g-leg${s.off ? " off" : ""}" data-sk="${e(s.sk)}"><i style="background:${s.color}"></i>${e(s.ch.title)}${s.vals.length ? "" : " (no values)"}</button>`).join("")}</div>`;
+  const svg = live.map(s => `<polygon class="g-band" fill="${s.color}" points="${xy(counts(s))}"/><polyline class="g-mean" stroke="${s.color}" points="${xy(counts(s))}"/>`).join("");
+  return `<div class="g-row"><div class="g-row-label">${e(row.label)}</div><div class="g-row-charts"><div class="g-chart overlay">${legend}
+    <div class="g-plot"><svg viewBox="0 0 100 100" preserveAspectRatio="none">${svg}</svg><span class="g-yh">${top} plants</span></div>
+    <div class="g-xa"><span>${sig4(lo)}${unit}</span><span>${sig4(hi)}${unit}</span></div></div></div></div>`;
+}
 // The variable box and, for a family, the band box: buttons that open a list. The arrow keys step through the list and the chart
 // follows at once (a native <select> would wait for Enter), so the owner can scan the variables with a finger on the key.
 function ovHeadHtml(id, st) {
   const f = ovFactor(st), p = f && ovPick(id, st);
   if (!p) return "";
   const e = escapeHtml;
-  const why = ovChoice[id].pre ? `Chosen for you: of every variable, the one whose values differ most between the ${f.label} levels on the last scan. Pick any other. Up and Down step through the variables.` : `Mean per ${f.label} level, with its spread. Up and Down step through the variables.`;
-  const dd = (cls, label, title) => `<span class="ov-dd"><button type="button" class="ov-dd-btn ${cls}" aria-haspopup="listbox" aria-expanded="false" title="${e(title)}">${e(label)} <span class="ov-caret">▾</span></button><div class="ov-menu" role="listbox" hidden></div></span>`;
+  const why = ovChoice[id].pre ? `Chosen for you: of every variable, the one whose values differ most between the ${f.label} levels on the last scan. Pick any other. Up and Down step through the variables.` : f.pseudo ? "Mean over all the objects, with its spread. Up and Down step through the variables." : `Mean per ${f.label} level, with its spread. Up and Down step through the variables.`;
+  const dd = (cls, label, title) => `<span class="ov-dd"><button type="button" class="ov-dd-btn ${cls}" aria-haspopup="listbox" aria-expanded="false" title="${e(title)}"><span class="ov-dd-label">${e(label)}</span><span class="ov-caret">▾</span></button><div class="ov-menu" role="listbox" hidden></div></span>`;
   return dd("ov-var", p.entry.label, why) + (p.entry.members.length > 1 ? ` band ${dd("ov-band", p.member.label, "Average first, then the ranges. Up and Down step through them.")}` : "");
 }
 function ovChartHtml(id, st) {
@@ -3425,10 +3447,13 @@ function wireOverviewChart(root, id, st) {
         return;
       }
       firstDraw = false;
-      const found = arrangeCharts([{ id: f.id, type: "factor" }], st).rows.find(r => r.label === f.label);
+      const found = f.pseudo
+        ? { label: f.label, kind: "factor", charts: [{ key: "#all", title: "All objects", sub: `${objectCount(st)} objects`, kind: "level", plantIds: allObjects(st).map(x => x.id), emphasis: [], colorIndex: 0 }] }
+        : arrangeCharts([{ id: f.id, type: "factor" }], st).rows.find(r => r.label === f.label);
       const row = { ...found, charts: found.charts.filter(c => c.plantIds.length) };
       const paint = () => { // the axis follows the levels shown, so a level alone fills the chart
         const hidden = new Set([...off].map(k => `${row.label}|${k}`));
+        if (data.columns.length === 1) { body.innerHTML = ovHistogramHtml(row, data, hidden); return; }
         body.innerHTML = overlayRowHtml(row, data, null, { stats: true, sharedY: false, plainAxis: true, hiddenSeries: hidden });
         body.querySelectorAll(".g-chart.overlay .g-plot").forEach(plot => wireOverlayRow(plot, row, data, hidden, [], true));
       };

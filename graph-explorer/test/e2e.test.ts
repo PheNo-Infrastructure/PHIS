@@ -3481,7 +3481,10 @@ test("e2e: a plant's 3D view in full screen is a timelapse: a date slider over a
     await page.click('.row[data-id="cat-datafiles"] .row-open');
     await page.click('.row[data-id="cat-datafiles/exp-1"] .row-open');
     await page.locator("#detailBody .scan-grid").waitFor();
-    await page.locator("#detailBody .scan-grid tbody tr").nth(1).locator("img").click(); // 2 Jan (newest first)
+    // The timelapse belongs to Show growth (a plain click on a grid picture opens just that scan, see the next test).
+    await page.evaluate(() => { selection.set("so-1", { id: "so-1", type: "scientific_object", label: "B1-C1" }); renderActionbar(); });
+    await page.locator("#showGrowthBtn").click();
+    await page.locator("#growthStrip .growth-pic").nth(1).click(); // 2 Jan (the strip runs oldest first)
     const fs = page.locator(".scan-fs"), cap = fs.locator(".scan-fs-cap"), slider = fs.locator(".scan-fs-series input[type=range]");
     await cap.filter({ hasText: "4 points" }).waitFor();
     assert.match(await cap.innerText(), /^B1-C1 · 2 Jan 2026/);
@@ -6878,5 +6881,67 @@ test("e2e: the About block labels the URI, lets it be selected with the mouse an
     await page.locator(".about .uri-copy").click();
     await page.locator("#toast.show", { hasText: "URI copied" }).waitFor();
     assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "exp-1");
+  });
+});
+
+test("e2e: an experiment with values but no factor charts every object as one line", async () => {
+  await withTwoVariables(async () => {
+    await withServerAndBrowser(async (base, page) => {
+      await routeOverview(page);
+      const noFactor = { ...STRUCT, factors: [], other: [1, 2, 3].map((n) => ({ id: `so-p${n}`, label: `PB00${n}` })) };
+      await openStructuredExperiment(page, base, null, noFactor);
+      await page.locator(".ov-chart .g-plot polyline.g-mean").first().waitFor();
+      assert.equal(await page.locator(".ov-chart .g-plot polyline.g-mean").count(), 1, "one line for all the objects");
+      assert.deepEqual(await page.locator(".ov-chart .g-leg").allInnerTexts(), ["All objects"]);
+      await page.locator(".ov-chart .ov-var").focus();
+      await page.keyboard.press("ArrowDown");
+      await page.locator(".ov-chart .ov-var", { hasText: "Plant Height" }).waitFor();
+      assert.equal(await page.locator(".ov-chart .g-plot polyline.g-mean").count(), 1);
+    });
+  });
+});
+
+test("e2e: a variable measured on one day only is drawn as a curve of values per level on one axis, and the legend still switches levels", async () => {
+  await withTwoVariables(async () => {
+    await withServerAndBrowser(async (base, page) => {
+      await page.route("**/api/experiment-overview*", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({
+        variable: { id: "var-2", name: "NDVI", unit: "" }, columns: [{ key: "2025-10-22", times: ["10:00"] }],
+        plants: [1, 2, 3].map((n) => ({ id: `so-p${n}`, values: [{ v: n * 10, at: "10:00" }] })),
+      }) }));
+      await openStructuredExperiment(page, base, null);
+      const curves = page.locator(".ov-chart .g-plot polyline.g-mean");
+      await curves.first().waitFor();
+      assert.equal(await curves.count(), 2, "a curve per GroupID level");
+      assert.match(await page.locator(".ov-chart .g-xa").innerText(), /10[\s\S]*30/, "one value axis, lowest to highest over every level");
+      await page.locator(".ov-chart .g-leg").first().click();
+      assert.equal(await curves.count(), 1, "a level switched off");
+    });
+  });
+});
+
+test("e2e: a plain click on a scan grid picture opens just that scan in full screen, with no date slider (the timelapse is Show growth's)", async () => {
+  await withServerAndBrowser(async (base, page) => {
+    const json = (body: unknown) => ({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+    const view = (n: number) => { const b = Buffer.alloc(n * 16); for (let i = 0; i < n; i++) b.writeFloatLE(i * 10, i * 16 + 8); return b; };
+    await page.route("**/api/datafiles*", (r) => r.fulfill(json(new URL(r.request().url()).searchParams.get("experiment") ? [] : [{ id: "cat-datafiles/exp-1", type: "category", label: "Exp one", hint: "9 files" }])));
+    const scan = (d: number) => ({ scan: d + "_a", scanned: "so-b1", name: "Block 1", date: `2026-01-0${d}T10:00:00Z`, tops: [{ plant: "so-1", name: "B1-C1", id: "t" + d, view: "v" + d }] });
+    await page.route("**/api/scans/grid*", (r) => r.fulfill(json({ scans: [scan(1), scan(2), scan(3)] })));
+    const views: string[] = [];
+    await page.route("**/api/scans/content*", (r) => { const id = new URL(r.request().url()).searchParams.get("id")!; if (id.startsWith("v")) views.push(id); return id.startsWith("v")
+      ? r.fulfill({ status: 200, contentType: "application/octet-stream", body: view(2 * Number(id.slice(1))) }) : r.fulfill({ status: 200, contentType: "image/png", body: png }); });
+    await page.goto(base + "/#browse");
+    await idle(page);
+    await page.click('.row[data-id="cat-data"] .row-open');
+    await page.click('.row[data-id="cat-datafiles"] .row-open');
+    await page.click('.row[data-id="cat-datafiles/exp-1"] .row-open');
+    await page.locator("#detailBody .scan-grid").waitFor();
+    await page.locator("#detailBody .scan-grid tbody tr").nth(1).locator("img").click(); // 2 Jan (newest first)
+    const fs = page.locator(".scan-fs"), cap = fs.locator(".scan-fs-cap");
+    await cap.filter({ hasText: "4 points" }).waitFor();
+    assert.match(await cap.innerText(), /^B1-C1 · 2 Jan 2026/);
+    assert.equal(await fs.locator(".scan-fs-series").count(), 0, "no date slider: it is one scan");
+    assert.deepEqual(views, ["v2"], "only that scan is read");
+    await fs.getByRole("button", { name: "Plant page" }).waitFor();
   });
 });
