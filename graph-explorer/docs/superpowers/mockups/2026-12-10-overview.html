@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><style>
+body { font: 13px system-ui, sans-serif; background: #f6f8ec; color: #1f3318; margin: 0; padding: 20px; }
+.cols { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+.pane { background: #eff3dd; border: 1px solid #d6ddb8; border-radius: 8px; padding: 18px; }
+h1 { font-size: 15px; margin: 0 0 10px; color: #55663f; text-transform: uppercase; letter-spacing: .06em; }
+.title { font-size: 19px; font-weight: 700; margin: 4px 0 6px; }
+.type { font: 11px monospace; color: #8a6a1a; }
+.acts { color: #55663f; font-size: 12px; margin-bottom: 14px; } .acts span { margin-right: 18px; }
+.tabs { border-bottom: 1px solid #d6ddb8; margin-bottom: 14px; } .tabs span { display: inline-block; padding: 6px 10px; } .tabs .on { border-bottom: 2px solid #2f6b1c; font-weight: 600; }
+.tabs small { color: #8a9a70; }
+.lbl { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: #55663f; margin: 14px 0 6px; }
+.box { border: 1px solid #d6ddb8; border-radius: 6px; padding: 8px; }
+.chip { display: inline-block; border: 1px solid #c9d1a6; border-radius: 99px; padding: 3px 10px; margin: 2px; background: #f7f9ee; white-space: nowrap; }
+.chip i { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #7a4f9a; margin-right: 6px; vertical-align: middle; }
+.cut { max-width: 120px; overflow: hidden; text-overflow: clip; vertical-align: middle; }
+.bar { border: 1px solid #d6ddb8; border-radius: 99px; text-align: center; padding: 2px; margin: 8px 0; font-size: 12px; }
+.btn { display: inline-block; border-radius: 6px; padding: 5px 10px; background: #2f6b1c; color: #fff; font-weight: 600; font-size: 12px; margin-right: 6px; }
+.btn.ghost { background: none; color: #2f6b1c; border: 1px solid #9fb67f; }
+.facts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.fact { background: #f7f9ee; border: 1px solid #d6ddb8; border-radius: 6px; padding: 8px 10px; }
+.fact b { display: block; font-size: 18px; } .fact span { color: #55663f; font-size: 11px; }
+.lv { display: grid; grid-template-columns: 1fr auto; gap: 2px 16px; max-width: 420px; }
+.lv div:nth-child(even) { color: #55663f; text-align: right; }
+.fold { color: #55663f; margin-top: 14px; } .note { color: #6b7a52; font-size: 12px; margin-top: 18px; border-top: 1px dashed #c9d1a6; padding-top: 10px; }
+.new { outline: 2px dashed #c98a1a; outline-offset: 3px; }
+</style></head><body>
+<div class="cols">
+<div class="pane"><h1>Now</h1>
+  <div class="type">● experiment</div><div class="title">test 6</div>
+  <div class="acts"><span>Show in graph</span><span>Rename</span><span>Unlink…</span><span>Delete…</span></div>
+  <div class="tabs"><span class="on">Overview</span><span>Variables <small>7</small></span><span>Plants <small>24</small></span><span>Factors <small>1</small></span><span>Species <small>1</small></span><span>Data files</span></div>
+  <div class="lbl">Factors</div>
+  <div class="box"><span class="chip"><i></i>Treatment</span> <small>6 levels</small> <span class="chip">Pick plants ›</span><br>
+    <span class="chip"><i></i>Treatment: 15C · 10</span> <span class="chip"><i></i>Treatment: 18C · 10</span> <span class="chip cut"><i></i>Treatment: cyano ferti</span> <span class="chip cut"><i></i>Treatment: standard fe</span> <span class="chip cut"><i></i>Treatment: standard fe</span> <span class="chip"><i></i>Treatment: water</span></div>
+  <div class="lbl">Variables ?</div>
+  <div class="box">7 variables measured here <span class="btn">Choose variables</span></div>
+  <div class="bar">Chart all objects ›</div><div class="bar">Show all 7 ›</div>
+  <div class="fold">▸ About</div>
+  <div class="note">What reads as clutter: the factor name repeated on every level and cut off; two full-width bars that look like dividers; nothing says when it ran, how much data it has, or what was measured last. The rest of the pane is empty.</div>
+</div>
+<div class="pane"><h1>Proposed</h1>
+  <div class="type">● experiment</div><div class="title">test 6</div>
+  <div class="acts"><span>Show in graph</span><span>Rename</span><span>Unlink…</span><span>Delete…</span></div>
+  <div class="tabs"><span class="on">Overview</span><span>Variables <small>7</small></span><span>Plants <small>24</small></span><span>Factors <small>1</small></span><span>Species <small>1</small></span><span>Data files <small>12 scans</small></span></div>
+  <div class="facts new">
+    <div class="fact"><b>2 Jan – 14 Feb</b><span>2026 · 6 weeks</span></div>
+    <div class="fact"><b>24</b><span>plants in 3 blocks</span></div>
+    <div class="fact"><b>7 · 1,240</b><span>variables · values</span></div>
+    <div class="fact"><b>12</b><span>3D scans, last 14 Feb</span></div>
+  </div>
+  <div class="lbl">Start here</div>
+  <div class="new"><span class="btn">Chart all objects</span><span class="btn ghost">Choose variables (7)</span><span class="btn ghost">Show growth</span><span class="btn ghost">Pick plants by Treatment</span></div>
+  <div class="lbl">Treatment <small style="text-transform:none;letter-spacing:0">· 6 levels</small></div>
+  <div class="lv new"><div>15C</div><div>10 plants ›</div><div>18C</div><div>10 plants ›</div><div>cyano fertiliser</div><div>— ›</div><div>standard fertiliser A</div><div>— ›</div><div>standard fertiliser B</div><div>— ›</div><div>water</div><div>— ›</div></div>
+  <div class="fold">▸ About (dates, objective, projects, organizations, persons)</div>
+  <div class="note">Changes, all on the Overview only: (1) four facts at the top, each a link to its tab; (2) one "Start here" row of actions instead of buttons spread over boxes; (3) a factor's levels as a short list without the repeated name, never cut off; with more than one factor, each is one line (name · n levels ›) and the levels move to the Factors tab; (4) About stays folded. Dashed outlines = new. Nothing is removed: every control on the left is still here.</div>
+</div>
+</div>
+</body></html>
