@@ -14,7 +14,7 @@ spec:
     spec:
       containers:
         - name: graph-explorer
-          image: phisacr.azurecr.io/graph-explorer:579f3569d72db3535086a7452318927e8c35a715 # a pinned commit, never latest
+          image: phisacr.azurecr.io/graph-explorer:8babb1401fa0ec4ae8458028e2aae677addb3f74 # a pinned commit, never latest
           ports:
             - containerPort: 4000
           env:
