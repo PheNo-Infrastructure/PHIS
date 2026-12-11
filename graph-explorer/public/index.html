@@ -689,6 +689,13 @@ body.own-login .phis-link { display: inline; }
   word-break: break-all;
 }
 .node-visibility { font-size: 12px; color: var(--ink-muted); margin-top: 4px; }
+.node-uri-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.node-uri-label { font-size: 11.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--ink-faint); }
+.node-uri.selectable { user-select: text; cursor: text; }
+.uri-copy { padding: 0 8px; align-self: center; }
+.about-id { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
+.about-id .node-visibility { margin-top: 0; }
+.about .rel-group + .rel-group { margin-top: 14px; }
 .node-facts { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--ink-muted); margin-top: 6px; }
 .node-facts b { font-weight: 600; color: var(--ink); margin-right: 4px; }
 
@@ -860,7 +867,14 @@ label[data-tip]:hover::after { content: attr(data-tip); position: absolute; left
 .g-pager button:disabled { opacity: .4; cursor: default; }
 .g-pager button.on { background: color-mix(in srgb, var(--accent) 22%, transparent); border-color: var(--accent); font-weight: 600; }
 .ov-chart-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 12.5px; color: var(--ink-faint); }
-.ov-sel { font: inherit; font-size: 12.5px; max-width: 260px; }
+.ov-dd { position: relative; display: inline-block; }
+.ov-dd-btn { font: inherit; font-size: 12.5px; max-width: 280px; text-align: left; color: var(--ink); background: var(--surface); border: 1px solid var(--border); border-radius: 4px; padding: 2px 8px; cursor: pointer; }
+.ov-dd-btn:focus-visible, .ov-dd-btn[aria-expanded="true"] { border-color: var(--accent); outline: none; box-shadow: 0 0 0 2px var(--accent-soft); }
+.ov-caret { color: var(--ink-faint); font-size: 10px; }
+.ov-menu { position: absolute; left: 0; top: 100%; z-index: 30; min-width: 100%; max-height: 50vh; overflow: auto; margin-top: 2px; padding: 3px 0; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 4px 14px rgba(0, 0, 0, .18); }
+.ov-opt { padding: 2px 10px; font-size: 12.5px; white-space: nowrap; cursor: pointer; }
+.ov-opt:hover { background: var(--accent-soft); }
+.ov-opt.cur { background: var(--accent-soft); font-weight: 600; }
 .ov-chart .g-row { grid-template-columns: 1fr; margin-bottom: 0; }
 .ov-chart .g-row-label { display: none; }
 .ov-chart .g-plot { height: 190px; }
@@ -3142,8 +3156,23 @@ const plantIdsOf = st => new Set(st.factors.flatMap(f => f.levels.flatMap(l => l
 let aboutOpen = false; // kept across the redraws that picking something causes
 document.addEventListener("toggle", ev => { if (ev.target.matches?.("details.about")) aboutOpen = ev.target.open; }, true);
 const aboutHtml = inner => inner ? `<details class="about"${aboutOpen ? " open" : ""}><summary>About</summary>${inner}</details>` : "";
-const identityHtml = node => `<div class="node-uri">${escapeHtml(node.uri)}</div>`
-  + ("isPublic" in node ? `<div class="node-visibility">${node.isPublic ? "Public: every PHIS user can see it." : "Private: in PHIS, only admins and the people it's shared with see it."}</div>` : "");
+// The URI (PHIS's own name for the id) can be selected with the mouse, and a Copy button puts it on the clipboard. (The page's selection
+// code cancels the mouse on plain text, so the text carries .selectable, which it leaves alone.)
+const uriHtml = uri => `<div class="node-uri-row"><span class="node-uri-label">URI</span><span class="node-uri selectable">${escapeHtml(uri)}</span><button type="button" class="btn ghost small uri-copy" data-uri="${escapeHtml(uri)}" title="Copy the URI">Copy</button></div>`;
+document.addEventListener("click", async ev => {
+  const b = ev.target.closest(".uri-copy");
+  if (!b) return;
+  try { await navigator.clipboard.writeText(b.dataset.uri); showToast("URI copied"); }
+  catch { // no clipboard permission: the old way
+    const t = Object.assign(document.createElement("textarea"), { value: b.dataset.uri });
+    document.body.appendChild(t); t.select();
+    const ok = document.execCommand("copy");
+    t.remove();
+    showToast(ok ? "URI copied" : "Could not copy: select it instead");
+  }
+});
+const identityHtml = node => `<div class="about-id">${uriHtml(node.uri)}`
+  + ("isPublic" in node ? `<div class="node-visibility">${node.isPublic ? "Public: every PHIS user can see it." : "Private: in PHIS, only admins and the people it's shared with see it."}</div>` : "") + `</div>`;
 // The variables chosen for an experiment (ids of variables and of distribution groups), kept in this browser, per experiment:
 // the experiment's page and every object page of it show them.
 const PICKS_KEY = "measPicksBy";
@@ -3242,6 +3271,7 @@ const experimentPickerItems = st => {
 // (its Average first, then its ranges in order). Drawn with the grid's own overlay chart.
 const ovChoice = {}; // experiment -> { key, member, auto (nobody chose yet), pre (the scored start) }
 const ovHidden = {}; // experiment -> the factor levels switched off in the chart's legend
+let ovAway = null; // the document listener that closes the chart's open list on an outside press
 const OVEFFECT = {}; // experiment -> promise of /api/experiment-effect's scores
 function ovEntries(st) {
   const stem = d => d.label.replace(/\s*distribution$/i, "");
@@ -3278,14 +3308,21 @@ function ovPick(id, st) {
   const entry = entries.find(x => x.key === c.key);
   return { entries, entry, member: entry.members.find(m => m.id === c.member) ?? entry.members[0] };
 }
-function ovChartHtml(id, st) {
+// The variable box and, for a family, the band box: buttons that open a list. The arrow keys step through the list and the chart
+// follows at once (a native <select> would wait for Enter), so the owner can scan the variables with a finger on the key.
+function ovHeadHtml(id, st) {
   const f = ovFactor(st), p = f && ovPick(id, st);
   if (!p) return "";
   const e = escapeHtml;
-  const why = ovChoice[id].pre ? `Chosen for you: of every variable, the one whose values differ most between the ${f.label} levels on the last scan. Pick any other.` : "Mean per " + f.label + " level, with its spread";
-  const sel = (cls, opts, cur) => `<select class="ov-sel ${cls}" title="${e(why)}">${opts.map(o => `<option value="${e(o.id)}"${o.id === cur ? " selected" : ""}>${e(o.label)}</option>`).join("")}</select>`;
+  const why = ovChoice[id].pre ? `Chosen for you: of every variable, the one whose values differ most between the ${f.label} levels on the last scan. Pick any other. Up and Down step through the variables.` : `Mean per ${f.label} level, with its spread. Up and Down step through the variables.`;
+  const dd = (cls, label, title) => `<span class="ov-dd"><button type="button" class="ov-dd-btn ${cls}" aria-haspopup="listbox" aria-expanded="false" title="${e(title)}">${e(label)} <span class="ov-caret">▾</span></button><div class="ov-menu" role="listbox" hidden></div></span>`;
+  return dd("ov-var", p.entry.label, why) + (p.entry.members.length > 1 ? ` band ${dd("ov-band", p.member.label, "Average first, then the ranges. Up and Down step through them.")}` : "");
+}
+function ovChartHtml(id, st) {
+  const f = ovFactor(st), p = f && ovPick(id, st);
+  if (!p) return "";
   return `<div class="rel-group ov-chart"><div class="rel-label">At a glance</div>
-    <div class="ov-chart-head">${sel("ov-var", p.entries.map(x => ({ id: x.key, label: x.label })), p.entry.key)}${p.entry.members.length > 1 ? ` band ${sel("ov-band", p.entry.members, p.member.id)}` : ""}</div>
+    <div class="ov-chart-head">${ovHeadHtml(id, st)}</div>
     <div class="ov-chart-body">Loading…</div></div>`;
 }
 // A click on the chart opens the chart grid for that variable across every object (a chart per level, plants and statistics).
@@ -3297,10 +3334,72 @@ function openOverviewGrid(id, st, member) {
   openChartGrid();
 }
 function wireOverviewChart(root, id, st) {
-  const host = root.querySelector(".ov-chart"), f = st && ovFactor(st), p = f && ovPick(id, st);
-  if (!host || !p) return;
-  host.querySelector(".ov-var").addEventListener("change", ev => { ovChoice[id] = { key: ev.target.value, member: p.entries.find(x => x.key === ev.target.value).members[0].id }; renderDetail(); });
-  host.querySelector(".ov-band")?.addEventListener("change", ev => { ovChoice[id] = { key: ovChoice[id].key, member: ev.target.value }; renderDetail(); });
+  const host = root.querySelector(".ov-chart"), f = st && ovFactor(st);
+  if (!host || !f || !ovPick(id, st)) return;
+  const body = host.querySelector(".ov-chart-body"), head = host.querySelector(".ov-chart-head"), e = escapeHtml;
+  const off = (ovHidden[id] ??= new Set()); // the levels switched off, kept while the variable changes
+  let seq = 0, firstDraw = true, openKind = null;
+  const kinds = { var: ".ov-var", band: ".ov-band" };
+  const options = kind => { const p = ovPick(id, st); return kind === "var" ? p.entries.map(x => ({ id: x.key, label: x.label })) : p.entry.members; };
+  const current = kind => { const p = ovPick(id, st); return kind === "var" ? p.entry.key : p.member.id; };
+
+  const closeMenu = () => { openKind = null; head.querySelectorAll(".ov-menu").forEach(m => { m.hidden = true; }); head.querySelectorAll(".ov-dd-btn").forEach(b => b.setAttribute("aria-expanded", "false")); };
+  const showMenu = kind => {
+    closeMenu();
+    const btn = head.querySelector(kinds[kind]), menu = btn?.parentElement.querySelector(".ov-menu");
+    if (!menu) return;
+    openKind = kind;
+    menu.innerHTML = options(kind).map(o => `<div class="ov-opt${o.id === current(kind) ? " cur" : ""}" role="option" data-id="${e(o.id)}">${e(o.label)}</div>`).join("");
+    menu.hidden = false;
+    btn.setAttribute("aria-expanded", "true");
+    menu.querySelector(".cur")?.scrollIntoView({ block: "nearest" });
+  };
+  // The head is drawn again when the choice changes (labels, the band box); the key that was in use keeps the focus and its list stays open.
+  const redrawHead = () => {
+    const had = document.activeElement?.closest?.(".ov-chart-head") ? ["var", "band"].find(k => document.activeElement.matches(kinds[k])) : null, wasOpen = openKind;
+    head.innerHTML = ovHeadHtml(id, st);
+    if (wasOpen && head.querySelector(kinds[wasOpen])) showMenu(wasOpen); else openKind = null;
+    if (had) (head.querySelector(kinds[had]) ?? head.querySelector(kinds.var))?.focus();
+  };
+  const choose = (kind, optId) => {
+    const p = ovPick(id, st);
+    ovChoice[id] = kind === "var" ? { key: optId, member: p.entries.find(x => x.key === optId).members[0].id } : { key: p.entry.key, member: optId };
+    redrawHead();
+    draw();
+  };
+  const step = (kind, to) => { // to: -1 / +1 for the neighbour, "first" / "last"
+    const opts = options(kind), i = opts.findIndex(o => o.id === current(kind));
+    const next = to === "first" ? opts[0] : to === "last" ? opts.at(-1) : opts[Math.max(0, Math.min(opts.length - 1, i + to))];
+    if (next && next.id !== current(kind)) choose(kind, next.id);
+  };
+
+  head.addEventListener("click", ev => {
+    const opt = ev.target.closest(".ov-opt");
+    if (opt) { const kind = opt.closest(".ov-dd").querySelector(".ov-dd-btn").classList.contains("ov-var") ? "var" : "band"; closeMenu(); choose(kind, opt.dataset.id); head.querySelector(kinds[kind])?.focus(); return; }
+    const btn = ev.target.closest(".ov-dd-btn");
+    if (!btn) return;
+    const kind = btn.classList.contains("ov-var") ? "var" : "band";
+    if (openKind === kind) closeMenu(); else showMenu(kind);
+  });
+  head.addEventListener("mousedown", ev => { if (ev.target.closest(".ov-menu")) ev.preventDefault(); }); // the list keeps the focus on its button
+  head.addEventListener("keydown", ev => {
+    const btn = ev.target.closest(".ov-dd-btn");
+    if (!btn) return;
+    const kind = btn.classList.contains("ov-var") ? "var" : "band";
+    const to = { ArrowDown: 1, ArrowUp: -1, Home: "first", End: "last" }[ev.key];
+    if (to != null) { ev.preventDefault(); step(kind, to); }
+    else if (ev.key === "Escape" && openKind) { ev.preventDefault(); ev.stopPropagation(); closeMenu(); }
+  });
+  head.addEventListener("focusout", ev => { if (!ev.relatedTarget || !head.contains(ev.relatedTarget)) closeMenu(); });
+  // A press anywhere else closes the list. (Focus leaving is not enough: the page's selection code cancels the mousedown's default,
+  // so a click on empty space never moves the focus.) One listener at a time; it goes when this chart does.
+  if (ovAway) document.removeEventListener("mousedown", ovAway, true);
+  ovAway = ev => {
+    if (!host.isConnected) { document.removeEventListener("mousedown", ovAway, true); return; }
+    if (openKind && !ev.target.closest(".ov-dd")) closeMenu();
+  };
+  document.addEventListener("mousedown", ovAway, true);
+
   // Not chosen by the owner or by hand yet: once every variable is scored, start on the one that differs most between the levels.
   if (ovChoice[id].auto) {
     (OVEFFECT[id] ??= fetch(`api/experiment-effect?experiment=${encodeURIComponent(id)}`).then(r => r.ok ? r.json() : Promise.reject(new Error(String(r.status)))).then(d => d.scores).catch(() => { delete OVEFFECT[id]; return null; }))
@@ -3308,38 +3407,50 @@ function wireOverviewChart(root, id, st) {
         const c = ovChoice[id];
         if (!scores || !c?.auto || !host.isConnected) return;
         let best = null;
-        p.entries.forEach(x => x.members.forEach(m => { const s = scores[m.id]; if (s != null && (!best || s > best.s)) best = { s, key: x.key, member: m.id }; }));
+        ovPick(id, st).entries.forEach(x => x.members.forEach(m => { const s = scores[m.id]; if (s != null && (!best || s > best.s)) best = { s, key: x.key, member: m.id }; }));
         ovChoice[id] = { key: best?.key ?? c.key, member: best?.member ?? c.member, pre: !!best };
-        if (best && best.member !== c.member) renderDetail();
+        if (best) { redrawHead(); if (best.member !== c.member) draw(); }
       });
   }
-  const body = host.querySelector(".ov-chart-body");
-  loadOverview(id, p.member.id).then(data => {
-    if (!host.isConnected) return;
-    if (!data.columns.length) { host.remove(); return; } // nothing was measured: no chart rather than an empty one
-    const found = arrangeCharts([{ id: f.id, type: "factor" }], st).rows.find(r => r.label === f.label);
-    const row = { ...found, charts: found.charts.filter(c => c.plantIds.length) };
-    const off = (ovHidden[id] ??= new Set()); // the levels switched off, kept while the variable changes
-    const paint = () => { // the axis follows the levels shown, so a level alone fills the chart
-      const hidden = new Set([...off].map(k => `${row.label}|${k}`));
-      body.innerHTML = overlayRowHtml(row, data, null, { stats: true, sharedY: false, plainAxis: true, hiddenSeries: hidden });
-      body.querySelectorAll(".g-chart.overlay .g-plot").forEach(plot => wireOverlayRow(plot, row, data, hidden, [], true));
-    };
-    paint();
-    body.title = "Open this variable in the chart grid";
-    // A legend entry: a click switches that level off or on; Ctrl+click shows only it (again: shows all).
-    body.onclick = ev => {
-      const leg = ev.target.closest(".g-leg");
-      if (!leg) { openOverviewGrid(id, st, p.member); return; }
-      const key = leg.dataset.sk.slice(row.label.length + 1), all = row.charts.map(c => c.key);
-      if (ev.ctrlKey || ev.metaKey) {
-        const onlyThis = all.every(k => (k === key) === !off.has(k));
-        off.clear();
-        if (!onlyThis) all.filter(k => k !== key).forEach(k => off.add(k));
-      } else if (off.has(key)) off.delete(key); else off.add(key);
+
+  // Draws the chosen variable; a newer choice wins over a slower older one. The neighbours are read in the background so stepping is instant.
+  const draw = () => {
+    const mine = ++seq, p = ovPick(id, st);
+    loadOverview(id, p.member.id).then(data => {
+      if (mine !== seq || !host.isConnected) return;
+      if (!data.columns.length) {
+        if (firstDraw) { host.remove(); return; } // nothing was measured at all: no chart rather than an empty one
+        body.innerHTML = `<div class="g-empty">no values for ${e(data.variable?.name ?? p.member.label)}</div>`;
+        body.onclick = null;
+        return;
+      }
+      firstDraw = false;
+      const found = arrangeCharts([{ id: f.id, type: "factor" }], st).rows.find(r => r.label === f.label);
+      const row = { ...found, charts: found.charts.filter(c => c.plantIds.length) };
+      const paint = () => { // the axis follows the levels shown, so a level alone fills the chart
+        const hidden = new Set([...off].map(k => `${row.label}|${k}`));
+        body.innerHTML = overlayRowHtml(row, data, null, { stats: true, sharedY: false, plainAxis: true, hiddenSeries: hidden });
+        body.querySelectorAll(".g-chart.overlay .g-plot").forEach(plot => wireOverlayRow(plot, row, data, hidden, [], true));
+      };
       paint();
-    };
-  }).catch(err => { if (host.isConnected) body.textContent = `Could not draw this chart: ${err.message}`; });
+      body.title = "Open this variable in the chart grid";
+      // A legend entry: a click switches that level off or on; Ctrl+click shows only it (again: shows all).
+      body.onclick = ev => {
+        const leg = ev.target.closest(".g-leg");
+        if (!leg) { openOverviewGrid(id, st, ovPick(id, st).member); return; }
+        const key = leg.dataset.sk.slice(row.label.length + 1), all = row.charts.map(c => c.key);
+        if (ev.ctrlKey || ev.metaKey) {
+          const onlyThis = all.every(k => (k === key) === !off.has(k));
+          off.clear();
+          if (!onlyThis) all.filter(k => k !== key).forEach(k => off.add(k));
+        } else if (off.has(key)) off.delete(key); else off.add(key);
+        paint();
+      };
+      const entries = ovPick(id, st).entries, at = entries.findIndex(x => x.key === ovPick(id, st).entry.key);
+      [1, -1, 2, -2].forEach(d => { const n = entries[at + d]; if (n) loadOverview(id, n.members[0].id).catch(() => {}); });
+    }).catch(err => { if (mine === seq && host.isConnected) body.textContent = `Could not draw this chart: ${err.message}`; });
+  };
+  draw();
 }
 
 function overviewHtml(id, node) {
@@ -4115,7 +4226,7 @@ function renderNodeDetail(focusNode, { local } = { local: false }) {
         ${canUnlink ? `<button class="btn ghost small" id="unlinkModeBtn">Unlink…</button>` : ""}
         ${canDelete ? `<button class="btn ${deleteRedirects ? "warn" : "ghost"} small" id="deleteNodeBtn">${deleteLabel}</button>` : ""}
       </div>
-      ${node && !tidy ? `<div class="node-uri">${escapeHtml(node.uri)}</div>` : ""}
+      ${node && !tidy ? uriHtml(node.uri) : ""}
       ${node?.facts?.length ? `<div class="node-facts">${node.facts.map(f => `<span><b>${escapeHtml(f.label)}</b> ${escapeHtml(f.value)}</span>`).join("")}</div>` : ""}
       ${node && !tidy && "isPublic" in node ? `<div class="node-visibility">${node.isPublic ? "Public: every PHIS user can see it." : "Private: in PHIS, only admins and the people it's shared with see it."}</div>` : ""}
     </div>

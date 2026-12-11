@@ -6715,9 +6715,16 @@ test("e2e: the Overview chart draws one mean line per level of the first factor,
       await openStructuredExperiment(page, base, null);
       const means = page.locator(".ov-chart .g-plot polyline.g-mean");
       await means.first().waitFor();
-      assert.deepEqual(await page.locator(".ov-chart .ov-var option").allInnerTexts(), ["NDVI", "Plant Height"], "alphabetical");
+      await page.locator(".ov-chart .ov-var").click();
+      assert.deepEqual(await page.locator(".ov-chart .ov-menu .ov-opt").allInnerTexts(), ["NDVI", "Plant Height"], "alphabetical");
+      await page.keyboard.press("Escape");
+      assert.equal(await page.locator(".ov-chart .ov-menu:visible").count(), 0, "Escape closes the list");
+      await page.locator(".ov-chart .ov-var").click();
+      assert.equal(await page.locator(".ov-chart .ov-menu:visible").count(), 1);
+      await page.locator(".ov-chart .rel-label").click(); // empty space: the page's selection code cancels the mousedown, so no blur happens
+      assert.equal(await page.locator(".ov-chart .ov-menu:visible").count(), 0, "a click elsewhere closes the list");
       assert.equal(await means.count(), 2, "a mean line per GroupID level");
-      assert.deepEqual(seen, ["var-2"], "only the start variable is read");
+      assert.deepEqual(seen, ["var-2", "var-1"], "the start variable, then its neighbour read ahead so stepping with the arrow keys is instant");
       const leg = (i: number) => page.locator(".ov-chart .g-leg").nth(i);
       await leg(0).click();
       assert.equal(await means.count(), 1, "a click switches a level off");
@@ -6727,9 +6734,20 @@ test("e2e: the Overview chart draws one mean line per level of the first factor,
       assert.equal(await means.count(), 1, "Ctrl+click shows only that level");
       await leg(1).click({ modifiers: ["Control"] });
       assert.equal(await means.count(), 2, "Ctrl+click on the only one shows all");
-      await page.locator(".ov-chart .ov-var").selectOption({ label: "Plant Height" });
+      await page.locator(".ov-chart .ov-var").click();
+      await page.locator(".ov-chart .ov-menu .ov-opt", { hasText: "Plant Height" }).click();
+      await page.locator(".ov-chart .ov-var", { hasText: "Plant Height" }).waitFor();
       await means.first().waitFor();
       assert.ok(seen.includes("var-1"), "another variable is read when picked");
+      // the arrow keys step through the variables and the chart follows at once, with the focus staying on the box
+      await page.locator(".ov-chart .ov-var").focus();
+      await page.keyboard.press("ArrowUp");
+      await page.locator(".ov-chart .ov-var", { hasText: "NDVI" }).waitFor();
+      assert.equal(await page.evaluate(() => document.activeElement?.classList.contains("ov-var")), true, "the box keeps the focus");
+      await page.keyboard.press("ArrowDown");
+      await page.locator(".ov-chart .ov-var", { hasText: "Plant Height" }).waitFor();
+      await page.keyboard.press("ArrowDown");
+      assert.equal(await page.locator(".ov-chart .ov-var", { hasText: "Plant Height" }).count(), 1, "the last variable: nothing further");
       assert.equal(await page.locator("#chartGrid").count(), 0);
       await page.locator(".ov-chart .g-plot").click({ position: { x: 40, y: 40 } });
       await page.locator("#chartGrid .g-chart").first().waitFor();
@@ -6846,5 +6864,19 @@ test("e2e: a drag window started outside the factor boxes picks the plants of ev
     await idle(page);
     const ids = await page.evaluate(() => [...selection.keys()]);
     for (const p of ["so-p1", "so-p2", "so-p3"]) assert.ok(ids.includes(p), `${p} is in the window`);
+  });
+});
+
+test("e2e: the About block labels the URI, lets it be selected with the mouse and has a Copy button", async () => {
+  await withServerAndBrowser(async (base, page) => {
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    await openStructuredExperiment(page, base, null);
+    await page.locator("details.about > summary").click();
+    assert.equal((await page.locator(".about .node-uri-label").innerText()).trim().toLowerCase(), "uri");
+    await page.locator(".about .node-uri").click({ clickCount: 3 });
+    assert.equal(await page.evaluate(() => getSelection()!.toString().trim()), "exp-1", "the page's selection code leaves the text alone, so the mouse can select it");
+    await page.locator(".about .uri-copy").click();
+    await page.locator("#toast.show", { hasText: "URI copied" }).waitFor();
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "exp-1");
   });
 });
