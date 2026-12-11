@@ -901,6 +901,13 @@ label[data-tip]:hover::after { content: attr(data-tip); position: absolute; left
 .ov-empty-body { font-size: 12.5px; color: var(--ink-faint); }
 .ov-facts { margin-bottom: 6px; }
 .ov-act { margin-top: 10px; }
+.ov-facts-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.ov-fact { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 6px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); cursor: pointer; text-align: left; color: var(--ink); }
+.ov-fact:hover { border-color: var(--accent, #2f6b1c); }
+.ov-fact[hidden] { display: none; }
+.ov-fact b { font-size: 18px; line-height: 1.2; }
+.ov-fact span { font-size: 11.5px; color: var(--ink-faint); }
+.ov-start-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; font-size: 12.5px; color: var(--ink-faint); }
 .ov-shots { display: flex; flex-wrap: wrap; gap: 8px; }
 .ov-shot { width: 120px; padding: 4px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); cursor: pointer; font-size: 11.5px; color: var(--ink); }
 .ov-shot:hover { border-color: var(--accent, #2f6b1c); }
@@ -3448,6 +3455,35 @@ function ovChartHtml(id, st) {
     <div class="ov-chart-head">${ovHeadHtml(id, st)}</div>
     <div class="ov-chart-body">Loading…</div></div>`;
 }
+// The facts of an experiment at the top of its Overview, each a way into its tab, and one row of what to do next. Nothing is shown for what is zero.
+function factsHtml(id, node) {
+  const st = node.structure, n = objectCount(st), e = escapeHtml;
+  const values = st.variables.reduce((a, v) => a + (Number(v.count) || 0), 0);
+  const tile = (tab, big, small) => `<button type="button" class="ov-fact" data-goto="${tab}"><b>${big}</b><span>${small}</span></button>`;
+  const tiles = [n ? tile("plants", n.toLocaleString("en"), n === 1 ? "object" : "objects") : "",
+    st.variables.length ? tile("variables", st.variables.length.toLocaleString("en"), `${st.variables.length === 1 ? "variable" : "variables"} · ${values.toLocaleString("en")} values`) : "",
+    st.factors.length ? tile("factors", st.factors.length, st.factors.length === 1 ? "factor" : "factors") : "",
+    `<button type="button" class="ov-fact ov-scans" data-goto="files" hidden><b></b><span></span></button>`].join("");
+  const fac = st.factors.find(f => f.levels.some(l => l.plants.length));
+  const acts = [n && st.variables.length ? `<button type="button" class="btn small" data-do=".go-all">Chart all objects ›</button>` : "",
+    st.variables.length ? `<button type="button" class="btn small" data-do=".var-pick">Choose variables</button>` : "",
+    fac ? `<button type="button" class="btn small" data-do='.go-plants[data-by="${e(fac.id)}"]:not(.go-level)'>Pick plants by ${e(fac.label)} ›</button>` : ""].join("");
+  return `<div class="ov-facts-row">${tiles}</div>${acts ? `<div class="ov-start-row"><span>Start here</span>${acts}</div>` : ""}`;
+}
+function wireOverviewFacts(root, id) {
+  const row = root.querySelector(".ov-facts-row");
+  if (!row) return;
+  root.querySelectorAll("[data-goto]").forEach(b => b.addEventListener("click", () => root.querySelector(`button.dtab[data-dtab="${b.dataset.goto}"]`)?.click()));
+  root.querySelectorAll("[data-do]").forEach(b => b.addEventListener("click", () => root.querySelector(b.dataset.do)?.click()));
+  fetch(`api/scans/grid?experiment=${encodeURIComponent(id)}`).then(r => r.ok ? r.json() : { scans: [] }).catch(() => ({ scans: [] })).then(d => {
+    const tile = row.querySelector(".ov-scans"), scans = d.scans ?? [];
+    if (!tile?.isConnected || !scans.length) return;
+    const last = scans.map(s => s.date).sort().pop();
+    tile.querySelector("b").textContent = scans.length.toLocaleString("en");
+    tile.querySelector("span").textContent = `${scans.length === 1 ? "scan" : "scans"} · last ${new Date(last).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}`;
+    tile.hidden = false;
+  });
+}
 // With no measured values there is no chart; what there is stands in its place: the newest scan of each level, the objects, or the way to start.
 function ovEmptyHtml(id, node) {
   const st = node.structure;
@@ -3619,7 +3655,7 @@ function wireOverviewChart(root, id, st) {
 function overviewHtml(id, node) {
   const st = node.structure;
   const e = escapeHtml;
-  let h = ovChartHtml(id, st) || ovEmptyHtml(id, node);
+  let h = factsHtml(id, node) + (ovChartHtml(id, st) || ovEmptyHtml(id, node));
   if (st.factors.length) {
     h += `<div class="rel-group"><div class="rel-label">Factors</div>` + st.factors.map(f => `<div class="ov-fac" data-fac="${e(f.id)}">
       <div class="ov-fac-head">${chipHtml({ id: f.id, type: "factor", label: f.label, title: f.label })}<small>${f.levels.length} level${f.levels.length === 1 ? "" : "s"}</small>
@@ -4474,6 +4510,7 @@ function renderNodeDetail(focusNode, { local } = { local: false }) {
   wireTypeInfo(els.detailBody);
   wireOverviewChart(els.detailBody, focusNode.id, NODE_DETAIL[focusNode.id]?.structure);
   if (NODE_DETAIL[focusNode.id]) wireOverviewEmpty(els.detailBody, focusNode.id, NODE_DETAIL[focusNode.id]);
+  if (NODE_DETAIL[focusNode.id]) wireOverviewFacts(els.detailBody, focusNode.id);
   els.detailBody.querySelectorAll(".chip-drop").forEach(b => b.addEventListener("click", ev => { ev.stopPropagation(); setPicks(focusNode.id, picksOf(focusNode.id).filter(p => !sameId(p, b.dataset.drop))); renderDetail(); }));
   els.detailBody.querySelector(".var-clear")?.addEventListener("click", () => { setPicks(focusNode.id, []); renderDetail(); });
   els.detailBody.querySelectorAll("[data-dtab]").forEach(b => b.addEventListener("click", () => { if (detailTab[focusNode.id] === b.dataset.dtab) return; detailTab[focusNode.id] = b.dataset.dtab; renderDetail(); pushUiState(); }));

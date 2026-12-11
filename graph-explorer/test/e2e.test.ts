@@ -3684,7 +3684,7 @@ test("e2e: Show growth: picked plants, levels or a factor show one row per plant
     await page.locator("#showGrowthBtn").click(); // no variable needed: the pictures are the point
     const strip = page.locator("#growthStrip");
     await strip.locator(".growth-row").first().waitFor();
-    assert.deepEqual(asked, ["exp-1", "exp-1"], "read once to offer the button (only for plants that have scans), once by the strip itself");
+    assert.deepEqual(asked, ["exp-1", "exp-1", "exp-1"], "read once by the Overview (the scans fact), once to offer the button (only for plants that have scans), once by the strip itself");
     assert.deepEqual(await strip.locator(".growth-group-title").allInnerTexts(), ["GroupID: 1", "GroupID: 2"], "the charts' groups");
     assert.deepEqual(await strip.locator(".growth-row .growth-name").allInnerTexts(), ["PB001", "PB002", "PB003"]);
     assert.deepEqual(await strip.locator(".growth-row").first().locator(".growth-date").allInnerTexts(), ["1 Jan", "2 Jan"], "oldest first: growth reads left to right");
@@ -7081,5 +7081,27 @@ test("e2e: an empty experiment's Overview points to Set up", async () => {
     await page.locator(".ov-empty .ov-start").click();
     await page.waitForFunction(() => location.hash === "#setup");
     assert.match(await page.locator("#page, body").first().innerText(), /Trial/);
+  });
+});
+
+test("e2e: the Overview opens on facts that lead to their tabs (scans with the last date) and a Start here row that does the same as the buttons below", async () => {
+  await withTwoVariables(async () => {
+    await withServerAndBrowser(async (base, page) => {
+      await page.route("**/api/scans/grid*", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ scans: [
+        { scan: "s1", scanned: "so-b", name: "Block 1", date: "2026-01-01T10:00:00Z", tops: [{ plant: "so-p1", name: "PB001", id: "t1", view: "v1" }] },
+        { scan: "s2", scanned: "so-b", name: "Block 1", date: "2026-01-09T10:00:00Z", tops: [{ plant: "so-p1", name: "PB001", id: "t2", view: "v2" }] }] }) }));
+      await routeOverview(page);
+      await openStructuredExperiment(page, base, null);
+      const facts = page.locator(".ov-facts-row .ov-fact:visible");
+      await page.locator(".ov-facts-row .ov-scans:visible").waitFor();
+      assert.deepEqual(await facts.locator("b").allInnerTexts(), ["4", "2", "2", "2"]);
+      assert.match(await page.locator(".ov-scans").innerText(), /scans · last 9 Jan 2026/);
+      assert.match(await page.locator(".ov-facts-row .ov-fact").nth(1).innerText(), /1,209 values/);
+      await page.locator('.ov-start-row [data-do=".var-pick"]').click();
+      await page.locator("dialog").first().waitFor();
+      await page.keyboard.press("Escape");
+      await page.locator(".ov-facts-row .ov-fact", { hasText: "factors" }).click();
+      await page.locator('button.dtab[data-dtab="factors"].on').waitFor();
+    });
   });
 });
