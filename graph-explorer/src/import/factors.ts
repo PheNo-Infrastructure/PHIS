@@ -13,7 +13,7 @@ const same = (a: unknown, b: string) => String(a ?? "").trim().toLowerCase() ===
 export type Unit = { id: string; name: string };
 export type PhisFactor = { uri: string; name: string; levels: { uri: string; name: string; description?: string | null }[]; exact_match?: string[]; experiment: string };
 // A factor chosen for a file factor: its levels and unit as PHIS has them now.
-export type Reuse = { uri: string; name: string; unit: Unit | null; levels: string[]; usedBy: string[]; auto: boolean };
+export type Reuse = { uri: string; name: string; unit: Unit | null; levels: string[]; usedBy: string[]; usedByIds?: string[]; auto: boolean };
 export type FactorChoice = {
   file: string; // the file's own name for it (the edits are keyed by it)
   reuse?: Reuse;
@@ -42,7 +42,7 @@ const unitOf = async (f: { exact_match?: string[] }, units: Map<string, Unit>): 
 async function toReuse(uri: string, units: Map<string, Unit>, auto: boolean): Promise<Reuse> {
   const f = (await authedGetOne(`/core/experiments/factors/${enc(uri)}`)).result as unknown as PhisFactor;
   const used = await experimentsOfFactor(String(f.uri)).catch(() => []);
-  return { uri: String(f.uri), name: f.name, unit: await unitOf(f, units), levels: (f.levels ?? []).map((l) => l.name), usedBy: used.map((e) => e.name), auto };
+  return { uri: String(f.uri), name: f.name, unit: await unitOf(f, units), levels: (f.levels ?? []).map((l) => l.name), usedBy: used.map((e) => e.name), usedByIds: used.map((e) => String(e.uri)), auto };
 }
 
 // Decides every file factor. The page's edits say what the user picked (`use` = a PHIS factor's uri, `unit` = the unit of a new one,

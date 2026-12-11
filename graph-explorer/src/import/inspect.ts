@@ -42,12 +42,13 @@ export function inspect({ prep, files }: Prepared, query: InspectQuery) {
       name: o.name, type: o.rdfType.replace(/^.*[#:]/, ""), parent: o.parent ?? "", germplasm: o.germplasm ?? "", place: o.place ?? "",
       factors: Object.entries(o.factors).map(([f, l]) => `${f}: ${l}`).join(", "),
       status: prep.experiment?.objects.has(o.name) ? "in this experiment" : prep.reused.has(o.name) ? "already in PHIS" : "new",
+      uri: prep.experiment?.objects.get(o.name) ?? prep.reused.get(o.name), // the PHIS object it is, so the page can show it
     })).filter((r) => (query.flag === "all" || !query.flag || r.status === query.flag) && matches(q, r.name, r.parent, r.germplasm, r.factors, r.place));
     return { kind: "objects", ...page(rows, query.page) };
   }
   if (query.kind === "variables") {
-    const there = new Set(prep.variables.existing.map((v) => v.name));
-    const rows = (prep.trial.variables ?? []).map((v) => ({ name: v.name, entity: v.entity, characteristic: v.characteristic, method: v.method, unit: v.unit, status: there.has(v.name) ? "already in PHIS" : "new" }))
+    const there = new Map(prep.variables.existing.map((v) => [v.name, v.id]));
+    const rows = (prep.trial.variables ?? []).map((v) => ({ name: v.name, entity: v.entity, characteristic: v.characteristic, method: v.method, unit: v.unit, status: there.has(v.name) ? "already in PHIS" : "new", uri: there.get(v.name) }))
       .filter((r) => (query.flag === "all" || !query.flag || r.status === query.flag) && matches(q, r.name, r.entity, r.characteristic, r.method, r.unit));
     return { kind: "variables", ...page(rows, query.page) };
   }

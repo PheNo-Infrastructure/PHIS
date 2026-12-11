@@ -92,25 +92,58 @@ function openScansWindow(read) {
   const word = read.reader.group.toLowerCase();
   dlg.innerHTML = `<div class="inspect-head"><b>3D scans</b><button type="button" class="btn small" id="scClose">Close</button></div>
     <div class="inspect-tools"><input type="search" id="scQ" placeholder="Filter"><select id="scGroup"><option value="">All ${escapeHtml(word)}s</option>${read.groups.map((g) => `<option value="${g}">${escapeHtml(read.reader.group)} ${g}</option>`).join("")}</select></div>
-    <div class="inspect-body"><div class="inspect-grid"></div></div><div class="inspect-foot"><span id="scCount"></span></div>`;
+    <div class="inspect-body"><div class="inspect-grid"></div></div><div class="inspect-foot"><span id="scCount"></span><span id="scPics"></span></div>`;
   document.body.appendChild(dlg);
   const grid = dlg.querySelector(".inspect-grid"), q = dlg.querySelector("#scQ"), group = dlg.querySelector("#scGroup");
   const sorted = read.scans.slice().sort((a, b) => b.date.localeCompare(a.date) || a.group - b.group);
   const label = (s) => `${read.reader.group} ${s.group}`;
+  // The picture of a scan: the newest of each group was made when the file was read; the rest are made while this window is open
+  // (makePictures below) and kept for the next time.
+  read.thumbs ??= new Map();
+  const picture = (s) => { const src = read.samples.get(s.group)?.base === s.base ? read.samples.get(s.group).whole : read.thumbs.get(s.base); return src ? `<img src="${src}" alt="">` : "3D"; };
   const when = (s) => new Date(s.date).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" });
   const draw = () => {
     const text = q.value.trim().toLowerCase();
     const rows = sorted.filter((s) => (!group.value || String(s.group) === group.value) && (!text || `${label(s)} ${when(s)} ${s.date}`.toLowerCase().includes(text)));
-    grid.innerHTML = rows.map((s) => `<figure class="zoomable" data-base="${escapeHtml(s.base)}" data-group="${s.group}" title="Open in 3D, full screen"><div class="inspect-thumb">${read.samples.get(s.group)?.base === s.base ? `<img src="${read.samples.get(s.group).whole}" alt="">` : "3D"}</div><figcaption>${escapeHtml(label(s))}<br>${escapeHtml(when(s))}</figcaption></figure>`).join("");
+    grid.innerHTML = rows.map((s) => `<figure class="zoomable" data-base="${escapeHtml(s.base)}" data-group="${s.group}" title="Open in 3D, full screen"><div class="inspect-thumb">${picture(s)}</div><figcaption>${escapeHtml(label(s))}<br>${escapeHtml(when(s))}</figcaption></figure>`).join("");
     dlg.querySelector("#scCount").textContent = rows.length ? `Showing ${rows.length.toLocaleString("en")} of ${sorted.length.toLocaleString("en")}` : "Nothing matches";
   };
   q.addEventListener("input", draw);
   group.addEventListener("change", draw);
   grid.addEventListener("click", (ev) => { const fig = ev.target.closest("figure[data-base]"); if (fig) openScanFullscreen(read, Number(fig.dataset.group), -1, fig.dataset.base, dlg); });
   dlg.querySelector("#scClose").addEventListener("click", () => dlg.close());
-  dlg.addEventListener("close", () => dlg.remove());
+  let closed = false;
+  dlg.addEventListener("close", () => { closed = true; dlg.remove(); });
+  // One pass over the archives makes a small picture of every scan that has none yet, filling them in as they are ready (a picture is
+  // 'seen from above', like the first one of each group). Closing the window stops it; what was made is kept.
+  const makePictures = async () => {
+    const want = new Set(read.scans.filter((s) => read.samples.get(s.group)?.base !== s.base && !read.thumbs.has(s.base)).map((s) => s.base));
+    if (!want.size || read.makingPictures) return;
+    read.makingPictures = true;
+    const note = dlg.querySelector("#scPics"), total = want.size;
+    try {
+      for (const open of read.archives) {
+        for await (const f of untar(open())) {
+          if (closed) return;
+          const base = f.name.split("/").pop();
+          if (!want.has(base)) continue;
+          want.delete(base);
+          try {
+            const src = topPng(read.reader.parse(f.bytes), 200).toDataURL();
+            read.thumbs.set(base, src);
+            const cell = [...grid.querySelectorAll("figure[data-base]")].find((fig) => fig.dataset.base === base)?.querySelector(".inspect-thumb");
+            if (cell) cell.innerHTML = `<img src="${src}" alt="">`;
+          } catch { /* a scan that cannot be drawn keeps its 3D tile; its 3D view may still open */ }
+          note.textContent = want.size ? ` · pictures ${total - want.size} of ${total}…` : "";
+          await new Promise((r) => setTimeout(r)); // let the window breathe between scans
+          if (!want.size) return;
+        }
+      }
+    } finally { read.makingPictures = false; if (!closed && note) note.textContent = ""; }
+  };
   dlg.showModal();
   draw();
+  makePictures();
 }
 // The 3D view of one scan (a part of it, or the whole), over the whole screen. It is made when asked for and goes with the screen.
 async function openScanFullscreen(read, group, part, base = read.samples.get(group)?.base, parent = document.body) {

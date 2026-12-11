@@ -241,9 +241,27 @@ body:not([data-view="browse"]) #graphPane { display: none; }
 .inspect-body td.out { background: #f7d9d4; color: #b3402f; font-weight: 600; }
 .inspect-body td.dim { color: var(--ink-faint); }
 .inspect-foot { border-top: 1px solid var(--border); font-size: 12.5px; color: var(--ink-muted); }
+.used-by-btn { border: 0; background: none; padding: 0; font: inherit; color: inherit; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
+.used-by-btn:hover { color: var(--accent); }
+.used-by-window { width: min(620px, 94vw); }
+.used-by-window .inspect-body { padding: 4px 0; }
+.used-row { display: flex; align-items: center; gap: 8px; padding: 4px 16px; border-bottom: 1px solid var(--border); font-size: 13px; }
+.used-row > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.used-row .btn { flex: none; text-decoration: none; }
+.pill-link { border: 0; font: inherit; cursor: pointer; }
+.pill-link:hover { filter: brightness(.95); text-decoration: underline; }
+.pill-menu { position: fixed; z-index: 40; display: flex; flex-direction: column; min-width: 170px; padding: 3px 0; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 4px 14px rgba(0, 0, 0, .18); }
+.pill-menu button { text-align: left; border: 0; background: none; font: inherit; font-size: 12.5px; color: var(--ink); padding: 4px 12px; cursor: pointer; }
+.pill-menu button:hover { background: var(--accent-soft); }
 .inspect-cols { position: relative; display: inline-block; }
 .inspect-cols > div { position: absolute; z-index: 5; background: var(--bg); border: 1px solid var(--border-strong); border-radius: 6px; padding: 6px 10px; max-height: 280px; overflow: auto; white-space: nowrap; }
-.inspect-cols label { display: block; font-size: 12.5px; }
+.inspect-cols .cols-tools { display: flex; gap: 6px; align-items: center; margin-bottom: 4px; }
+.inspect-cols .cols-q { flex: 1; min-width: 120px; }
+.cols-list { max-height: 240px; overflow: auto; user-select: none; }
+.cols-row { display: flex; align-items: baseline; gap: 6px; padding: 2px 6px; border-radius: 4px; font-size: 12.5px; cursor: pointer; }
+.cols-row:hover { background: var(--accent-soft); }
+.cols-row.on { background: var(--accent-soft); font-weight: 600; }
+.cols-row span { margin-left: auto; color: var(--ink-faint); }
 .inspect-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 10px; padding: 14px 16px; }
 .inspect-thumb { background: #cfd9bd; height: 110px; border-radius: 6px; display: flex; align-items: center; justify-content: center; color: var(--ink-muted); overflow: hidden; }
 .inspect-thumb img { width: 100%; height: 100%; object-fit: cover; }
@@ -1983,6 +2001,38 @@ const PHIS_PAGES = {
   device: "device/details/", variable: "variable/details/", variable_group: "variables_group/details/", project: "project/details/",
   germplasm: "germplasm/details/", scientific_object: "scientific-objects/details/", provenance: "provenances/details/", document: "document/details/",
 };
+// A thing's own page in PHIS (its web app, under /app/). Opened from a local copy of the portal, the PHIS server's own address is used.
+let phisHost = ""; // set from api/instance when the page starts
+const phisPageUrl = (type, uri) => `${["localhost", "127.0.0.1"].includes(location.hostname) && phisHost ? `http://${phisHost}/app/` : "/app/"}${PHIS_PAGES[type] ?? ""}${encodeURIComponent(uri)}`;
+// The experiments a reused factor is used by, in a window of their own (the line in the review only says how many). Each can be looked at in the portal or in PHIS.
+function openUsedBy(factor, pairs) {
+  const e = escapeHtml, dlg = document.createElement("dialog");
+  dlg.className = "inspect-window used-by-window";
+  dlg.innerHTML = `<div class="inspect-head"><b>Experiments using ${e(factor)}</b><button type="button" class="btn small" data-close>Close</button></div>
+    ${pairs.length > 10 ? `<div class="inspect-tools"><input type="search" placeholder="Filter"></div>` : ""}
+    <div class="inspect-body"><div class="used-list"></div></div><div class="inspect-foot"><span class="used-count"></span></div>`;
+  document.body.appendChild(dlg);
+  const list = dlg.querySelector(".used-list"), q = dlg.querySelector("input");
+  const draw = () => {
+    const text = (q?.value ?? "").trim().toLowerCase(), rows = pairs.filter(([n]) => !text || n.toLowerCase().includes(text));
+    list.innerHTML = rows.map(([n, id]) => `<div class="used-row"><span>${e(n)}</span>${id ? `<button type="button" class="btn ghost small" data-portal="${e(id)}">Show in the portal</button><a class="btn ghost small" href="${e(phisPageUrl("experiment", id))}" target="phis">Show in PHIS</a>` : ""}</div>`).join("") || `<div class="rel-empty">No experiment matches.</div>`;
+    dlg.querySelector(".used-count").textContent = `${rows.length} of ${pairs.length}`;
+  };
+  q?.addEventListener("input", draw);
+  dlg.addEventListener("click", async ev => {
+    if (ev.target === dlg || ev.target.closest("[data-close]")) return dlg.close();
+    const b = ev.target.closest("[data-portal]");
+    if (b) try { await openFromPhis("experiment", b.dataset.portal); dlg.close(); } catch { showToast("The portal could not open that one.", 5000); }
+  });
+  dlg.addEventListener("close", () => dlg.remove());
+  dlg.showModal();
+  draw();
+}
+document.addEventListener("click", ev => {
+  const b = ev.target.closest(".used-by-btn");
+  if (!b) return;
+  try { openUsedBy(b.dataset.factor, JSON.parse(b.dataset.used)); } catch { /* unreadable: nothing to show */ }
+});
 // A link from a PHIS page: #browse&type=<type>&open=<URI>.
 async function openFromPhis(type, uri) {
   const res = await fetch(`api/open?type=${encodeURIComponent(type)}&uri=${encodeURIComponent(uri)}`);
@@ -3188,6 +3238,49 @@ function setPicks(exp, ids) {
 const isPicked = (picks, id) => picks.some(p => sameId(p, id));
 
 // Choosing variables: one list, a search on top, what is chosen first; a click adds or removes. `items`: [{ id, label, sub }].
+// A list whose rows ([data-k], in the order ids() gives) are chosen with the selection rules: a click chooses one, Ctrl+click adds or
+// removes, Shift+click chooses the range from the last click, a drag draws a box over the rows it touches (Ctrl keeps the earlier choice).
+// get() = the chosen ids, set(ids, final) replaces them (final false while a drag is still going).
+function wireChoiceList(list, { ids, get, set }) {
+  let anchor = null, drag = null, dragged = false;
+  list.addEventListener("click", ev => {
+    if (dragged) return; // the click that ends a drag is not a pick
+    const row = ev.target.closest("[data-k]");
+    if (!row) return;
+    const all = ids(), k = Number(row.dataset.k), id = all[k], cur = get(), add = ev.ctrlKey || ev.metaKey;
+    if (ev.shiftKey && anchor != null && all[anchor] !== undefined) {
+      const range = all.slice(Math.min(anchor, k), Math.max(anchor, k) + 1);
+      set(add ? [...cur.filter(c => !range.includes(c)), ...range] : range, true);
+    } else if (add) { set(cur.includes(id) ? cur.filter(c => c !== id) : [...cur, id], true); anchor = k; }
+    else { set([id], true); anchor = k; }
+  });
+  list.addEventListener("mousedown", ev => {
+    if (ev.button === 0) drag = { x: ev.clientX, y: ev.clientY, on: false, box: null, base: ev.ctrlKey || ev.metaKey ? get() : [] };
+  });
+  const gone = () => { window.removeEventListener("mousemove", move); window.removeEventListener("mouseup", end); drag?.box?.remove(); drag = null; };
+  const move = ev => {
+    if (!list.isConnected) return gone();
+    if (!drag) return;
+    if (!drag.on) {
+      if (Math.hypot(ev.clientX - drag.x, ev.clientY - drag.y) <= 4) return;
+      drag.on = true;
+      drag.box = (list.closest("dialog") ?? document.body).appendChild(Object.assign(document.createElement("div"), { className: "legend-marquee" }));
+    }
+    const x0 = Math.min(drag.x, ev.clientX), x1 = Math.max(drag.x, ev.clientX), y0 = Math.min(drag.y, ev.clientY), y1 = Math.max(drag.y, ev.clientY);
+    Object.assign(drag.box.style, { left: x0 + "px", top: y0 + "px", width: x1 - x0 + "px", height: y1 - y0 + "px" });
+    const all = ids(), hit = [...list.querySelectorAll("[data-k]")].filter(r => { const b = r.getBoundingClientRect(); return b.bottom >= y0 && b.top <= y1 && b.right >= x0 && b.left <= x1; }).map(r => all[Number(r.dataset.k)]);
+    anchor = null;
+    set([...drag.base.filter(c => !hit.includes(c)), ...hit], false);
+  };
+  const end = () => {
+    if (!list.isConnected) return gone();
+    if (drag?.on) { drag.box.remove(); dragged = true; setTimeout(() => { dragged = false; }, 0); set(get(), true); }
+    drag = null;
+  };
+  window.addEventListener("mousemove", move);
+  window.addEventListener("mouseup", end);
+  return { forget: () => { anchor = null; } };
+}
 function openVariablePicker(exp, items, onDone) {
   const e = escapeHtml, dlg = document.createElement("dialog");
   dlg.className = "var-picker";
@@ -6324,6 +6417,7 @@ function findItemById(id) {
 (async function showInstance() {
   try {
     const { host, test } = await (await fetch("api/instance")).json();
+    phisHost = host || "";
     if (!host) return;
     const sub = document.querySelector(".subtitle");
     if (sub) { sub.textContent = `${host}${test ? " (test server)" : ""} · design prototype`; }
@@ -7027,6 +7121,23 @@ function openInspect(kind, title, file) {
   const count = () => { q("inspCount").textContent = st.total ? `Showing ${st.rows.length.toLocaleString("en")} of ${st.total.toLocaleString("en")}${st.rows.length < st.total ? " – more load as you scroll" : ""}` : "Nothing matches"; };
   const fill = () => { const b = q("inspBody"); if (b.scrollTop + b.clientHeight >= b.scrollHeight - 800) load(false); };
   // The frame of the list (head row, chips, filters); the rows are added to it chunk by chunk.
+  // The Measurements window's columns: a list chosen with the selection rules (wireChoiceList); the table follows when a choice is made.
+  const drawCols = () => {
+    const list = q("inspCols").querySelector(".cols-list"), text = (st.colQ ?? "").trim().toLowerCase(), top = list.scrollTop;
+    st.colsShown = st.meta.columns.filter(c => !text || c.toLowerCase().includes(text));
+    list.innerHTML = st.colsShown.map((c, k) => `<div class="cols-row${st.cols.includes(c) ? " on" : ""}" data-k="${k}">${e(c)}<span>${st.cols.includes(c) ? "✓" : ""}</span></div>`).join("") || `<div class="rel-empty">No column matches.</div>`;
+    list.scrollTop = top;
+    q("inspCols").querySelector("summary").textContent = `Columns (${st.cols.length} of ${st.meta.columns.length})`;
+  };
+  const setCols = (names, final) => {
+    st.cols = st.meta.columns.filter(c => names.includes(c)); // the file's order
+    drawCols();
+    if (!final) return; // a drag in progress: the table follows when it ends
+    const body = q("inspBody"), top = body.scrollTop;
+    body.querySelector("thead tr").innerHTML = `<th>Object</th><th>Scan time</th>${st.cols.map(c => `<th>${e(c)}</th>`).join("")}`;
+    body.querySelector("tbody").innerHTML = st.rows.map((r, i) => rowHtml(r, i)).join("");
+    body.scrollTop = top;
+  };
   const shell = () => {
     const b = st.meta, body = q("inspBody");
     const counts = b.counts;
@@ -7036,7 +7147,10 @@ function openInspect(kind, title, file) {
     if (b.kind === "measurements") {
       st.cols ??= b.columns.slice(0, 6);
       q("inspCols").hidden = false;
-      q("inspCols").innerHTML = `<details class="inspect-cols"><summary>Columns (${st.cols.length} of ${b.columns.length})</summary><div>${b.columns.map(c => `<label><input type="checkbox" data-col="${e(c)}"${st.cols.includes(c) ? " checked" : ""}> ${e(c)}</label>`).join("")}</div></details>`;
+      q("inspCols").innerHTML = `<details class="inspect-cols"><summary>Columns (${st.cols.length} of ${b.columns.length})</summary><div class="cols-pop"><div class="cols-tools"><input type="search" class="cols-q" placeholder="Filter"><button type="button" class="btn ghost small" data-cols="all">All</button><button type="button" class="btn ghost small" data-cols="none">Clear</button></div><div class="cols-list"></div><div class="vp-hint">Click chooses one · Ctrl+click adds · Shift+click a range · drag a box</div></div></details>`;
+      st.colQ = "";
+      drawCols();
+      wireChoiceList(q("inspCols").querySelector(".cols-list"), { ids: () => st.colsShown, get: () => st.cols, set: setCols });
       head = `<th>Object</th><th>Scan time</th>${st.cols.map(c => `<th>${e(c)}</th>`).join("")}`;
     } else if (b.kind === "leftout") head = `<th>Object</th><th>Variable</th><th>Scan time</th><th>Why it is left out</th><th>In the file</th>`;
     else if (b.kind === "objects") head = `<th>Name</th><th>Type</th><th>Part of</th><th>Germplasm</th><th>Factors</th><th>Where</th><th>Status</th>`;
@@ -7047,12 +7161,16 @@ function openInspect(kind, title, file) {
       io = new IntersectionObserver(es => es.forEach(en => { if (en.isIntersecting) { io.unobserve(en.target); thumb(en.target); } }), { root: body, rootMargin: "400px" });
     }
   };
+  // A row that is already in PHIS names it, so the claim can be checked: the badge opens a small menu to look at it in the portal or in PHIS.
+  const statusCell = (r, type) => r.uri
+    ? `<button type="button" class="pill pill-link ${r.status === "new" ? "new" : "old"}" data-uri="${e(r.uri)}" data-type="${type}" title="See it for yourself: ${e(r.uri)}">${e(r.status)} ›</button>`
+    : `<span class="pill ${r.status === "new" ? "new" : "old"}">${e(r.status)}</span>`;
   const rowHtml = (r, i) => {
     const b = st.meta;
     if (b.kind === "measurements") return `<tr><td>${e(r.object)}</td><td>${e(r.date.replace("T", " ").slice(0, 16))}</td>${st.cols.map(c => r.cells[c] === undefined ? `<td class="dim">–</td>` : `<td class="${r.flags.includes(c) ? "out" : ""}">${fmt(r.cells[c])}</td>`).join("")}</tr>`;
     if (b.kind === "leftout") return `<tr><td>${e(r.object)}</td><td>${e(r.variable)}</td><td>${e(r.date.replace("T", " ").slice(0, 16))}</td><td>${e(r.reason)}</td><td>${e(r.text)}</td></tr>`;
-    if (b.kind === "objects") return `<tr><td>${e(r.name)}</td><td>${e(r.type)}</td><td>${e(r.parent)}</td><td>${e(r.germplasm)}</td><td>${e(r.factors)}</td><td>${e(r.place)}</td><td><span class="pill ${r.status === "new" ? "new" : "old"}">${e(r.status)}</span></td></tr>`;
-    if (b.kind === "variables") return `<tr><td>${e(r.name)}</td><td>${e(r.entity)}</td><td>${e(r.characteristic)}</td><td>${e(r.method)}</td><td>${e(r.unit)}</td><td><span class="pill ${r.status === "new" ? "new" : "old"}">${e(r.status)}</span></td></tr>`;
+    if (b.kind === "objects") return `<tr><td>${e(r.name)}</td><td>${e(r.type)}</td><td>${e(r.parent)}</td><td>${e(r.germplasm)}</td><td>${e(r.factors)}</td><td>${e(r.place)}</td><td>${statusCell(r, "scientific_object")}</td></tr>`;
+    if (b.kind === "variables") return `<tr><td>${e(r.name)}</td><td>${e(r.entity)}</td><td>${e(r.characteristic)}</td><td>${e(r.method)}</td><td>${e(r.unit)}</td><td>${statusCell(r, "variable")}</td></tr>`;
     return `<figure data-i="${i}"${r.kind === "photo" ? ` class="zoomable" title="Full screen"` : ""}><div class="inspect-thumb">${r.kind === "photo" ? "" : e(r.filename.split(".").pop())}</div><figcaption>${e(r.filename)}<br>${r.object ? `goes to ${e(r.object)}` : "no object"}<br><span class="pill ${r.status === "new" ? "new" : "old"}">${e(r.status)}</span> ${fmt(r.size / 1024)} KB</figcaption></figure>`;
   };
   const add = (rows, first) => {
@@ -7125,18 +7243,34 @@ function openInspect(kind, title, file) {
     go(start);
   };
   q("inspBody").addEventListener("click", ev => { const fig = ev.target.closest("figure.zoomable"); if (fig) lightbox(Number(fig.dataset.i)); });
+  // The "already in PHIS" badge opens a small menu, so the claim can be checked: look at it in the portal (this window closes) or in PHIS's own pages.
+  q("inspBody").addEventListener("click", ev => {
+    const b = ev.target.closest(".pill-link");
+    if (!b) return;
+    dlg.querySelector(".pill-menu")?.remove();
+    const m = document.createElement("div");
+    m.className = "pill-menu";
+    m.innerHTML = `<button type="button" data-act="portal">Show in the portal</button><button type="button" data-act="phis">Show in PHIS</button>`;
+    const r = b.getBoundingClientRect();
+    m.style.cssText = `left:${Math.max(8, r.right - 170)}px;top:${r.bottom + 4}px`;
+    dlg.appendChild(m);
+    const away = ev2 => { if (!m.contains(ev2.target)) { m.remove(); dlg.removeEventListener("mousedown", away, true); } };
+    dlg.addEventListener("mousedown", away, true);
+    m.addEventListener("click", async ev2 => {
+      const act = ev2.target.closest("[data-act]")?.dataset.act;
+      if (!act) return;
+      m.remove();
+      if (act === "phis") window.open(phisPageUrl(b.dataset.type, b.dataset.uri), "phis");
+      else try { await openFromPhis(b.dataset.type, b.dataset.uri); dlg.close(); } catch { showToast("The portal could not open that one.", 5000); }
+    });
+  });
   q("inspChips").addEventListener("click", ev => { const c = ev.target.closest("[data-flag]"); if (c) { st.flag = c.dataset.flag; load(true); } });
   q("inspDay").addEventListener("change", ev => { st.day = ev.target.value; load(true); });
   q("inspQ").addEventListener("input", ev => { clearTimeout(timer); timer = setTimeout(() => { st.q = ev.target.value; load(true); }, 250); });
-  q("inspCols").addEventListener("change", ev => {
-    const c = ev.target.closest("[data-col]");
-    if (!c) return;
-    st.cols = [...q("inspCols").querySelectorAll("[data-col]:checked")].map(x => x.dataset.col);
-    const body = q("inspBody"), top = body.scrollTop;
-    q("inspCols").querySelector("summary").textContent = `Columns (${st.cols.length} of ${st.meta.columns.length})`;
-    body.querySelector("thead tr").innerHTML = `<th>Object</th><th>Scan time</th>${st.cols.map(c => `<th>${e(c)}</th>`).join("")}`;
-    body.querySelector("tbody").innerHTML = st.rows.map((r, i) => rowHtml(r, i)).join("");
-    body.scrollTop = top;
+  q("inspCols").addEventListener("input", ev => { if (ev.target.matches(".cols-q")) { st.colQ = ev.target.value; drawCols(); } });
+  q("inspCols").addEventListener("click", ev => {
+    const b = ev.target.closest("[data-cols]");
+    if (b) setCols(b.dataset.cols === "all" ? st.meta.columns : [], true);
   });
   q("inspBody").addEventListener("scroll", fill);
   q("inspClose").addEventListener("click", () => dlg.close());
@@ -7250,7 +7384,7 @@ function importPlanHtml(p) {
       <h3><span class="h-title">Factors<small>treatments and design</small></span>${editBtn("factors")}</h3>
       ${(p.invalidNames ?? []).map(n => `<div class="import-warning">${n.kind === "factor" ? "The factor" : `A level of ${escapeHtml(n.factor)}`} <b>${escapeHtml(n.name)}</b> can't be created: PHIS doesn't accept <code>- + = &lt; &gt; ? / * &amp;</code> in a name. Use ✎ Edit to change it, for example to <b>${escapeHtml(n.suggestion)}</b>.</div>`).join("")}
       ${p.factors.length ? p.factors.map(f => `<p>${escapeHtml(f.name)}: ${f.reuse
-        ? `<b>reusing the factor already in PHIS</b>${f.reuse.unit ? ` (unit ${escapeHtml(f.reuse.unit.name)})` : " (no unit)"}${f.reuse.usedBy.length ? `, used by ${escapeHtml(andList(f.reuse.usedBy))}` : ""}${f.reuse.auto ? " — same name; ✎ picks another or makes a new one" : ""}; ${f.newLevels.length ? `adds ${f.newLevels.length === 1 ? "level" : "levels"} ${escapeHtml(andList(f.newLevels))} to it${f.reuse.usedBy.length ? ", which everyone using it will see" : ""}` : "it already has all the levels"}`
+        ? `<b>reusing the factor already in PHIS</b>${f.reuse.unit ? ` (unit ${escapeHtml(f.reuse.unit.name)})` : " (no unit)"}${f.reuse.usedBy.length > 2 ? `, <button type="button" class="used-by-btn" data-factor="${escapeHtml(f.name)}" data-used="${escapeHtml(JSON.stringify(f.reuse.usedBy.map((n, i) => [n, f.reuse.usedByIds?.[i] ?? ""])))}" title="Which ones">used by ${f.reuse.usedBy.length} experiments</button>` : f.reuse.usedBy.length ? `, used by ${escapeHtml(andList(f.reuse.usedBy))}` : ""}${f.reuse.auto ? " — same name; ✎ picks another or makes a new one" : ""}; ${f.newLevels.length ? `adds ${f.newLevels.length === 1 ? "level" : "levels"} ${escapeHtml(andList(f.newLevels))} to it${f.reuse.usedBy.length ? ", which everyone using it will see" : ""}` : "it already has all the levels"}`
         : f.exists ? (f.newLevels.length ? `already in PHIS; adds ${f.newLevels.length === 1 ? "level" : "levels"} ${escapeHtml(andList(f.newLevels))}` : "already in PHIS, with all its levels") : `${f.levels.length} levels${f.unit ? `, unit ${escapeHtml(f.unit.name)}` : ""}`} <span class="import-names">(${list(f.levels, 12)})</span>${f.parsed?.length ? `<br><span class="import-names">read as numbers: ${list(f.parsed.map(([a, b]) => `${a} → ${b}`), 6)}</span>` : ""}${f.matches ? `<br><span class="import-warning">${f.matches.length} factors in PHIS are named ${escapeHtml(f.name)} (${escapeHtml(f.matches.map(m => m.unit ? m.unit.name : "no unit").join(", "))}): ✎ pick one, or make a new one.</span>` : ""}</p>`).join("") : "<p>None.</p>"}
     </div>
     <div data-section="objects" class="import-section${p.objects.count ? " is-new" : ""}">

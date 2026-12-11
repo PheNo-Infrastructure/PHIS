@@ -5042,6 +5042,19 @@ test("e2e: the review's Measurements tab opens a window with the values a page a
     await page.waitForFunction(() => document.querySelector("#inspQ") && true);
     await idle(page);
     assert.ok(asked.some((x) => x === "measurements||C2"), "the filter goes to the server: " + asked.join(" "));
+    // the columns are a list chosen with the selection rules
+    await win.locator(".inspect-cols summary").click();
+    assert.match(await win.locator(".inspect-cols summary").innerText(), /Columns \(3 of 3\)/);
+    await win.locator(".cols-row", { hasText: "NDVI" }).click();
+    assert.deepEqual(await win.locator("th").allInnerTexts(), ["Object", "Scan time", "NDVI"], "a click chooses one column");
+    await win.locator(".cols-row", { hasText: "Hue" }).click({ modifiers: ["Control"] });
+    assert.deepEqual(await win.locator("th").allInnerTexts(), ["Object", "Scan time", "NDVI", "Hue"], "Ctrl+click adds one");
+    await win.locator(".cols-row", { hasText: "Height" }).click({ modifiers: ["Shift"] });
+    assert.deepEqual(await win.locator("th").allInnerTexts(), ["Object", "Scan time", "Height", "NDVI", "Hue"], "Shift+click chooses the range from the last click");
+    await win.locator("[data-cols=none]").click();
+    assert.deepEqual(await win.locator("th").allInnerTexts(), ["Object", "Scan time"], "Clear takes every column off");
+    await win.locator("[data-cols=all]").click();
+    assert.match(await win.locator(".inspect-cols summary").innerText(), /Columns \(3 of 3\)/);
     await win.locator("#inspClose").click();
     await win.waitFor({ state: "detached" });
     assert.equal(await page.locator("#importRunBtn").isVisible(), true, "the review is as it was");
@@ -6943,5 +6956,87 @@ test("e2e: a plain click on a scan grid picture opens just that scan in full scr
     assert.equal(await fs.locator(".scan-fs-series").count(), 0, "no date slider: it is one scan");
     assert.deepEqual(views, ["v2"], "only that scan is read");
     await fs.getByRole("button", { name: "Plant page" }).waitFor();
+  });
+});
+
+test("e2e: an \"already in PHIS\" badge in the import's lists is a button: a menu to look at the thing in the portal or in PHIS", async () => {
+  await withServerAndBrowser(async (base, page) => {
+    await setupStubs(page);
+    const plan = { instrument: "TraitFinder (PlantEye)", experiment: { name: "Barley 2024", startDate: "2025-10-22", exists: false },
+      germplasm: { existing: [], missing: [], ambiguous: [], codes: [] }, speciesOptions: [], factors: [], vocabulary: [],
+      variables: { existing: [{ name: "Height", id: "http://x/id/variable/height" }], missing: [], parts: [] }, objects: { count: 1, kinds: [{ type: "plant", count: 1 }], sample: [] }, warnings: [] };
+    await page.route("**/api/import/plan", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(plan) }));
+    await page.route("**/api/import/inspect*", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ kind: "variables", total: 2, page: 0, rows: [
+      { name: "Height", entity: "Plant", characteristic: "Height", method: "Scan", unit: "mm", status: "already in PHIS", uri: "http://x/id/variable/height" },
+      { name: "Hue", entity: "Plant", characteristic: "Hue", method: "Scan", unit: "", status: "new" }] }) }));
+    await page.goto(base + "/#import");
+    await page.locator("#importFile").setInputFiles({ name: "x.csv", mimeType: "text/csv", buffer: Buffer.from("a,b\n1,2\n") });
+    await page.locator("#importRunBtn").waitFor();
+    await page.locator('.import-tab[data-tab="variables"]').click();
+    await page.locator('.import-section[data-section="variables"] .import-inspect').click();
+    const win = page.locator("dialog.inspect-window");
+    await win.locator("table").waitFor();
+    assert.equal(await win.locator(".pill-link").count(), 1, "only the one that is in PHIS can be looked at");
+    assert.equal(await win.locator("span.pill").count(), 1, "the new one is a plain label");
+    await win.locator(".pill-link").click();
+    assert.deepEqual(await page.locator(".pill-menu button").allInnerTexts(), ["Show in the portal", "Show in PHIS"]);
+    const [popup] = await Promise.all([page.waitForEvent("popup"), page.locator(".pill-menu [data-act=phis]").click()]);
+    assert.match(popup.url(), /\/app\/variable\/details\/http%3A%2F%2Fx%2Fid%2Fvariable%2Fheight/, "PHIS's own page for that variable");
+    await popup.close().catch(() => {});
+  });
+});
+
+test("e2e: a reused factor says how many experiments use it and lists them in a window of their own", async () => {
+  await withServerAndBrowser(async (base, page) => {
+    await setupStubs(page);
+    const plan = { instrument: "TraitFinder (PlantEye)", experiment: { name: "Barley 2024", startDate: "2025-10-22", exists: false },
+      germplasm: { existing: [], missing: [], ambiguous: [], codes: [] }, speciesOptions: [],
+      factors: [{ name: "Treatment", levels: ["a", "b"], exists: true, newLevels: [], reuse: { uri: "f:t", name: "Treatment", unit: null, levels: ["a", "b"], usedBy: ["E one", "E two", "E three"], usedByIds: ["exp:1", "exp:2", "exp:3"], auto: true } }],
+      vocabulary: [], variables: { existing: [], missing: [], parts: [] }, objects: { count: 1, kinds: [{ type: "plant", count: 1 }], sample: [] }, warnings: [] };
+    await page.route("**/api/import/plan", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(plan) }));
+    await page.goto(base + "/#import");
+    await page.locator("#importFile").setInputFiles({ name: "x.csv", mimeType: "text/csv", buffer: Buffer.from("a,b\n1,2\n") });
+    await page.locator("#importRunBtn").waitFor();
+    await page.locator('.import-tab[data-tab="factors"]').click();
+    const sec = page.locator('[data-section="factors"]');
+    assert.doesNotMatch(await sec.innerText(), /E one/, "the names are not in the line");
+    assert.match(await sec.innerText(), /used by 3 experiments/);
+    await sec.locator(".used-by-btn").click();
+    const win = page.locator("dialog.used-by-window");
+    await win.waitFor();
+    assert.deepEqual(await win.locator(".used-row span").allInnerTexts(), ["E one", "E two", "E three"]);
+    assert.equal(await win.locator(".used-row a").count(), 3, "each has a link to PHIS");
+    await win.locator("[data-close]").click();
+    await win.waitFor({ state: "detached" });
+  });
+});
+
+test("e2e: the import's scans window makes a picture for every scan, not only the newest of each group", async () => {
+  const { ply, tarGz, zip } = await import("./fixtures/scan-fixtures.ts");
+  const point = (y: number, unit: number) => ({ x: y % 3, y, z: y % 5, unit });
+  const cloud = () => ply([point(0, 6), point(1, 6), point(50, 7), point(51, 7)]);
+  const archive = tarGz({ "scans/3_20260102T030405_full.ply": cloud(), "scans/3_20260109T030405_full.ply": cloud(), "scans/3_20260116T030405_full.ply": cloud() });
+  const sheet = new TextEncoder().encode("unit,timestamp\n3:1:1,2026-01-02 04:04:05\n");
+  const upload = Buffer.from(zip({ "t/PLY_Files/3D.tar.gz": archive, "t/Sheets/sheet.csv": sheet }));
+  await withServerAndBrowser(async (base, page) => {
+    const json = (body: unknown) => ({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
+    await page.route("**/api/import/plan", (r) => r.fulfill(json({
+      instrument: "TraitFinder (HortControl export)", experiment: { name: "UiT trial", startDate: "2025-11-25", exists: false },
+      germplasm: { existing: [], missing: [], ambiguous: [], codes: [] }, speciesOptions: [], factors: [], vocabulary: [],
+      variables: { existing: [], missing: [], parts: [] }, objects: { count: 3, kinds: [{ type: "plot", count: 1 }], sample: [] },
+      original: { experiment: { name: "UiT trial", startDate: "2025-11-25" }, germplasm: [], factors: [], variables: [] }, edits: {}, warnings: [],
+    })));
+    await page.goto(base + "/#import");
+    await idle(page);
+    await page.setInputFiles("#importFile", { name: "export.zip", mimeType: "application/zip", buffer: upload });
+    await page.locator("#importRunBtn").waitFor();
+    await tab(page, "scans");
+    await page.locator("#scanList").waitFor();
+    await page.locator("#scanList").click();
+    const win = page.locator("dialog.inspect-window");
+    await win.locator("figure").first().waitFor();
+    assert.equal(await win.locator("figure").count(), 3, "three scans of one block");
+    await page.waitForFunction(() => document.querySelectorAll("dialog.inspect-window .inspect-thumb img").length === 3, null, { timeout: 20000 });
+    await page.waitForFunction(() => !document.querySelector("#scPics")?.textContent);
   });
 });
