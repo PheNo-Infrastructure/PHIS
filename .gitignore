@@ -50,3 +50,6 @@ graph-explorer/spike/graph.html
 
 # Terraform plan files (can contain secrets)
 *.tfplan
+
+# The PheNo presentation: screenshots of real research data, built locally, never committed
+graph-explorer/presentation/
