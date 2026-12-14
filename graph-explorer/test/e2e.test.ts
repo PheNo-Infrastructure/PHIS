@@ -7106,3 +7106,29 @@ test("e2e: the Overview opens on facts that lead to their tabs (scans with the l
     });
   });
 });
+
+test("e2e: a new plan arriving while the owner is in the device box leaves them there, with what they typed and the list open", async () => {
+  await withServerAndBrowser(async (base, page) => {
+    await setupStubs(page);
+    const plan = { instrument: "TraitFinder (PlantEye)", experiment: { name: "Barley 2024", startDate: "2025-10-22", exists: false },
+      germplasm: { existing: [], missing: [], ambiguous: [], codes: [] }, speciesOptions: [], factors: [], vocabulary: [],
+      variables: { existing: [], missing: [], parts: [] }, objects: { count: 1, kinds: [{ type: "plant", count: 1 }], sample: [] }, warnings: [],
+      places: { count: 1 }, options: { devices: [{ id: "d1", label: "UiT-TraitFinder", facility: { name: "Hall" } }, { id: "d2", label: "Nikon Z6III" }], persons: [], groups: [] } };
+    let release!: () => void, calls = 0;
+    const gate = new Promise<void>((r) => { release = r; });
+    await page.route("**/api/import/plan", async (r) => { if (++calls > 1) await gate; await r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(plan) }); });
+    await page.goto(base + "/#import");
+    await page.locator("#importFile").setInputFiles({ name: "x.csv", mimeType: "text/csv", buffer: Buffer.from("a,b\n1,2\n") });
+    await tab(page, "choices");
+    await page.locator("#importDeviceAdd").click();
+    await page.locator("#importDeviceMenu button", { hasText: "UiT" }).click(); // a pick asks for a new plan, which is held back
+    await page.locator("#importDeviceAdd").fill("Nik");
+    await page.locator("#importDeviceMenu").waitFor();
+    release(); // the new plan arrives and the review is drawn again
+    await page.locator("#importRunBtn:not([data-planning])").waitFor();
+    assert.equal(await page.evaluate(() => document.activeElement?.id), "importDeviceAdd", "still in the device box");
+    assert.equal(await page.locator("#importDeviceAdd").inputValue(), "Nik");
+    assert.equal(await page.locator("#importDeviceMenu").isVisible(), true, "the list is still open");
+    assert.equal(await page.locator("#importDevice .import-chip").count(), 1, "the earlier pick is kept");
+  });
+});

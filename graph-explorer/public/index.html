@@ -6783,6 +6783,8 @@ function wireImportPage(opts) {
     const kept = Object.fromEntries(ids.map((id) => [id, document.getElementById(id)?.value]));
     const note = document.getElementById("importNote")?.checked;
     importPickedDevices = document.getElementById("importDevice") ? [...document.querySelectorAll("#importDevice [data-id]")].map((c) => c.dataset.id) : null;
+    // A new plan redraws the review: a device box the owner is in (typing, or its list open) comes back as it was, not closed.
+    const inDevice = document.activeElement?.id === "importDeviceAdd" ? { typed: document.activeElement.value, listOpen: !document.getElementById("importDeviceMenu")?.hidden } : null;
     inspectFile = f; inspectToken = plan.inspectToken ?? "";
     if (opts.inSetup) paintSetupPlan(out, plan, opts.into); else {
       out.innerHTML = importPlanHtml(plan);
@@ -6822,6 +6824,10 @@ function wireImportPage(opts) {
     // with what was chosen, the plan is read again (counts and provenances as they are now), then the server's reason.
     const refused = (message) => { render(f, plan); refusal = message; replan({}); };
     wireImportRun(f, plan, close, (ids) => replan({ devices: ids }), started, refused);
+    if (inDevice) {
+      const add = document.getElementById("importDeviceAdd");
+      if (add) { add.value = inDevice.typed; add.focus(); if (!inDevice.listOpen) document.getElementById("importDeviceMenu").hidden = true; } // focusing opens the list
+    }
     out.querySelectorAll("select[data-sensor]").forEach((el) => el.addEventListener("change", () => replan({})));
     document.getElementById("importReuse")?.addEventListener("change", (e) => replan({ reuseObjects: e.target.checked ? undefined : false }));
     wireImportEditing(plan, async (edited) => {
