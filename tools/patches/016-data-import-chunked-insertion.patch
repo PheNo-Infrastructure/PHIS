@@ -1,0 +1,142 @@
+diff --git a/opensilex-core/src/main/java/org/opensilex/core/data/bll/dataImport/DataImportLogic.java b/opensilex-core/src/main/java/org/opensilex/core/data/bll/dataImport/DataImportLogic.java
+index 7708184..8ad58e2 100644
+--- a/opensilex-core/src/main/java/org/opensilex/core/data/bll/dataImport/DataImportLogic.java
++++ b/opensilex-core/src/main/java/org/opensilex/core/data/bll/dataImport/DataImportLogic.java
+@@ -163,28 +163,26 @@ public class DataImportLogic {
+      * @throws Exception if an error occurs during the import
+      */
+     public DataCSVValidationDTO importCSVData(URI provenance, URI experiment, InputStream file, String fileName, String validationKey) throws Exception {
+-        try{
+-            return new SparqlMongoTransaction(sparql, nosql.getServiceV2()).execute(session -> {
+-                //Set DataLogic's session so that it knows to not execute more transactions
+-                dataLogic.setClientSession(session);
+-
+-                DataCSVValidationModel validation = getValidationDataInCacheBy(validationKey);
+-                // Create temp file from input stream to reuse it in the validation step and save it after the insertion step in the document system
+-                File tempFile = createTempFile(file);
+-                try (FileInputStream tempFileInputStream = new FileInputStream(tempFile)) {
+-                    validation = importCsvValidationStep(provenance, experiment, tempFileInputStream, fileName, validation);
+-                    if (validation.isValidCSV()) {
+-                        importCsvInsertionStep(validationKey, validation, dataLogic);
+-                        processAndSaveDocument(tempFile, validation);
+-                    }
+-                } finally {
+-                    deleteTempFile(tempFile);
++        // No transaction around the whole import: the data is inserted in chunks, each in a transaction of its own
++        // (see handleDataInsertion). One transaction for a whole file keeps every write in MongoDB's cache until it
++        // commits, so a file of tens of thousands of values was aborted (WriteConflict), retried on an upload that was
++        // already read, and failed on a missing header line.
++        DataCSVValidationModel validation = getValidationDataInCacheBy(validationKey);
++        // Create temp file from input stream to reuse it in the validation step and save it after the insertion step in the document system
++        File tempFile = createTempFile(file);
++        try (FileInputStream tempFileInputStream = new FileInputStream(tempFile)) {
++            validation = importCsvValidationStep(provenance, experiment, tempFileInputStream, fileName, validation);
++            if (validation.isValidCSV()) {
++                importCsvInsertionStep(validationKey, validation, dataLogic);
++                // The batch is only set when everything was inserted
++                if (validation.getBatchHistoryUri() != null) {
++                    processAndSaveDocument(tempFile, validation);
+                 }
+-                return buildDataCSVValidationDTO(validation);
+-            });
+-        }catch(Exception e){
+-            throw e;
++            }
++        } finally {
++            deleteTempFile(tempFile);
+         }
++        return buildDataCSVValidationDTO(validation);
+     }
+ 
+     /**
+@@ -1263,34 +1261,88 @@ public class DataImportLogic {
+         }
+     }
+ 
++    /**
++     * Data inserted per transaction. A transaction keeps all its writes in MongoDB's cache until it commits, and every
++     * value has many index entries, so a whole file in one transaction failed on a cache of a few hundred MB.
++     */
++    private static final int INSERT_CHUNK_SIZE = 1000;
++
+     private void handleDataInsertion(DataCSVValidationModel validation, DataLogic dataLogicWithSession) throws Exception {
+         LOGGER.debug("[importCsvInsertionStep] Start insertion step of {} row(s) ", validation.getNbLinesToImport());
+         Instant startTime = Instant.now();
+         // Create batch history model to track data insertion
+         BatchHistoryModel batchHistoryModel = createBatchHistoryModel(startTime);
+         List<DataModel> data = new ArrayList<>(validation.getData().keySet());
++        List<DataModel> chunk = data;
++        boolean batchCreated = false;
++        // The annotations on objects are made with the first chunk only
++        var annotationsOnObjects = new ArrayList<>(validation.getAnnotationsOnObjects());
+ 
+         try {
+             //Insert batch history
+             batchHistoryDao.create(batchHistoryModel);
++            batchCreated = true;
+             // Set batchUri and publicationDate for the data
+             setBatchUriAndPublicationDateToData(batchHistoryModel.getUri(), startTime, data);
+-            dataLogicWithSession.createManyFromImport(data, validation);
++            // Each call is a transaction of its own: no client session is set on the data logic
++            for (int from = 0; from < data.size(); from += INSERT_CHUNK_SIZE) {
++                chunk = new ArrayList<>(data.subList(from, Math.min(from + INSERT_CHUNK_SIZE, data.size())));
++                if (from > 0) {
++                    validation.getAnnotationsOnObjects().clear();
++                }
++                dataLogicWithSession.createManyFromImport(chunk, validation);
++                LOGGER.debug("[importCsvInsertionStep] Inserted {} of {} row(s)", from + chunk.size(), data.size());
++            }
++            validation.setNbLinesImported(data.size());
+             validation.setBatchHistoryUri(batchHistoryModel.getUri());
+             validation.setInsertionStep(true);
+             validation.setValidCSV(!validation.hasErrors());
+         } catch (NoSQLTooLargeSetException ex) {
++            removeInsertedBatch(batchHistoryModel, batchCreated);
+             validation.setTooLargeDataset(true);
+         } catch (MongoBulkWriteException duplicateError) {
+-            handleBulkWriteErrors(duplicateError, validation, data);
++            removeInsertedBatch(batchHistoryModel, batchCreated);
++            handleBulkWriteErrors(duplicateError, validation, chunk);
+         } catch (MongoCommandException e) {
++            removeInsertedBatch(batchHistoryModel, batchCreated);
++            if (e.getErrorCode() != 11000) {
++                // Not a duplicate (for instance a WriteConflict): say what happened and that nothing was imported
++                throw new IllegalStateException("The database could not write part of this file (" + e.getErrorCodeName() + "). Nothing was imported. " + e.getErrorMessage(), e);
++            }
+             addUnknownDuplicateError(validation);
+         } catch (DataTypeException e) {
++            removeInsertedBatch(batchHistoryModel, batchCreated);
+             handleDataTypeError(e, validation);
++        } catch (Exception e) {
++            removeInsertedBatch(batchHistoryModel, batchCreated);
++            throw e;
++        } finally {
++            validation.getAnnotationsOnObjects().clear();
++            validation.getAnnotationsOnObjects().addAll(annotationsOnObjects);
+         }
+         LOGGER.debug("[importCsvInsertionStep] Completed insertion in {} milliseconds", Duration.between(startTime, Instant.now()).toMillis());
+     }
+ 
++    /**
++     * Takes back what an import that failed halfway has written: the chunks already committed, and the batch record.
++     * The import is all or nothing for the person who ran it, though it is committed in pieces.
++     */
++    private void removeInsertedBatch(BatchHistoryModel batchHistoryModel, boolean batchCreated) {
++        if (!batchCreated || batchHistoryModel.getUri() == null) {
++            return;
++        }
++        try {
++            DataSearchFilter filter = new DataSearchFilter();
++            filter.setBatchUri(batchHistoryModel.getUri());
++            filter.setUser(user);
++            new SparqlMongoTransaction(sparql, nosql.getServiceV2()).execute(session -> new DataDaoV2(sparql, nosql, fs).deleteMany(filter));
++            new BatchHistoryLogic(nosql).deleteBatchHistoryByURI(batchHistoryModel.getUri());
++            LOGGER.warn("[importCsvInsertionStep] Import failed: batch {} was removed", batchHistoryModel.getUri());
++        } catch (Exception cleanupError) {
++            LOGGER.error("[importCsvInsertionStep] Import failed and batch {} could not be removed ({}): delete it by its batch URI", batchHistoryModel.getUri(), cleanupError.getMessage());
++        }
++    }
++
+     private BatchHistoryModel createBatchHistoryModel(Instant startTime) {
+         BatchHistoryModel batchHistoryModel = new BatchHistoryModel();
+         batchHistoryModel.setPublicationDate(startTime);

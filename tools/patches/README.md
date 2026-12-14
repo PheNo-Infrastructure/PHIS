@@ -54,14 +54,52 @@ cyan buttons/badges are not recoloured.
 
 ## Active Patches
 
-The build applies patches in filename order — `002` → `015` — via a shell glob
+The build applies patches in filename order — `002` → `016` — via a shell glob
 in `opensilex-build-step.docker` (`for patch in /patches/*.patch`). Several
 patches edit the same file (`AuthenticationAPI.java` especially), and later
 patches assume earlier ones already applied, so **don't rename or renumber
 existing patches** — a gap or reorder will make a later diff fail to apply.
 
-Listed below newest-first (012 → 002) for readability; that is *not* the
+Listed below newest-first (016, then 012 → 002) for readability; that is *not* the
 apply order.
+
+### 016-data-import-chunked-insertion.patch
+
+A CSV data import (PHIS's own page, `POST /core/data/import`) of more than a few
+thousand values failed with the error toast "The selected provenance is
+'undefined'" (a misleading stock message, see below), and on the server with a
+`NullPointerException` in `DataImportLogic.getHeadersFrom`.
+
+**Cause** (found 2026-12-14, reproduced on phis-test): upstream inserts the whole
+file in ONE MongoDB transaction. Every value has many index entries (about 19 per
+value, about 31 with three device columns, patch 015), and a transaction keeps all
+its writes in WiredTiger's cache until it commits. On a cache of a few hundred MB a
+file of a few thousand values ends in `WriteConflict` (code 112) after waiting on
+the cache (measured: 3,120 values ok and 3,432 failed at 256 MB; 7,488 ok and
+18,720 failed at 512 MB). `handleDataInsertion` swallowed that
+`MongoCommandException` as an "unknown duplicate", the transaction aborted,
+`withTransaction` retried the lambda, and the retry read the upload a second time:
+empty, so the header line was null. The upstream "too large" limit (`SIZE_MAX`
+10,000) counts rows, not values, so it never warned.
+
+**Fix:** `importCSVData` no longer wraps the whole import in one transaction. The
+validation runs outside any transaction (it only reads), and
+`handleDataInsertion` inserts the data in chunks of 1,000 values, each chunk in a
+transaction of its own (the data logic starts one when it has no client session).
+If a chunk fails, the chunks already committed and the batch record are deleted
+(`removeInsertedBatch`), so a failed import still leaves nothing behind. A database
+error that is not a duplicate key (for instance a write conflict) is now reported
+as "The database could not write part of this file. Nothing was imported." and
+not as a duplicate. The annotations on objects are made with the first chunk only,
+and the document with the zipped CSV is saved only when everything was inserted.
+
+**Files**: `DataImportLogic.java` (`importCSVData`, `handleDataInsertion`, new
+`removeInsertedBatch`). Applies after 015.
+
+**Not changed** (stock behaviour, left alone): the import form's "Use the standard
+provenance" switch is on by default and shows "The selected provenance is
+'undefined'" for ANY failed import when no provenance named `standard_provenance`
+exists. Its front-end code is in `DataImportForm.vue`.
 
 ### 012-fix-group-profile-dropdown-duplicates.patch
 
