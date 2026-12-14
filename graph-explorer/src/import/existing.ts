@@ -6,6 +6,7 @@ import { authedGet, authedGetOne, authedPost, putScientificObject, compactUri } 
 import { factorsOf } from "../experiment-factors.ts";
 import type { TrialData } from "./plugins.ts";
 import type { Value } from "./measurements.ts";
+import { remembered } from "./gate.ts";
 
 const enc = encodeURIComponent;
 const localName = (p: unknown) => String(p).split(/[:#/]/).pop()!;
@@ -110,8 +111,10 @@ async function searchValues(query: string, targets: string[], objects: Map<strin
   return out;
 }
 // In the experiment.
+// Read once for a couple of minutes: every re-plan of the review (a device, a rename) would otherwise page through all of them again.
 export const valuesIn = (exp: Experiment, variableIds: Map<string, string>, timezone: string) =>
-  searchValues(`experiments=${enc(exp.id)}`, [], exp.objects, variableIds, timezone);
+  remembered(`values|${exp.id}|${timezone}|${[...variableIds].map(([n, u]) => `${n}=${u}`).sort().join(",")}|${exp.objects.size}`,
+    () => searchValues(`experiments=${enc(exp.id)}`, [], exp.objects, variableIds, timezone));
 // Of these objects (name -> uri), under one provenance, in any experiment.
 export const valuesUnder = (provenance: string, objects: Map<string, string>, variableIds: Map<string, string>, timezone: string) =>
   searchValues(`provenances=${enc(provenance)}`, [...objects.values()], objects, variableIds, timezone);

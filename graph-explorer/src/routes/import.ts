@@ -5,6 +5,7 @@ import { readZip } from "../import/files.ts";
 import { runImport } from "../import/run.ts";
 import { createHash } from "node:crypto";
 import { inspect, prepareForInspect, type Prepared } from "../import/inspect.ts";
+import { forgetRemembered, latestOnly, Superseded } from "../import/gate.ts";
 import { parseEdits } from "../import/edits.ts";
 import { factorCatalogue, unitList } from "../import/factors.ts";
 
@@ -134,7 +135,16 @@ export const handleImport: RouteHandler = async (req, res, { pathname, searchPar
   }
   if (route === "plan") {
     // The plan's own preparation is kept, so the review's windows open without doing it again (inspectToken).
-    await respondOpenSilexErrors(res, async () => { const made = await prepareForInspect(files, edits, sensorDevices), token = tokenOf(); remember(token, made); reply(200, { ...made.prep.plan, inspectToken: token }); });
+    await respondOpenSilexErrors(res, async () => {
+      try { // one plan at a time per account, the newest first: a run of quick clicks in the review must not stack up work on PHIS
+        const made = await latestOnly(() => prepareForInspect(files, edits, sensorDevices)), token = tokenOf();
+        remember(token, made);
+        reply(200, { ...made.prep.plan, inspectToken: token });
+      } catch (err) {
+        if (err instanceof Superseded) return reply(409, { error: err.message, superseded: true });
+        throw err;
+      }
+    });
     return true;
   }
   // The run answers as NDJSON, one line per write ({"progress": …}), then {"result": …} or
@@ -165,6 +175,6 @@ export const handleImport: RouteHandler = async (req, res, { pathname, searchPar
     line({ error: err instanceof Error ? err.message : String(err) });
     res.end();
   }
-  finally { if (runId) runs.delete(runId); }
+  finally { if (runId) runs.delete(runId); forgetRemembered(); } // what PHIS holds has changed: plans read it again
   return true;
 };
