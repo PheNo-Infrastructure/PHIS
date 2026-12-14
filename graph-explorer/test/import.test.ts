@@ -199,6 +199,30 @@ test("POST /api/import/inspect: the rows an import would write, one listing per 
   });
 });
 
+test("POST /api/import/plan: quick successive plans run one at a time on PHIS, and of those waiting only the newest runs (the overtaken one answers 409)", async () => {
+  await withServer(async (base) => {
+    const calls: string[] = [];
+    mockPhis(calls);
+    const inner = globalThis.fetch;
+    let running = 0, most = 0;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes("/core/experiments?name=")) { // the plan's first question: hold it, so the next plan arrives meanwhile
+        running++; most = Math.max(most, running);
+        await new Promise((r) => setTimeout(r, 120));
+        running--;
+      }
+      return inner(input, init);
+    }) as typeof fetch;
+    try {
+      const body = makeZip({ [FILE]: RAW });
+      const answers = await Promise.all([0, 1, 2].map(async (i) => { await new Promise((r) => setTimeout(r, i * 25)); return realFetch(`${base}/api/import/plan`, { method: "POST", body }); }));
+      assert.deepEqual(answers.map((r) => r.status), [200, 409, 200], "the first runs, the second is replaced by the third while it waits");
+      assert.equal((await answers[1].json()).superseded, true);
+      assert.equal(most, 1, "PHIS is asked by one plan at a time");
+    } finally { globalThis.fetch = inner; }
+  });
+});
+
 test("POST /api/import/plan: codes come from g_alias — an existing different code is kept, a variety given two codes gets none (warned); vocabulary already there isn't listed", async () => {
   await withServer(async (base) => {
     mockPhis([], "G99");

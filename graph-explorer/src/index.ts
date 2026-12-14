@@ -24,6 +24,7 @@ import { handleExperimentDistribution } from "./routes/experiment-distribution.t
 import { handleExperimentEffect } from "./effect.ts";
 import { handleProfileRights } from "./routes/profile-rights.ts";
 import { handleGraph, dropGraphCache } from "./routes/graph.ts";
+import { forgetRemembered } from "./import/gate.ts";
 
 import { API_HOST, OpenSilexError } from "./opensilex.ts";
 import { serviceMode, cookieToken, checkToken, runAs, currentSession } from "./session.ts";
@@ -107,7 +108,10 @@ export async function handleRequest(req: import("node:http").IncomingMessage, re
       return;
     }
     // Any change may alter the graph: its cached picture is dropped before and after the change.
-    if (pathname.startsWith("/api/") && req.method !== "GET" && req.method !== "HEAD") { dropGraphCache(); res.on("finish", dropGraphCache); }
+    if (pathname.startsWith("/api/") && req.method !== "GET" && req.method !== "HEAD") {
+      dropGraphCache(); res.on("finish", dropGraphCache);
+      if (pathname !== "/api/import/plan" && pathname !== "/api/import/inspect") forgetRemembered(); // a write (the plan and inspect only read): what a review remembered of PHIS may be out of date
+    }
     for (const handler of routeHandlers) {
       if (await handler(req, res, { pathname, searchParams })) return;
     }
