@@ -7451,7 +7451,7 @@ function importPlanHtml(p) {
       <h3><span class="h-title">Vocabulary<small>words this PHIS doesn't have yet</small></span></h3>
       <p>Adds ${escapeHtml(andList(p.vocabulary.map(v => v.label)))}. Done once; later imports reuse ${p.vocabulary.length === 1 ? "it" : "them"}.</p>
     </div>` : ""}
-    ${Object.keys(ed).length ? `<p class="import-names">You changed some of the file's names. <button type="button" class="import-undo" id="importUndoEdits">Undo all changes</button></p>` : ""}
+    ${Object.keys(ed).some(k => k !== "devices" && k !== "reuseObjects") ? `<p class="import-names">You changed some of the file's names. <button type="button" class="import-undo" id="importUndoEdits">Undo all changes</button></p>` : ""}
     <div class="import-tiles">${tiles.map(([n, label, isNew]) => `<div class="import-tile${isNew ? " is-new" : ""}"><b>${escapeHtml(n)}</b><span>${escapeHtml(label)}</span></div>`).join("")}</div>
     <div data-section="experiment" class="import-section${p.experiment.exists ? "" : " is-new"}">
       <h3><span class="h-title">Experiment<small>your trial</small></span>${editBtn("experiment")}</h3>

@@ -7130,5 +7130,6 @@ test("e2e: a new plan arriving while the owner is in the device box leaves them 
     assert.equal(await page.locator("#importDeviceAdd").inputValue(), "Nik");
     assert.equal(await page.locator("#importDeviceMenu").isVisible(), true, "the list is still open");
     assert.equal(await page.locator("#importDevice .import-chip").count(), 1, "the earlier pick is kept");
+    assert.equal(await page.locator("#importUndoEdits").count(), 0, "choosing a device is not a changed name: no \"You changed some of the file's names\" notice");
   });
 });
